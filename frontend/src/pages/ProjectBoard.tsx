@@ -18,6 +18,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   const [uploadJob, setUploadJob] = useState<number>();
   const [menuJob, setMenuJob] = useState<number>();
   const [assignJob, setAssignJob] = useState<Job>();
+  const [assignmentTarget, setAssignmentTarget] = useState<number>();
   const [dropColumn, setDropColumn] = useState<Job["status"]>();
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -62,6 +63,14 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
       await load();
     } catch (reason) { setError((reason as Error).message); }
   };
+  const dropJob = (job: Job, target: Job["status"]) => {
+    if (job.status === "unassigned" && target !== "unassigned") {
+      setAssignmentTarget({ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[target]);
+      setAssignJob(job);
+      return;
+    }
+    void jobAction(job, target);
+  };
 
   return <ProjectLayout project={project} onProjects={() => navigate("/")}>
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={addJob}><Plus size={17} /> Nuevo job</button></header>
@@ -70,14 +79,21 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     <div className="job-board">
       {columns.map((column) => {
         const jobs = project?.jobs.filter((job) => job.status === column.key) || [];
-        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""}`} key={column.key} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => setDropColumn(undefined)} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) void jobAction(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={addJob}><Plus size={17} /></button></div><div className="column-content">
+        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""}`} key={column.key} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => setDropColumn(undefined)} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) dropJob(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={addJob}><Plus size={17} /></button></div><div className="column-content">
           {jobs.map((job) => <JobCard key={job.id} job={job} menuOpen={menuJob === job.id} onMenu={() => setMenuJob(menuJob === job.id ? undefined : job.id)} onAction={(action) => void jobAction(job, action)} onOpen={() => navigate(`/jobs/${job.id}`)} onUpload={() => { setUploadJob(job.id); fileInput.current?.click(); }} onDragEnd={() => setDropColumn(undefined)} />)}
           {!jobs.length && <div className="empty-column"><FolderOpen size={24} /><p>No hay jobs aquí</p></div>}
         </div></section>;
       })}
     </div>
     <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
-    {assignJob && <AssignmentModal job={assignJob} onClose={() => setAssignJob(undefined)} onDone={async () => { setAssignJob(undefined); await load(); }} />}
+    {assignJob && <AssignmentModal job={assignJob} onClose={() => { setAssignJob(undefined); setAssignmentTarget(undefined); }} onDone={async (jobs) => {
+      try {
+        if (assignmentTarget !== undefined && assignmentTarget !== 1) {
+          for (const assigned of jobs) await api(`/api/jobs/${assigned.id}`, { method: "PATCH", body: JSON.stringify({ status: assignmentTarget }) });
+        }
+      } catch (reason) { setError((reason as Error).message); }
+      finally { setAssignJob(undefined); setAssignmentTarget(undefined); await load(); }
+    }} />}
   </ProjectLayout>;
 }
 
@@ -95,7 +111,7 @@ function JobCard({ job, menuOpen, onMenu, onAction, onOpen, onUpload, onDragEnd 
   </article>;
 }
 
-function AssignmentModal({ job, onClose, onDone }: { job: Job; onClose: () => void; onDone: () => Promise<void> }) {
+function AssignmentModal({ job, onClose, onDone }: { job: Job; onClose: () => void; onDone: (jobs: Job[]) => Promise<void> }) {
   const [teamMode, setTeamMode] = useState(false);
   const [members, setMembers] = useState<User[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -108,8 +124,8 @@ function AssignmentModal({ job, onClose, onDone }: { job: Job; onClose: () => vo
     setBusy(true);
     setError("");
     try {
-      await api(`/api/jobs/${job.id}/assignment`, { method: "POST", body: JSON.stringify({ mode, user_ids: mode === "team" ? Array.from(selected) : [] }) });
-      await onDone();
+      const jobs = await api<Job[]>(`/api/jobs/${job.id}/assignment`, { method: "POST", body: JSON.stringify({ mode, user_ids: mode === "team" ? Array.from(selected) : [] }) });
+      await onDone(jobs);
     } catch (reason) { setError((reason as Error).message); setBusy(false); }
   };
   const toggle = (id: string) => {

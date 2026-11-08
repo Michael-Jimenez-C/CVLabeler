@@ -156,7 +156,10 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
     job.status = int(data.status)
-    job.assigned_id = None if data.status == JobStatus.UNASSIGNED else user.id
+    if data.status == JobStatus.UNASSIGNED:
+        job.assigned_id = None
+    elif not job.assigned_id:
+        job.assigned_id = user.id
     db.commit()
     return job_dict(job)
 
