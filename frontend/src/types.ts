@@ -63,3 +63,12 @@ export interface TaskDetail extends Task {
   classes: LabelClass[];
   task_ids: string[];
 }
+
+export interface WorkspaceResource {
+  id: number;
+  name: string;
+  created_at: string;
+  project_id: number | null;
+  project_name: string | null;
+  image_url: string;
+}

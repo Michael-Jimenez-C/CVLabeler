@@ -48,6 +48,17 @@ def user_project(db: Session, user: User, project_id: int) -> Project:
     return project
 
 
+def user_resource(db: Session, user: User, resource_id: int) -> Resource:
+    resource = db.scalar(
+        select(Resource)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+        .where(Resource.id == resource_id, UserWorkspace.user_id == user.id)
+    )
+    if not resource:
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    return resource
+
+
 def user_job(db: Session, user: User, job_id: int) -> LabelingJob:
     job = db.scalar(
         select(LabelingJob)
@@ -131,6 +142,14 @@ def get_project(project_id: int, db: Session = Depends(get_db), user: User = Dep
     return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
 
 
+@router.delete("/projects/{project_id}", status_code=204)
+def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    project = user_project(db, user, project_id)
+    db.delete(project)
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.post("/projects/{project_id}/jobs", status_code=201)
 def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     project = user_project(db, user, project_id)
@@ -139,6 +158,51 @@ def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user
     db.commit()
     db.refresh(job)
     return job_dict(job)
+
+
+@router.get("/resources")
+def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    resources = db.scalars(
+        select(Resource)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+        .where(UserWorkspace.user_id == user.id)
+        .order_by(Resource.id.desc())
+    ).all()
+    result = []
+    for resource in resources:
+        task = db.scalar(select(Task).where(Task.resource_id == resource.id))
+        project_name = db.scalar(select(Project.name).where(Project.id == task.project_id)) if task else None
+        result.append({
+            "id": resource.id,
+            "name": resource.name,
+            "created_at": resource.created_at.isoformat(),
+            "project_id": task.project_id if task else None,
+            "project_name": project_name,
+            "image_url": f"/api/resources/{resource.id}/image",
+        })
+    return result
+
+
+@router.get("/resources/{resource_id}/image")
+def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    resource = user_resource(db, user, resource_id)
+    try:
+        content, content_type = storage.download_image(resource.prefix)
+    except ClientError as error:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
+    return Response(content=content, media_type=content_type)
+
+
+@router.delete("/resources/{resource_id}", status_code=204)
+def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    resource = user_resource(db, user, resource_id)
+    if db.scalar(select(Task.id).where(Task.resource_id == resource.id).limit(1)):
+        raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
+    key = resource.prefix
+    db.delete(resource)
+    db.commit()
+    storage.delete_images([key])
+    return Response(status_code=204)
 
 
 @router.get("/jobs/{job_id}")
