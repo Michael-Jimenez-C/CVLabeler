@@ -32,3 +32,8 @@ def upload_image(key: str, stream: BinaryIO, content_type: str) -> None:
 def download_image(key: str) -> tuple[bytes, str]:
     response = client.get_object(Bucket=S3_BUCKET, Key=key)
     return response["Body"].read(), response.get("ContentType", "application/octet-stream")
+
+
+def delete_images(keys: list[str]) -> None:
+    for key in keys:
+        client.delete_object(Bucket=S3_BUCKET, Key=key)

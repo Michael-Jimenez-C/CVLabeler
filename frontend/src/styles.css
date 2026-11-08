@@ -272,3 +272,36 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
   .task-pagination { display: none; }
   .canvas-scroll { padding: 16px; }
 }
+
+.job-card { position: relative; overflow: visible; }
+.job-card:has(.context-menu) { z-index: 20; }
+.job-menu-wrap { position: absolute; top: 8px; right: 8px; z-index: 5; }
+.job-menu-button { display: grid; place-items: center; width: 27px; height: 27px; border: 0; border-radius: 6px; background: transparent; color: #7996b7; }
+.job-menu-button:hover, .job-menu-button[aria-expanded="true"] { color: #eaeef4; background: #394e6b; }
+.context-menu { position: absolute; top: 31px; right: 0; width: 196px; padding: 5px; border: 1px solid #394e6b; border-radius: 9px; background: #232e3d; box-shadow: 0 14px 35px #0007; }
+.context-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px; border: 0; border-radius: 5px; background: none; color: #d1dae6; text-align: left; font-size: 11px; }
+.context-menu button:hover { background: #32435a; }
+.context-menu button.danger { color: #fb7185; }
+.context-menu button.danger:hover { background: #fb718512; }
+.menu-separator { height: 1px; margin: 5px; background: #394e6b; }
+.job-upload { border-radius: 0 0 8px 8px; overflow: hidden; }
+.assignment-modal { position: relative; }
+.modal-close { position: absolute; top: 16px; right: 16px; }
+.assignment-options { display: grid; gap: 10px; margin: 24px 0 8px; }
+.assignment-options > button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 15px; border: 1px solid #394e6b; border-radius: 9px; background: #1e2633; text-align: left; }
+.assignment-options > button:hover { border-color: #8b5cf6; background: #8b5cf60d; }
+.assignment-icon { display: grid; place-items: center; flex: 0 0 43px; height: 43px; border-radius: 9px; color: #c4b5fd; background: #8b5cf619; }
+.assignment-options strong, .assignment-options small { display: block; }
+.assignment-options strong { font-size: 13px; margin-bottom: 5px; }
+.assignment-options small { color: #7996b7; font-size: 10px; }
+.member-list { display: grid; gap: 7px; max-height: 330px; overflow-y: auto; margin: 20px 0 13px; }
+.member-option { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid #32435a; border-radius: 8px; cursor: pointer; }
+.member-option.selected { border-color: #8b5cf677; background: #8b5cf60b; }
+.member-option input { width: 15px; height: 15px; margin: 0; accent-color: #8b5cf6; }
+.member-option .avatar { flex: 0 0 30px; width: 30px; height: 30px; font-size: 11px; }
+.member-option > span:nth-of-type(2) { min-width: 0; }
+.member-option strong, .member-option small { display: block; }
+.member-option strong { font-size: 11px; }
+.member-option small { margin-top: 3px; color: #7996b7; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
+.member-option b { margin-left: auto; color: #a8bbd1; font-size: 9px; font-weight: 500; white-space: nowrap; }
+.distribution-note { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 7px; background: #18212d; color: #7996b7; font-size: 10px; line-height: 1.5; }

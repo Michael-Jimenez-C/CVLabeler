@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
@@ -16,7 +16,14 @@ from cvlabeler.application.service import (
 from cvlabeler.domain import JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, Task, User, UserWorkspace, get_db
-from cvlabeler.presentation.schemas import AnnotationsInput, JobInput, JobStatusInput, LoginInput, ProjectInput
+from cvlabeler.presentation.schemas import (
+    AnnotationsInput,
+    AssignmentInput,
+    JobInput,
+    JobStatusInput,
+    LoginInput,
+    ProjectInput,
+)
 from cvlabeler.security import verify_password
 
 router = APIRouter(prefix="/api")
@@ -87,6 +94,17 @@ def me(user: User = Depends(current_user)):
     return {"id": user.id, "email": user.email, "name": user.name}
 
 
+@router.get("/members")
+def list_members(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    members = db.scalars(
+        select(User)
+        .join(UserWorkspace, UserWorkspace.user_id == User.id)
+        .where(UserWorkspace.workspace_id.in_(select(UserWorkspace.workspace_id).where(UserWorkspace.user_id == user.id)))
+        .order_by(User.name)
+    ).all()
+    return [{"id": member.id, "name": member.name, "email": member.email} for member in members]
+
+
 @router.get("/projects")
 def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
     projects = db.scalars(
@@ -138,10 +156,63 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
     job.status = int(data.status)
-    if data.status != JobStatus.UNASSIGNED:
-        job.assigned_id = user.id
+    job.assigned_id = None if data.status == JobStatus.UNASSIGNED else user.id
     db.commit()
     return job_dict(job)
+
+
+@router.post("/jobs/{job_id}/assignment")
+def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = user_job(db, user, job_id)
+    if data.mode == "self":
+        job.assigned_id = user.id
+        job.status = int(JobStatus.IN_PROGRESS)
+        db.commit()
+        return [job_dict(job)]
+
+    user_ids = list(dict.fromkeys(data.user_ids))
+    if not user_ids:
+        raise HTTPException(status_code=422, detail="Selecciona al menos una persona")
+    members = list(db.scalars(
+        select(User)
+        .join(UserWorkspace, UserWorkspace.user_id == User.id)
+        .where(User.id.in_(user_ids), UserWorkspace.workspace_id == job.project.workspace_id)
+    ).all())
+    if len(members) != len(user_ids):
+        raise HTTPException(status_code=422, detail="Todos los asignados deben pertenecer al workspace")
+    members.sort(key=lambda member: user_ids.index(member.id))
+    new_jobs = []
+    for member in members:
+        new_job = LabelingJob(
+            tag=f"{job.tag} · {member.name}",
+            project_id=job.project_id,
+            status=int(JobStatus.IN_PROGRESS),
+            assigned_id=member.id,
+        )
+        db.add(new_job)
+        new_jobs.append(new_job)
+    db.flush()
+    for index, task in enumerate(job.tasks):
+        db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=new_jobs[index % len(new_jobs)].id))
+    db.flush()
+    db.expire(job, ["tasks"])
+    db.delete(job)
+    db.commit()
+    return [job_dict(new_job) for new_job in new_jobs]
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = user_job(db, user, job_id)
+    resources = [task.resource for task in job.tasks]
+    keys = [resource.prefix for resource in resources]
+    db.delete(job)
+    db.flush()
+    for resource in resources:
+        db.delete(resource)
+    db.commit()
+    storage.delete_images(keys)
+    return Response(status_code=204)
 
 
 @router.post("/jobs/{job_id}/tasks", status_code=201)

@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
@@ -22,6 +23,11 @@ class JobInput(BaseModel):
 
 class JobStatusInput(BaseModel):
     status: JobStatus
+
+
+class AssignmentInput(BaseModel):
+    mode: Literal["self", "team"]
+    user_ids: list[str] = Field(default_factory=list, max_length=50)
 
 
 class AnnotationInput(BaseModel):

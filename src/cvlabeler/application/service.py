@@ -57,23 +57,34 @@ def initialize_database() -> None:
                 if not db.get(model, int(enum_value)):
                     db.add(model(id=int(enum_value), name=names[model][enum_value], description=description))
         db.commit()
-        if AUTO_SEED and not db.scalar(select(User).limit(1)):
-            user = User(
-                id=str(uuid4()),
-                email="demo@cvlabeler.local",
-                name="Demo",
-                password_hash=hash_password("demo1234"),
-            )
-            workspace = Workspace(id=str(uuid4()), name="Mi espacio")
-            db.add_all([user, workspace])
-            db.flush()
-            db.add(UserWorkspace(workspace_id=workspace.id, user_id=user.id))
-            db.flush()
-            create_project(
-                db,
-                user,
-                ProjectInput(name="Detección de daños", classes=["Flexural", "Shear", "Corrosión"]),
-            )
+        if AUTO_SEED:
+            workspace = db.scalar(select(Workspace).where(Workspace.name == "Mi espacio"))
+            if not workspace:
+                workspace = Workspace(id=str(uuid4()), name="Mi espacio")
+                db.add(workspace)
+                db.flush()
+            members = [
+                ("demo@cvlabeler.local", "Demo"),
+                ("ana@cvlabeler.local", "Ana Torres"),
+                ("luis@cvlabeler.local", "Luis Chen"),
+            ]
+            users = []
+            for email, name in members:
+                user = db.scalar(select(User).where(User.email == email))
+                if not user:
+                    user = User(id=str(uuid4()), email=email, name=name, password_hash=hash_password("demo1234"))
+                    db.add(user)
+                    db.flush()
+                if not db.get(UserWorkspace, (workspace.id, user.id)):
+                    db.add(UserWorkspace(workspace_id=workspace.id, user_id=user.id))
+                users.append(user)
+            db.commit()
+            if not db.scalar(select(Project).where(Project.workspace_id == workspace.id).limit(1)):
+                create_project(
+                    db,
+                    users[0],
+                    ProjectInput(name="Detección de daños", classes=["Flexural", "Shear", "Corrosión"]),
+                )
 
 
 def create_project(db: Session, user: User, data: ProjectInput) -> Project:
