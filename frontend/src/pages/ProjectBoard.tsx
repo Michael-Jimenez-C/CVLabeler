@@ -5,19 +5,20 @@ import type { Job, ProjectDetail, User } from "../types";
 import { ProjectLayout } from "../components/Layout";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
-type JobAction = "unassigned" | "review" | "dataset" | "assign" | "delete";
+type JobAction = Job["status"] | "assign" | "delete";
 const columns = [
   { key: "unassigned", title: "Sin asignar", subtitle: "Imágenes por organizar" },
   { key: "in_progress", title: "En etiquetado", subtitle: "Trabajo en curso" },
   { key: "review", title: "Revisión", subtitle: "Listo para validar" },
   { key: "dataset", title: "Dataset", subtitle: "Etiquetado aprobado" },
-];
+] as const;
 
 export default function ProjectBoard({ projectId, navigate }: Props) {
   const [project, setProject] = useState<ProjectDetail>();
   const [uploadJob, setUploadJob] = useState<number>();
   const [menuJob, setMenuJob] = useState<number>();
   const [assignJob, setAssignJob] = useState<Job>();
+  const [dropColumn, setDropColumn] = useState<Job["status"]>();
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const load = () => api<ProjectDetail>(`/api/projects/${projectId}`).then(setProject).catch((reason) => setError(reason.message));
@@ -54,7 +55,8 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
         if (!window.confirm(`Se eliminarán “${job.tag}”, sus ${job.image_count} imágenes y sus anotaciones. Esta acción no se puede deshacer.`)) return;
         await api(`/api/jobs/${job.id}`, { method: "DELETE" });
       } else {
-        const status = { unassigned: 0, review: 2, dataset: 3 }[action];
+        const status = { unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[action];
+        if (job.status_id === status) return;
         await api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       }
       await load();
@@ -68,8 +70,8 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     <div className="job-board">
       {columns.map((column) => {
         const jobs = project?.jobs.filter((job) => job.status === column.key) || [];
-        return <section className="board-column" key={column.key}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={addJob}><Plus size={17} /></button></div><div className="column-content">
-          {jobs.map((job) => <JobCard key={job.id} job={job} menuOpen={menuJob === job.id} onMenu={() => setMenuJob(menuJob === job.id ? undefined : job.id)} onAction={(action) => void jobAction(job, action)} onOpen={() => navigate(`/jobs/${job.id}`)} onUpload={() => { setUploadJob(job.id); fileInput.current?.click(); }} />)}
+        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""}`} key={column.key} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => setDropColumn(undefined)} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) void jobAction(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={addJob}><Plus size={17} /></button></div><div className="column-content">
+          {jobs.map((job) => <JobCard key={job.id} job={job} menuOpen={menuJob === job.id} onMenu={() => setMenuJob(menuJob === job.id ? undefined : job.id)} onAction={(action) => void jobAction(job, action)} onOpen={() => navigate(`/jobs/${job.id}`)} onUpload={() => { setUploadJob(job.id); fileInput.current?.click(); }} onDragEnd={() => setDropColumn(undefined)} />)}
           {!jobs.length && <div className="empty-column"><FolderOpen size={24} /><p>No hay jobs aquí</p></div>}
         </div></section>;
       })}
@@ -79,9 +81,9 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   </ProjectLayout>;
 }
 
-function JobCard({ job, menuOpen, onMenu, onAction, onOpen, onUpload }: { job: Job; menuOpen: boolean; onMenu: () => void; onAction: (action: JobAction) => void; onOpen: () => void; onUpload: () => void }) {
+function JobCard({ job, menuOpen, onMenu, onAction, onOpen, onUpload, onDragEnd }: { job: Job; menuOpen: boolean; onMenu: () => void; onAction: (action: JobAction) => void; onOpen: () => void; onUpload: () => void; onDragEnd: () => void }) {
   const progress = job.image_count ? Math.round(job.annotated_count / job.image_count * 100) : 0;
-  return <article className="job-card">
+  return <article className="job-card" draggable onDragStart={(event) => { event.dataTransfer.setData("text/plain", String(job.id)); event.dataTransfer.effectAllowed = "move"; }} onDragEnd={onDragEnd}>
     <div className="job-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${job.tag}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreHorizontal size={18} /></button>{menuOpen && <div className="context-menu" role="menu" onClick={(event) => event.stopPropagation()}>
       {job.status !== "unassigned" && <button role="menuitem" onClick={() => onAction("unassigned")}><FolderOpen size={15} /> Mover a sin asignar</button>}
       <button role="menuitem" onClick={() => onAction("assign")}><UserPlus size={15} /> Asignar etiquetado</button>

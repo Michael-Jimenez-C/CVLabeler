@@ -305,3 +305,9 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .member-option small { margin-top: 3px; color: #7996b7; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
 .member-option b { margin-left: auto; color: #a8bbd1; font-size: 9px; font-weight: 500; white-space: nowrap; }
 .distribution-note { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 7px; background: #18212d; color: #7996b7; font-size: 10px; line-height: 1.5; }
+
+.job-card[draggable="true"] { cursor: grab; }
+.job-card[draggable="true"]:active { cursor: grabbing; }
+.job-card button { cursor: pointer; }
+.board-column.drop-target { border-color: #8b5cf6; background: #8b5cf60c; box-shadow: inset 0 0 0 1px #8b5cf633; }
+.board-column.drop-target .empty-column { border-color: #8b5cf688; color: #a78bfa; }
