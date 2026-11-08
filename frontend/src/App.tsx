@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { ArrowRight, Boxes, Eye, EyeOff } from "lucide-react";
+import { api } from "./api";
+import type { User } from "./types";
+import { Brand } from "./components/Layout";
+import Projects from "./pages/Projects";
+import ProjectBoard from "./pages/ProjectBoard";
+import JobGrid from "./pages/JobGrid";
+import Annotator from "./pages/Annotator";
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [path, setPath] = useState(window.location.pathname);
+
+  useEffect(() => {
+    api<User>("/api/auth/me").then(setUser).catch(() => setUser(null)).finally(() => setLoading(false));
+    const onPopState = () => setPath(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = (next: string) => {
+    window.history.pushState({}, "", next);
+    setPath(next);
+    window.scrollTo(0, 0);
+  };
+
+  if (loading) return <div className="page-loading"><Boxes size={28} /> Cargando CVLabeler…</div>;
+  if (!user) return <Login onLogin={setUser} />;
+
+  const projectMatch = path.match(/^\/projects\/(\d+)$/);
+  const jobMatch = path.match(/^\/jobs\/(\d+)$/);
+  const taskMatch = path.match(/^\/tasks\/([\w-]+)$/);
+  const common = { navigate, onLogout: async () => { await api("/api/auth/logout", { method: "POST" }); setUser(null); navigate("/"); } };
+
+  if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
+  if (jobMatch) return <JobGrid {...common} jobId={Number(jobMatch[1])} />;
+  if (taskMatch) return <Annotator taskId={taskMatch[1]} navigate={navigate} />;
+  return <Projects {...common} user={user} />;
+}
+
+function Login({ onLogin }: { onLogin: (user: User) => void }) {
+  const [email, setEmail] = useState("demo@cvlabeler.local");
+  const [password, setPassword] = useState("demo1234");
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      onLogin(await api<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }));
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="login-page">
+      <section className="login-story">
+        <Brand />
+        <div className="login-copy">
+          <span className="eyebrow">DATOS QUE ENSEÑAN</span>
+          <h1>Etiqueta mejor.<br /><span>Construye antes.</span></h1>
+          <p>Una herramienta open source para convertir imágenes en datasets precisos, sin fricción.</p>
+          <div className="login-feature"><span>01</span> Dibuja bounding boxes con precisión</div>
+          <div className="login-feature"><span>02</span> Organiza jobs y revisa avances</div>
+          <div className="login-feature"><span>03</span> Conserva el control de tus datos</div>
+        </div>
+        <small>Open source · Self-hosted · S3 compatible</small>
+      </section>
+      <section className="login-form-wrap">
+        <form className="login-form" onSubmit={submit}>
+          <div className="mobile-brand"><Brand /></div>
+          <span className="eyebrow">BIENVENIDO</span>
+          <h2>Tu próximo dataset empieza aquí.</h2>
+          <p>Ingresa a tu espacio de trabajo.</p>
+          <label>Correo electrónico<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="username" /></label>
+          <label>Contraseña<div className="password-field"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete="current-password" /><button type="button" aria-label="Mostrar contraseña" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>
+          {error && <div className="error-message">{error}</div>}
+          <button className="primary login-submit" disabled={busy}>{busy ? "Ingresando…" : <>Ingresar <ArrowRight size={18} /></>}</button>
+          <div className="demo-note"><strong>Acceso demo</strong><span>demo@cvlabeler.local · demo1234</span></div>
+        </form>
+      </section>
+    </main>
+  );
+}

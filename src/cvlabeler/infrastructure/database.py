@@ -1,0 +1,135 @@
+from collections.abc import Generator
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, ForeignKey, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+from cvlabeler.config import DATABASE_URL
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    email: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+
+
+class UserWorkspace(Base):
+    __tablename__ = "user_workspaces"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(10), default="admin")
+
+
+class ProjectTypeRecord(Base):
+    __tablename__ = "project_types"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(30), unique=True)
+    description: Mapped[str] = mapped_column(Text)
+
+
+class StatusRecord(Base):
+    __tablename__ = "statuses"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(20), unique=True)
+    description: Mapped[str] = mapped_column(Text)
+
+
+class ResourceTypeRecord(Base):
+    __tablename__ = "resource_types"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(20), unique=True)
+    description: Mapped[str] = mapped_column(Text)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    project_type: Mapped[int] = mapped_column(ForeignKey("project_types.id"))
+    project_metadata: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    jobs: Mapped[list["LabelingJob"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+
+
+class Resource(Base):
+    __tablename__ = "resources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    prefix: Mapped[str] = mapped_column(String(255), unique=True)
+    type: Mapped[int] = mapped_column(ForeignKey("resource_types.id"))
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+
+
+class ModelRecord(Base):
+    __tablename__ = "models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    url: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class LabelingJob(Base):
+    __tablename__ = "labeling_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tag: Mapped[str] = mapped_column(String(100))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    status: Mapped[int] = mapped_column(ForeignKey("statuses.id"), default=0)
+    assigned_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    project: Mapped[Project] = relationship(back_populates="jobs")
+    tasks: Mapped[list["Task"]] = relationship(back_populates="job", cascade="all, delete-orphan")
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (UniqueConstraint("resource_id", "project_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("resources.id"))
+    labeling_job_id: Mapped[int] = mapped_column(ForeignKey("labeling_jobs.id"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    data: Mapped[dict] = mapped_column(JSON, default=lambda: {"annotations": []})
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    job: Mapped[LabelingJob] = relationship(back_populates="tasks")
+    resource: Mapped[Resource] = relationship()
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"))
+    data: Mapped[dict] = mapped_column(JSON)
+
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def get_db() -> Generator[Session]:
+    with SessionLocal() as session:
+        yield session

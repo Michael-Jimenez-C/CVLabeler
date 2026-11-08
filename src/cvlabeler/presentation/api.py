@@ -1,0 +1,226 @@
+from pathlib import Path
+from uuid import uuid4
+
+from botocore.exceptions import ClientError
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from cvlabeler.application.service import (
+    create_project,
+    job_dict,
+    project_dict,
+    save_annotations,
+    task_dict,
+)
+from cvlabeler.domain import JobStatus, ResourceType
+from cvlabeler.infrastructure import storage
+from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, Task, User, UserWorkspace, get_db
+from cvlabeler.presentation.schemas import AnnotationsInput, JobInput, JobStatusInput, LoginInput, ProjectInput
+from cvlabeler.security import verify_password
+
+router = APIRouter(prefix="/api")
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    user_id = request.session.get("user_id")
+    user = db.get(User, user_id) if user_id else None
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesión no válida")
+    return user
+
+
+def user_project(db: Session, user: User, project_id: int) -> Project:
+    project = db.scalar(
+        select(Project)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+        .where(Project.id == project_id, UserWorkspace.user_id == user.id)
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+    return project
+
+
+def user_job(db: Session, user: User, job_id: int) -> LabelingJob:
+    job = db.scalar(
+        select(LabelingJob)
+        .join(Project, Project.id == LabelingJob.project_id)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+        .options(joinedload(LabelingJob.tasks).joinedload(Task.resource), joinedload(LabelingJob.project))
+        .where(LabelingJob.id == job_id, UserWorkspace.user_id == user.id)
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Job no encontrado")
+    return job
+
+
+def user_task(db: Session, user: User, task_id: str) -> Task:
+    task = db.scalar(
+        select(Task)
+        .join(Project, Project.id == Task.project_id)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+        .options(joinedload(Task.resource), joinedload(Task.job).joinedload(LabelingJob.project))
+        .where(Task.id == task_id, UserWorkspace.user_id == user.id)
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    return task
+
+
+@router.post("/auth/login")
+def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == data.email.lower().strip()))
+    if not user or not verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
+    request.session["user_id"] = user.id
+    return {"id": user.id, "email": user.email, "name": user.name}
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request):
+    request.session.clear()
+    return Response(status_code=204)
+
+
+@router.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return {"id": user.id, "email": user.email, "name": user.name}
+
+
+@router.get("/projects")
+def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    projects = db.scalars(
+        select(Project)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+        .where(UserWorkspace.user_id == user.id)
+        .order_by(Project.id.desc())
+    ).all()
+    return [project_dict(db, project) for project in projects]
+
+
+@router.post("/projects", status_code=201)
+def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        project = create_project(db, user, data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return project_dict(db, project)
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    project = user_project(db, user, project_id)
+    return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
+
+
+@router.post("/projects/{project_id}/jobs", status_code=201)
+def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    project = user_project(db, user, project_id)
+    job = LabelingJob(tag=data.tag.strip(), project_id=project.id, status=int(JobStatus.UNASSIGNED))
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return job_dict(job)
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = user_job(db, user, job_id)
+    return {
+        **job_dict(job),
+        "project": project_dict(db, job.project),
+        "project_id": job.project_id,
+        "tasks": [task_dict(task) for task in job.tasks],
+    }
+
+
+@router.patch("/jobs/{job_id}")
+def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = user_job(db, user, job_id)
+    job.status = int(data.status)
+    if data.status != JobStatus.UNASSIGNED:
+        job.assigned_id = user.id
+    db.commit()
+    return job_dict(job)
+
+
+@router.post("/jobs/{job_id}/tasks", status_code=201)
+def upload_tasks(
+    job_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    job = user_job(db, user, job_id)
+    if not files or len(files) > 100:
+        raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
+    if any(not file.content_type or not file.content_type.startswith("image/") for file in files):
+        raise HTTPException(status_code=415, detail="Todos los archivos deben ser imágenes")
+    created = []
+    for file in files:
+        filename = Path(file.filename or "imagen").name[:255]
+        key = f"projects/{job.project_id}/{uuid4().hex}"
+        try:
+            storage.upload_image(key, file.file, file.content_type)
+        except (ClientError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        resource = Resource(
+            name=filename,
+            workspace_id=job.project.workspace_id,
+            prefix=key,
+            type=int(ResourceType.IMAGE),
+        )
+        db.add(resource)
+        db.flush()
+        task = Task(
+            id=str(uuid4()),
+            resource_id=resource.id,
+            labeling_job_id=job.id,
+            project_id=job.project_id,
+            data={"annotations": []},
+        )
+        db.add(task)
+        db.flush()
+        created.append(task_dict(task))
+    job.status = int(JobStatus.IN_PROGRESS)
+    job.assigned_id = user.id
+    db.commit()
+    return created
+
+
+@router.get("/tasks/{task_id}")
+def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    task = user_task(db, user, task_id)
+    siblings = db.scalars(select(Task).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
+    return {
+        **task_dict(task),
+        "job_id": task.labeling_job_id,
+        "project_id": task.project_id,
+        "classes": task.job.project.project_metadata.get("classes", []),
+        "task_ids": [item.id for item in siblings],
+    }
+
+
+@router.put("/tasks/{task_id}/annotations")
+def update_annotations(
+    task_id: str,
+    data: AnnotationsInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    task = user_task(db, user, task_id)
+    try:
+        save_annotations(db, task, data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return task_dict(task)
+
+
+@router.get("/tasks/{task_id}/image")
+def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    task = user_task(db, user, task_id)
+    try:
+        content, content_type = storage.download_image(task.resource.prefix)
+    except ClientError as error:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
+    return Response(content=content, media_type=content_type)

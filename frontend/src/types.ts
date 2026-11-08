@@ -1,0 +1,65 @@
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface LabelClass {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface Annotation {
+  id: string;
+  class_id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  project_type: string;
+  classes: LabelClass[];
+  image_count: number;
+  annotated_count: number;
+  thumbnail_task_id: string | null;
+}
+
+export interface Job {
+  id: number;
+  tag: string;
+  status: "unassigned" | "in_progress" | "review" | "dataset";
+  status_id: number;
+  assigned_id: string | null;
+  image_count: number;
+  annotated_count: number;
+}
+
+export interface ProjectDetail extends Project {
+  jobs: Job[];
+}
+
+export interface Task {
+  id: string;
+  name: string;
+  done: boolean;
+  annotations: Annotation[];
+  image_url: string;
+}
+
+export interface JobDetail extends Job {
+  project: Project;
+  project_id: number;
+  tasks: Task[];
+}
+
+export interface TaskDetail extends Task {
+  job_id: number;
+  project_id: number;
+  classes: LabelClass[];
+  task_ids: string[];
+}

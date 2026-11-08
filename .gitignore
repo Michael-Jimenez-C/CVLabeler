@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.venv
+
+# Frontend
+node_modules/
+*.tsbuildinfo
+
+# Local data and secrets
+*.db
+.env
+
+# Local project references
+RULES.md
+*_no_commitear.png
