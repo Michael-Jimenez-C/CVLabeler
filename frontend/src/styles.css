@@ -57,8 +57,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .password-field input { padding-right: 44px; }
 .password-field button { position: absolute; right: 4px; top: 12px; border: 0; background: none; color: #7996b7; padding: 9px; }
 .login-submit { width: 100%; margin-top: 8px; padding: 12px; }
-.demo-note { display: flex; flex-direction: column; gap: 4px; text-align: center; margin-top: 24px; padding: 13px; border-radius: 8px; background: #2d3a4d66; color: #7996b7; font-size: 11px; }
-.demo-note strong { color: #a8bbd1; font-weight: 600; }
 .mobile-brand { display: none; }
 
 .projects-page { min-height: 100vh; background: #1e2633; }

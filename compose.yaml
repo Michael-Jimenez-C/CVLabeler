@@ -3,13 +3,7 @@ services:
     build: .
     ports:
       - "8000:8000"
-    environment:
-      DATABASE_URL: postgresql+psycopg://cvlabeler:cvlabeler@db:5432/cvlabeler
-      SESSION_SECRET: local-compose-secret-change-in-production
-      S3_ENDPOINT_URL: http://silo:9000
-      S3_ACCESS_KEY: cvlabeler
-      S3_SECRET_KEY: cvlabeler-secret
-      S3_BUCKET: cvlabeler
+    env_file: .env
     depends_on:
       db:
         condition: service_healthy
@@ -18,14 +12,11 @@ services:
 
   db:
     image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: cvlabeler
-      POSTGRES_PASSWORD: cvlabeler
-      POSTGRES_DB: cvlabeler
+    env_file: .env
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cvlabeler"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
       timeout: 3s
       retries: 20
@@ -34,8 +25,8 @@ services:
     image: pgsty/silo:latest
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: cvlabeler
-      MINIO_ROOT_PASSWORD: cvlabeler-secret
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
     ports:
       - "9000:9000"
       - "9001:9001"

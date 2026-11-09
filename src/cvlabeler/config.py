@@ -1,13 +1,44 @@
-import os
 from pathlib import Path
 
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 BASE_DIR = Path(__file__).resolve().parents[2]
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'cvlabeler.db'}")
-SESSION_SECRET = os.getenv("SESSION_SECRET", "cvlabeler-local-development-secret")
-SECURE_COOKIES = os.getenv("SECURE_COOKIES", "false").lower() == "true"
-AUTO_SEED = os.getenv("AUTO_SEED", "true").lower() == "true"
-S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "http://localhost:9000")
-S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "cvlabeler")
-S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "cvlabeler-secret")
-S3_BUCKET = os.getenv("S3_BUCKET", "cvlabeler")
-FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST", BASE_DIR / "frontend" / "dist"))
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
+
+    database_url: str = f"sqlite:///{BASE_DIR / 'cvlabeler.db'}"
+    session_secret: str
+    secure_cookies: bool = False
+    auto_seed: bool = True
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_access_key: str
+    s3_secret_key: str
+    s3_bucket: str = "cvlabeler"
+    demo_email: str | None = None
+    demo_name: str | None = None
+    demo_password: str | None = None
+    frontend_dist: Path = BASE_DIR / "frontend" / "dist"
+
+    @model_validator(mode="after")
+    def require_demo_credentials(self):
+        if self.auto_seed and not all((self.demo_email, self.demo_name, self.demo_password)):
+            raise ValueError("DEMO_EMAIL, DEMO_NAME y DEMO_PASSWORD son obligatorias con AUTO_SEED=true")
+        return self
+
+
+settings = Settings()
+DATABASE_URL = settings.database_url
+SESSION_SECRET = settings.session_secret
+SECURE_COOKIES = settings.secure_cookies
+AUTO_SEED = settings.auto_seed
+S3_ENDPOINT_URL = settings.s3_endpoint_url
+S3_ACCESS_KEY = settings.s3_access_key
+S3_SECRET_KEY = settings.s3_secret_key
+S3_BUCKET = settings.s3_bucket
+DEMO_EMAIL = settings.demo_email
+DEMO_NAME = settings.demo_name
+DEMO_PASSWORD = settings.demo_password
+FRONTEND_DIST = settings.frontend_dist

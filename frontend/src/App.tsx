@@ -44,8 +44,8 @@ export default function App() {
 }
 
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
-  const [email, setEmail] = useState("demo@cvlabeler.local");
-  const [password, setPassword] = useState("demo1234");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -87,7 +87,6 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
           <label>Contraseña<div className="password-field"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete="current-password" /><button type="button" aria-label="Mostrar contraseña" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>
           {error && <div className="error-message">{error}</div>}
           <button className="primary login-submit" disabled={busy}>{busy ? "Ingresando…" : <>Ingresar <ArrowRight size={18} /></>}</button>
-          <div className="demo-note"><strong>Acceso demo</strong><span>demo@cvlabeler.local · demo1234</span></div>
         </form>
       </section>
     </main>

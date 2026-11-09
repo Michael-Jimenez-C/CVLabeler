@@ -3,7 +3,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from cvlabeler.config import AUTO_SEED
+from cvlabeler.config import AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     JOB_STATUS_NAMES,
     PROJECT_TYPE_NAMES,
@@ -63,16 +63,12 @@ def initialize_database() -> None:
                 workspace = Workspace(id=str(uuid4()), name="Mi espacio")
                 db.add(workspace)
                 db.flush()
-            members = [
-                ("demo@cvlabeler.local", "Demo"),
-                ("ana@cvlabeler.local", "Ana Torres"),
-                ("luis@cvlabeler.local", "Luis Chen"),
-            ]
+            members = [(DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD)]
             users = []
-            for email, name in members:
+            for email, name, password in members:
                 user = db.scalar(select(User).where(User.email == email))
                 if not user:
-                    user = User(id=str(uuid4()), email=email, name=name, password_hash=hash_password("demo1234"))
+                    user = User(id=str(uuid4()), email=email, name=name, password_hash=hash_password(password))
                     db.add(user)
                     db.flush()
                 if not db.get(UserWorkspace, (workspace.id, user.id)):

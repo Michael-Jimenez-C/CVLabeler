@@ -4,17 +4,23 @@ Herramienta open source de etiquetado de imágenes con bounding boxes. Incluye a
 
 ## Arranque con Podman
 
+Copia el ejemplo de configuración y completa todos los placeholders en tu archivo local:
+
+```bash
+cp .env.example .env
+```
+
+Genera un `SESSION_SECRET` aleatorio y define credenciales propias para PostgreSQL, el usuario demo y SILO. Mantén sincronizados los valores `POSTGRES_*` con `DATABASE_URL`, y `S3_ACCESS_KEY`/`S3_SECRET_KEY` con las credenciales de SILO. Para Compose, `DATABASE_URL` debe usar el host `db` y `S3_ENDPOINT_URL` debe ser `http://silo:9000`.
+
+Después inicia los servicios:
+
 ```bash
 podman compose up --build
 ```
 
-Abre `http://localhost:8000`.
+Abre `http://localhost:8000`. La consola de SILO queda disponible en `http://localhost:9001`; utiliza las credenciales definidas en tu `.env`.
 
-- Usuario demo: `demo@cvlabeler.local`
-- Contraseña: `demo1234`
-- Consola SILO: `http://localhost:9001` (`cvlabeler` / `cvlabeler-secret`)
-
-La aplicación usa PostgreSQL y SILO en este modo. Los datos quedan en volúmenes de Podman. Cambia las credenciales y `SESSION_SECRET` antes de exponer el servicio.
+La aplicación usa PostgreSQL y SILO en este modo. Los datos quedan en volúmenes de Podman. El archivo `.env` está ignorado por Git: no lo compartas ni lo confirmes en el repositorio. Usa cookies seguras y credenciales robustas antes de exponer el servicio.
 
 ## Desarrollo local
 
@@ -44,18 +50,19 @@ uv run uvicorn main:app --app-dir src
 
 ## Configuración
 
-| Variable | Valor local |
+| Variable | Uso |
 | --- | --- |
-| `DATABASE_URL` | `sqlite:///./cvlabeler.db` |
-| `SESSION_SECRET` | secreto de desarrollo |
-| `SECURE_COOKIES` | `false` |
-| `AUTO_SEED` | `true` |
-| `S3_ENDPOINT_URL` | `http://localhost:9000` |
-| `S3_ACCESS_KEY` | `cvlabeler` |
-| `S3_SECRET_KEY` | `cvlabeler-secret` |
-| `S3_BUCKET` | `cvlabeler` |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Base de datos y credenciales del contenedor PostgreSQL. |
+| `DATABASE_URL` | URL de SQLAlchemy; en Compose debe apuntar al servicio `db`. |
+| `SESSION_SECRET` | Secreto aleatorio para firmar sesiones. |
+| `SECURE_COOKIES` | Activa cookies exclusivas de HTTPS cuando el despliegue lo permita. |
+| `AUTO_SEED` | Controla la creación de datos de demostración. |
+| `DEMO_EMAIL`, `DEMO_NAME`, `DEMO_PASSWORD` | Configuración local asociada al usuario de demostración. |
+| `S3_ENDPOINT_URL` | Endpoint del almacenamiento; en Compose usa el servicio `silo`. |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
+| `S3_BUCKET` | Bucket utilizado por la aplicación. |
 
-Usa `AUTO_SEED=false` para omitir el usuario y proyecto demo. Para PostgreSQL, usa una URL como `postgresql+psycopg://usuario:clave@host:5432/cvlabeler`.
+Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
 ## Estructura
 
