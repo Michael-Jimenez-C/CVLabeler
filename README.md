@@ -12,7 +12,13 @@ cp .env.example .env
 
 Genera un `SESSION_SECRET` aleatorio y define credenciales propias para PostgreSQL, el usuario demo y SILO. Mantén sincronizados los valores `POSTGRES_*` con `DATABASE_URL`, y `S3_ACCESS_KEY`/`S3_SECRET_KEY` con las credenciales de SILO. Para Compose, `DATABASE_URL` debe usar el host `db` y `S3_ENDPOINT_URL` debe ser `http://silo:9000`.
 
-Después inicia los servicios:
+Después inicia los servicios con el script, que también compila el frontend y espera a que la aplicación responda:
+
+```bash
+./start.sh
+```
+
+Alternativa manual:
 
 ```bash
 podman compose up --build
