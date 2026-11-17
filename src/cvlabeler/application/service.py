@@ -112,7 +112,7 @@ def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
     class_ids = {item["id"] for item in task.job.project.project_metadata.get("classes", [])}
     if any(annotation.class_id not in class_ids for annotation in data.annotations):
         raise ValueError("La clase no pertenece al proyecto")
-    task.data = {"annotations": [annotation.model_dump() for annotation in data.annotations]}
+    task.data = {"annotations": [annotation.model_dump(exclude_none=True) for annotation in data.annotations]}
     task.done = data.done
     db.commit()
 

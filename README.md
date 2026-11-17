@@ -1,6 +1,6 @@
 # CVLabeler
 
-Herramienta open source de etiquetado de imágenes con bounding boxes. Incluye autenticación, proyectos, jobs, carga de imágenes a almacenamiento S3 y un editor SVG con coordenadas normalizadas.
+Herramienta open source de etiquetado de imágenes con bounding boxes y polígonos. Incluye autenticación, proyectos, jobs, carga de imágenes a almacenamiento S3 y un editor SVG con coordenadas normalizadas.
 
 ## Arranque con Podman
 
@@ -79,4 +79,4 @@ Consulta `.env.example` para ver la lista completa y sus placeholders. No incluy
 - `frontend/src/`: aplicación React compilada con Vite.
 - `compose.yaml`: FastAPI, PostgreSQL y SILO.
 
-Las anotaciones se guardan en `task.data` con `x`, `y`, `width` y `height` normalizados entre 0 y 1. El editor permite dibujar, seleccionar, eliminar, cambiar de clase, navegar entre imágenes y guardar con `Ctrl+S`.
+Las anotaciones se guardan en `task.data` con coordenadas normalizadas entre 0 y 1: las cajas usan `x`, `y`, `width` y `height`; los polígonos usan `type: "polygon"` y una lista `points` de al menos tres vértices. El editor permite dibujar cajas con `B` y polígonos con `P`. Para cerrar un polígono, pulsa su primer vértice; `Escape` cancela el borrador y `Backspace` elimina su último vértice. También permite seleccionar, mover, eliminar, cambiar de clase, navegar entre imágenes y guardar con `Ctrl+S`.

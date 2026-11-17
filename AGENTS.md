@@ -36,11 +36,11 @@ Este archivo es la referencia operativa obligatoria para trabajar en este reposi
 
 ## 2. Propósito y estado del producto
 
-CVLabeler es una aplicación self-hosted para etiquetar imágenes con bounding boxes. Permite autenticarse con usuario y contraseña, crear proyectos y clases, organizar labeling jobs, repartir imágenes entre miembros del workspace, dibujar y editar anotaciones, y mover trabajos por un flujo de revisión hasta dataset.
+CVLabeler es una aplicación self-hosted para etiquetar imágenes con bounding boxes y polígonos. Permite autenticarse con usuario y contraseña, crear proyectos y clases, organizar labeling jobs, repartir imágenes entre miembros del workspace, dibujar y editar anotaciones, y mover trabajos por un flujo de revisión hasta dataset.
 
 La interfaz es una SPA en React servida por Vite durante desarrollo y por FastAPI después de compilarla. El backend usa FastAPI, SQLAlchemy y almacenamiento compatible con S3. En desarrollo puede usar SQLite; Compose usa PostgreSQL y SILO como servicio S3 local.
 
-El editor implementado actualmente se centra en bounding boxes. `ProjectType.CLASSIFICATION` existe como valor de dominio, pero no implica que haya un editor de clasificación completo. `models` y `predictions` existen en el modelo relacional, pero no tienen un flujo HTTP completo. No documentes esas capacidades como terminadas.
+El editor implementado actualmente se centra en bounding boxes y polígonos. `ProjectType.CLASSIFICATION` existe como valor de dominio, pero no implica que haya un editor de clasificación completo. `models` y `predictions` existen en el modelo relacional, pero no tienen un flujo HTTP completo. No documentes esas capacidades como terminadas.
 
 ## 3. Distribución del repositorio
 
@@ -73,7 +73,7 @@ cvlabeler/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
-│   │       ├── Annotator.tsx           # Editor SVG de bounding boxes
+│   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
 │   │       └── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend
@@ -152,7 +152,7 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
 
 ### Formato de anotaciones
 
-`Task.data` tiene esta forma:
+`Task.data` admite cajas y polígonos en la misma lista:
 
 ```json
 {
@@ -160,18 +160,30 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
     {
       "id": "uuid",
       "class_id": 0,
+      "type": "box",
       "x": 0.1,
       "y": 0.2,
       "width": 0.3,
       "height": 0.4
+    },
+    {
+      "id": "uuid",
+      "class_id": 0,
+      "type": "polygon",
+      "points": [
+        { "x": 0.1, "y": 0.2 },
+        { "x": 0.3, "y": 0.2 },
+        { "x": 0.2, "y": 0.4 }
+      ]
     }
   ]
 }
 ```
 
-- `x`, `y`, `width` y `height` están normalizados respecto al ancho/alto de la imagen, no en píxeles.
-- `x` e `y` representan la esquina superior izquierda.
+- Todas las coordenadas y dimensiones están normalizadas respecto al ancho/alto de la imagen, no en píxeles.
+- En las cajas, `x` e `y` representan la esquina superior izquierda. Las cajas guardadas antes de incorporar polígonos no tienen `type` y se siguen interpretando como `box`.
 - El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.
+- Cada polígono tiene entre 3 y 1000 vértices `{x, y}` normalizados y no incluye dimensiones de caja.
 - `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente.
 - `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso.
 - El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
@@ -229,17 +241,18 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 
 Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
 
-### Editor de bounding boxes
+### Editor de bounding boxes y polígonos
 
 `Annotator.tsx` concentra el estado y las interacciones del editor:
 
-- Dibujo mediante pointer events y captura del puntero.
-- Selección, movimiento y redimensionado por esquinas y bordes.
-- Tamaño mínimo normalizado `0.005` y límites de imagen.
+- Dibujo de cajas mediante pointer events y captura del puntero; dibujo de polígonos agregando vértices con clics y cierre sobre el primer vértice.
+- Selección y movimiento de ambas formas; redimensionado de cajas por esquinas y bordes.
+- Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
 - Zoom entre 50 % y 300 %.
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
-- Confirmación antes de navegar con cambios sin guardar.
-- Guardado con `Ctrl+S` o `Cmd+S`; herramienta dibujar con `B`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
+- Confirmación antes de navegar con cambios sin guardar o con un polígono incompleto.
+- Guardado con `Ctrl+S` o `Cmd+S`; caja con `B`, polígono con `P`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
+- Durante el dibujo de un polígono, `Backspace` elimina el último vértice y `Escape` cancela el borrador; no se puede guardar hasta cerrarlo o cancelarlo.
 
 Al modificar el editor, verifica tanto las coordenadas guardadas como las interacciones con ratón/puntero, atajos, cambio de imagen y estados sucio/guardando/error. No conviertas coordenadas a píxeles en la API ni persistas borradores locales como si ya estuvieran guardados.
 

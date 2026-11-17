@@ -88,4 +88,4 @@ COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification. Valor
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
-COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id y coordenadas normalizadas x, y, width, height.';
+COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; las cajas usan x, y, width, height y los polígonos type=polygon con points, todo normalizado.';

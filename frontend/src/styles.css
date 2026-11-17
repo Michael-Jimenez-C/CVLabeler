@@ -171,7 +171,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .image-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .2s, opacity .2s; }
 .image-card:hover img { transform: scale(1.035); opacity: .8; }
 .image-thumb svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.image-thumb rect { fill: #8b5cf611; stroke: #a78bfa; stroke-width: .008; }
+.image-thumb rect, .image-thumb polygon { fill: #8b5cf611; stroke: #a78bfa; stroke-width: .008; }
 .done-badge { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #c4b5fd; background: #1e2633dd; }
 .image-card > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #d1dae6; font-size: 10px; margin: 8px 0 3px; }
 .image-card > small { display: block; color: #59799e; font-size: 9px; }
@@ -212,9 +212,13 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .canvas-document { position: relative; flex: 0 0 auto; max-width: none; line-height: 0; user-select: none; touch-action: none; box-shadow: 0 8px 35px #0006; }
 .canvas-document img { display: block; width: 100%; height: auto; max-height: calc(100vh - 130px); object-fit: contain; pointer-events: none; }
 .annotation-canvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.annotation-canvas rect { fill: #8b5cf614; stroke-width: 2px; vector-effect: non-scaling-stroke; }
-.annotation-canvas rect.selected-box { fill: #8b5cf62b; stroke-width: 3px; }
-.resize-handle { position: absolute; z-index: 2; width: 12px; height: 12px; padding: 0; border: 2px solid #8b5cf6; border-radius: 50%; background: #f5f7fa; box-shadow: 0 1px 4px #0008; transform: translate(-50%, -50%); }
+.annotation-canvas rect, .annotation-canvas polygon { fill: #8b5cf614; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.annotation-canvas rect.selected-annotation, .annotation-canvas polygon.selected-annotation { fill: #8b5cf62b; stroke-width: 3px; }
+.annotation-canvas .polygon-draft { fill: none; stroke-width: 2px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.resize-handle, .polygon-vertex { position: absolute; z-index: 2; width: 12px; height: 12px; padding: 0; border: 2px solid #8b5cf6; border-radius: 50%; background: #f5f7fa; box-shadow: 0 1px 4px #0008; transform: translate(-50%, -50%); }
+.polygon-vertex { pointer-events: none; }
+.polygon-vertex.first-vertex { z-index: 3; width: 18px; height: 18px; border-width: 3px; pointer-events: auto; cursor: pointer; }
+.polygon-hint { position: absolute; top: 12px; left: 50%; z-index: 3; padding: 8px 12px; border: 1px solid #394e6b; border-radius: 7px; background: #18212dee; color: #a8bbd1; font-size: 10px; line-height: 1.4; transform: translateX(-50%); pointer-events: none; }
 .label-editor { position: absolute; z-index: 4; width: 224px; max-width: calc(100vw - 32px); margin: 10px 0 0 10px; padding: 6px; border: 1px solid #59799e; border-radius: 9px; background: #18212df5; box-shadow: 0 14px 35px #0008; line-height: normal; cursor: default; backdrop-filter: blur(8px); }
 .label-editor.align-right { margin-left: -10px; transform: translateX(-100%); }
 .label-editor.align-above { margin-top: -10px; transform: translateY(-100%); }
@@ -234,9 +238,9 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .resize-ne, .resize-sw { cursor: nesw-resize; }
 .resize-n, .resize-s { cursor: ns-resize; }
 .resize-e, .resize-w { cursor: ew-resize; }
-.tool-draw .canvas-document { cursor: crosshair; }
+.tool-draw .canvas-document, .tool-polygon .canvas-document { cursor: crosshair; }
 .tool-select .canvas-document { cursor: default; }
-.tool-select .annotation-canvas rect { cursor: move; }
+.tool-select .annotation-canvas rect, .tool-select .annotation-canvas polygon { cursor: move; }
 .tool-rail { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 5px; border-left: 1px solid #32435a; background: #18212d; }
 .tool-rail button { display: grid; place-items: center; width: 35px; height: 35px; border: 1px solid transparent; border-radius: 7px; background: none; color: #7996b7; }
 .tool-rail button:hover:not(:disabled), .tool-rail button.active { background: #8b5cf617; border-color: #8b5cf644; color: #c4b5fd; }

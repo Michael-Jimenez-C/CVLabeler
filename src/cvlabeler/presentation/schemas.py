@@ -30,16 +30,33 @@ class AssignmentInput(BaseModel):
     user_ids: list[str] = Field(default_factory=list, max_length=50)
 
 
+class PointInput(BaseModel):
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
 class AnnotationInput(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     class_id: int = Field(ge=0)
-    x: float = Field(ge=0, le=1)
-    y: float = Field(ge=0, le=1)
-    width: float = Field(gt=0, le=1)
-    height: float = Field(gt=0, le=1)
+    type: Literal["box", "polygon"] = "box"
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)
+    width: float | None = Field(default=None, gt=0, le=1)
+    height: float | None = Field(default=None, gt=0, le=1)
+    points: list[PointInput] | None = Field(default=None, min_length=3, max_length=1000)
 
     @model_validator(mode="after")
-    def fits_image(self):
+    def valid_shape(self):
+        if self.type == "polygon":
+            if self.points is None:
+                raise ValueError("El polígono necesita al menos tres vértices")
+            if any(value is not None for value in (self.x, self.y, self.width, self.height)):
+                raise ValueError("El polígono no admite dimensiones de caja")
+            return self
+        if self.points is not None:
+            raise ValueError("La caja no admite vértices de polígono")
+        if any(value is None for value in (self.x, self.y, self.width, self.height)):
+            raise ValueError("La caja necesita posición y dimensiones")
         if self.x + self.width > 1 or self.y + self.height > 1:
             raise ValueError("La anotación excede los límites de la imagen")
         return self

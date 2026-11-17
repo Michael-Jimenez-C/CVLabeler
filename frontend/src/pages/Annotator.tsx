@@ -1,21 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Maximize, Minus, MousePointer2, Plus, Save, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Maximize, Minus, MousePointer2, Pentagon, Plus, Save, Square, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, TaskDetail } from "../types";
+import type { Annotation, BoxAnnotation, Point, PolygonAnnotation, TaskDetail } from "../types";
 
 interface Props { taskId: string; navigate: (path: string) => void }
-type Point = { x: number; y: number };
 type Corner = "nw" | "ne" | "sw" | "se";
 type Edge = "n" | "e" | "s" | "w";
 type ResizeHandle = Corner | Edge;
+type Tool = "draw" | "select" | "polygon";
 type Interaction =
   | { kind: "draw"; pointerId: number; start: Point }
-  | { kind: "move"; pointerId: number; start: Point; box: Annotation }
-  | { kind: "resize"; pointerId: number; box: Annotation; handle: ResizeHandle };
+  | { kind: "move"; pointerId: number; start: Point; annotation: Annotation }
+  | { kind: "resize"; pointerId: number; box: BoxAnnotation; handle: ResizeHandle };
 
 const MIN_BOX_SIZE = 0.005;
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
+const pointsAttribute = (points: Point[]) => points.map((point) => `${point.x},${point.y}`).join(" ");
+const annotationBounds = (annotation: Annotation) => {
+  if (annotation.type !== "polygon") {
+    return { left: annotation.x, top: annotation.y, right: annotation.x + annotation.width, bottom: annotation.y + annotation.height };
+  }
+  const xs = annotation.points.map((point) => point.x);
+  const ys = annotation.points.map((point) => point.y);
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+};
 
 export default function Annotator({ taskId, navigate }: Props) {
   const [task, setTask] = useState<TaskDetail>();
@@ -23,15 +32,17 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [selectedClass, setSelectedClass] = useState(0);
   const [selectedId, setSelectedId] = useState<string>();
   const [labelEditorId, setLabelEditorId] = useState<string>();
-  const [tool, setTool] = useState<"draw" | "select">("draw");
+  const [tool, setTool] = useState<Tool>("draw");
   const [selectModifier, setSelectModifier] = useState(false);
-  const [draft, setDraft] = useState<Annotation>();
+  const [draft, setDraft] = useState<BoxAnnotation>();
+  const [polygonDraft, setPolygonDraft] = useState<Point[]>([]);
+  const [polygonCursor, setPolygonCursor] = useState<Point>();
   const [zoom, setZoom] = useState(1);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const interaction = useRef<Interaction | undefined>(undefined);
-  const draftRef = useRef<Annotation | undefined>(undefined);
+  const draftRef = useRef<BoxAnnotation | undefined>(undefined);
   const canvas = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,12 +52,18 @@ export default function Annotator({ taskId, navigate }: Props) {
       setSelectedClass(data.classes[0]?.id || 0);
       setSelectedId(undefined);
       setLabelEditorId(undefined);
+      setPolygonDraft([]);
+      setPolygonCursor(undefined);
       setDirty(false);
     }).catch((reason) => setError(reason.message));
   }, [taskId]);
 
   const save = useCallback(async () => {
     if (!task) return;
+    if (polygonDraft.length) {
+      setError("Cierra o cancela el polígono antes de guardar");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -54,12 +71,12 @@ export default function Annotator({ taskId, navigate }: Props) {
       setDirty(false);
     } catch (reason) { setError((reason as Error).message); }
     finally { setSaving(false); }
-  }, [annotations, task]);
+  }, [annotations, polygonDraft.length, task]);
 
   const assignClass = useCallback((classId: number) => {
     if (!labelEditorId) return;
-    const box = annotations.find((item) => item.id === labelEditorId);
-    if (box && box.class_id !== classId) {
+    const annotation = annotations.find((item) => item.id === labelEditorId);
+    if (annotation && annotation.class_id !== classId) {
       setAnnotations((items) => items.map((item) => item.id === labelEditorId ? { ...item, class_id: classId } : item));
       setDirty(true);
     }
@@ -70,22 +87,32 @@ export default function Annotator({ taskId, navigate }: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Control") setSelectModifier(true);
-      if (event.key === "Escape") setLabelEditorId(undefined);
+      if (event.key === "Escape") {
+        setLabelEditorId(undefined);
+        setPolygonDraft([]);
+        setPolygonCursor(undefined);
+      }
       if ((event.ctrlKey || event.metaKey) && event.key === "s") { event.preventDefault(); void save(); }
+      if (event.key === "Backspace" && polygonDraft.length) {
+        event.preventDefault();
+        setPolygonDraft((points) => points.slice(0, -1));
+        return;
+      }
       if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
         setAnnotations((items) => items.filter((item) => item.id !== selectedId));
         setSelectedId(undefined);
         setLabelEditorId(undefined);
         setDirty(true);
       }
-      if (event.key === "b") { setTool("draw"); setLabelEditorId(undefined); }
-      if (event.key === "v") setTool("select");
+      if (event.key === "b") { setTool("draw"); setLabelEditorId(undefined); setPolygonDraft([]); }
+      if (event.key === "p") { setTool("polygon"); setLabelEditorId(undefined); }
+      if (event.key === "v") { setTool("select"); setPolygonDraft([]); setPolygonCursor(undefined); }
       const classIndex = Number(event.key) - 1;
       if (task?.classes[classIndex]) {
         if (labelEditorId) assignClass(task.classes[classIndex].id);
         else {
           setSelectedClass(task.classes[classIndex].id);
-          setTool("draw");
+          setTool((current) => current === "polygon" ? "polygon" : "draw");
         }
       }
     };
@@ -101,12 +128,30 @@ export default function Annotator({ taskId, navigate }: Props) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [assignClass, labelEditorId, save, selectedId, task]);
+  }, [assignClass, labelEditorId, polygonDraft.length, save, selectedId, task]);
 
   const selectionActive = tool === "select" || selectModifier;
   const pointFromEvent = (event: { clientX: number; clientY: number }): Point => {
     const bounds = canvas.current!.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) };
+  };
+  const closePolygon = () => {
+    if (polygonDraft.length < 3) return;
+    const polygon: PolygonAnnotation = { id: crypto.randomUUID(), class_id: selectedClass, type: "polygon", points: polygonDraft };
+    setAnnotations((items) => [...items, polygon]);
+    setSelectedId(polygon.id);
+    setLabelEditorId(polygon.id);
+    setPolygonDraft([]);
+    setPolygonCursor(undefined);
+    setDirty(true);
+  };
+  const nearFirstVertex = (event: { clientX: number; clientY: number }) => {
+    const bounds = canvas.current?.getBoundingClientRect();
+    const first = polygonDraft[0];
+    if (!bounds || !first) return false;
+    const x = bounds.left + first.x * bounds.width;
+    const y = bounds.top + first.y * bounds.height;
+    return Math.hypot(event.clientX - x, event.clientY - y) <= 12;
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -115,24 +160,34 @@ export default function Annotator({ taskId, navigate }: Props) {
       setSelectedId(undefined);
       return;
     }
+    if (tool === "polygon") {
+      if (polygonDraft.length >= 3 && nearFirstVertex(event)) closePolygon();
+      else {
+        const point = pointFromEvent(event);
+        setSelectedId(undefined);
+        setPolygonDraft((points) => [...points, point]);
+        setPolygonCursor(point);
+      }
+      return;
+    }
     if (tool !== "draw") return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = pointFromEvent(event);
     interaction.current = { kind: "draw", pointerId: event.pointerId, start: point };
-    const box = { id: crypto.randomUUID(), class_id: selectedClass, x: point.x, y: point.y, width: 0, height: 0 };
+    const box: BoxAnnotation = { id: crypto.randomUUID(), class_id: selectedClass, x: point.x, y: point.y, width: 0, height: 0 };
     draftRef.current = box;
     setDraft(box);
   };
-  const moveBox = (event: PointerEvent<SVGRectElement>, box: Annotation) => {
+  const moveAnnotation = (event: PointerEvent<SVGElement>, annotation: Annotation) => {
     if (event.button !== 0 || (!selectionActive && !event.ctrlKey)) return;
     event.preventDefault();
     event.stopPropagation();
     canvas.current?.setPointerCapture(event.pointerId);
-    setSelectedId(box.id);
-    setLabelEditorId(box.id);
-    interaction.current = { kind: "move", pointerId: event.pointerId, start: pointFromEvent(event), box: { ...box } };
+    setSelectedId(annotation.id);
+    setLabelEditorId(annotation.id);
+    interaction.current = { kind: "move", pointerId: event.pointerId, start: pointFromEvent(event), annotation: { ...annotation } };
   };
-  const resizeBox = (event: PointerEvent<HTMLButtonElement>, box: Annotation, handle: ResizeHandle) => {
+  const resizeBox = (event: PointerEvent<HTMLButtonElement>, box: BoxAnnotation, handle: ResizeHandle) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -143,7 +198,10 @@ export default function Annotator({ taskId, navigate }: Props) {
   };
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const active = interaction.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active || active.pointerId !== event.pointerId) {
+      if (tool === "polygon") setPolygonCursor(pointFromEvent(event));
+      return;
+    }
     const point = pointFromEvent(event);
     if (active.kind === "draw") {
       if (!draftRef.current) return;
@@ -153,10 +211,17 @@ export default function Annotator({ taskId, navigate }: Props) {
       return;
     }
     if (active.kind === "move") {
-      const { box, start } = active;
-      const x = Math.max(0, Math.min(1 - box.width, box.x + point.x - start.x));
-      const y = Math.max(0, Math.min(1 - box.height, box.y + point.y - start.y));
-      setAnnotations((items) => items.map((item) => item.id === box.id ? { ...item, x, y } : item));
+      const { annotation, start } = active;
+      if (annotation.type === "polygon") {
+        const bounds = annotationBounds(annotation);
+        const dx = Math.max(-bounds.left, Math.min(1 - bounds.right, point.x - start.x));
+        const dy = Math.max(-bounds.top, Math.min(1 - bounds.bottom, point.y - start.y));
+        setAnnotations((items) => items.map((item) => item.id === annotation.id && item.type === "polygon" ? { ...item, points: annotation.points.map((vertex) => ({ x: vertex.x + dx, y: vertex.y + dy })) } : item));
+      } else {
+        const x = Math.max(0, Math.min(1 - annotation.width, annotation.x + point.x - start.x));
+        const y = Math.max(0, Math.min(1 - annotation.height, annotation.y + point.y - start.y));
+        setAnnotations((items) => items.map((item) => item.id === annotation.id ? { ...item, x, y } : item));
+      }
     } else {
       const { box, handle } = active;
       let left = box.x;
@@ -187,7 +252,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   };
   const goToTask = (direction: number) => {
     if (!task) return;
-    if (dirty && !window.confirm("Hay cambios sin guardar. ¿Continuar?")) return;
+    if ((dirty || polygonDraft.length) && !window.confirm("Hay cambios sin guardar. ¿Continuar?")) return;
     const index = task.task_ids.indexOf(task.id);
     const next = task.task_ids[index + direction];
     if (next) navigate(`/tasks/${next}`);
@@ -199,32 +264,68 @@ export default function Annotator({ taskId, navigate }: Props) {
     setLabelEditorId(undefined);
     setDirty(true);
   };
+  const activateTool = (next: Tool) => {
+    setTool(next);
+    setLabelEditorId(undefined);
+    if (next !== "polygon") {
+      setPolygonDraft([]);
+      setPolygonCursor(undefined);
+    }
+  };
+  const undo = () => {
+    if (polygonDraft.length) {
+      setPolygonDraft((points) => points.slice(0, -1));
+      setPolygonCursor(polygonDraft[polygonDraft.length - 2]);
+      return;
+    }
+    if (!annotations.length) return;
+    setAnnotations((items) => items.slice(0, -1));
+    setSelectedId(undefined);
+    setLabelEditorId(undefined);
+    setDirty(true);
+  };
   const classFor = (id: number) => task?.classes.find((item) => item.id === id);
   const currentIndex = task?.task_ids.indexOf(task.id) ?? 0;
-  const selectedBox = annotations.find((box) => box.id === selectedId);
-  const editorAlignRight = !!selectedBox && selectedBox.x + selectedBox.width > 0.6;
-  const editorAlignAbove = !!selectedBox && selectedBox.y + selectedBox.height > 0.7;
+  const selectedAnnotation = annotations.find((annotation) => annotation.id === selectedId);
+  const selectedBox = selectedAnnotation?.type !== "polygon" ? selectedAnnotation : undefined;
+  const selectedBounds = selectedAnnotation ? annotationBounds(selectedAnnotation) : undefined;
+  const editorAlignRight = !!selectedBounds && selectedBounds.right > 0.6;
+  const editorAlignAbove = !!selectedBounds && selectedBounds.bottom > 0.7;
 
   return <div className="annotator">
-    <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span>{dirty ? "Cambios sin guardar" : "Todos los cambios guardados"}</span></div></div><div className="task-pagination"><button className="icon-button" disabled={currentIndex <= 0} onClick={() => goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => goToTask(1)}><ChevronRight size={18} /></button></div><button className="primary save-button" disabled={saving || !dirty} onClick={() => void save()}>{saving ? "Guardando…" : <><Save size={16} /> Guardar <kbd>Ctrl S</kbd></>}</button></header>
-    <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { setSelectedClass(item.id); setLabelEditorId(undefined); setTool("draw"); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS</span>{annotations.map((box, index) => { const label = classFor(box.class_id); return <button key={box.id} className={selectedId === box.id ? "selected" : ""} onClick={() => { setSelectedId(box.id); setLabelEditorId(box.id); setTool("select"); }}><Square size={14} style={{ color: label?.color }} /><span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === box.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>Arrastra sobre la imagen para crear tu primera caja.</p>}</div><div className="shortcut-help"><span><kbd>B</kbd> Dibujar</span><span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Supr</kbd> Eliminar</span></div></aside>
+    <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span>{polygonDraft.length ? "Polígono sin cerrar" : dirty ? "Cambios sin guardar" : "Todos los cambios guardados"}</span></div></div><div className="task-pagination"><button className="icon-button" disabled={currentIndex <= 0} onClick={() => goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => goToTask(1)}><ChevronRight size={18} /></button></div><button className="primary save-button" disabled={saving || (!dirty && !polygonDraft.length)} onClick={() => void save()}>{saving ? "Guardando…" : <><Save size={16} /> Guardar <kbd>Ctrl S</kbd></>}</button></header>
+    <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { setSelectedClass(item.id); setLabelEditorId(undefined); setTool((current) => current === "polygon" ? "polygon" : "draw"); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedId === annotation.id ? "selected" : ""} onClick={() => { setSelectedId(annotation.id); setLabelEditorId(annotation.id); activateTool("select"); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>Dibuja una caja o agrega vértices para crear un polígono.</p>}</div><div className="shortcut-help"><span><kbd>B</kbd> Caja</span><span><kbd>P</kbd> Polígono</span><span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Supr</kbd> Eliminar</span></div></aside>
     <main className={`annotation-stage tool-${selectionActive ? "select" : tool}`}>
-      <div className="canvas-scroll"><div className="canvas-document" ref={canvas} style={{ width: `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}>
+      <div className="canvas-scroll"><div className="canvas-document" ref={canvas} style={{ width: `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (!interaction.current) setPolygonCursor(undefined); }}>
         {task && <img src={task.image_url} alt={task.name} draggable={false} onLoad={() => setError("")} onError={() => setError("No se pudo cargar la imagen")} />}
-        <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">{[...annotations, ...(draft ? [draft] : [])].map((box) => <rect key={box.id} className={selectedId === box.id ? "selected-box" : ""} x={box.x} y={box.y} width={box.width} height={box.height} style={{ stroke: classFor(box.class_id)?.color || "#a78bfa" }} onPointerDown={(event) => moveBox(event, box)} />)}</svg>
+        <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
+          {annotations.map((annotation) => {
+            const style = { stroke: classFor(annotation.class_id)?.color || "#a78bfa" };
+            const className = selectedId === annotation.id ? "selected-annotation" : "";
+            return annotation.type === "polygon"
+              ? <polygon key={annotation.id} className={className} points={pointsAttribute(annotation.points)} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />
+              : <rect key={annotation.id} className={className} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />;
+          })}
+          {draft && <rect x={draft.x} y={draft.y} width={draft.width} height={draft.height} style={{ stroke: classFor(draft.class_id)?.color || "#a78bfa" }} />}
+          {polygonDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttribute([...polygonDraft, ...(polygonCursor ? [polygonCursor] : [])])} style={{ stroke: classFor(selectedClass)?.color || "#a78bfa" }} />}
+        </svg>
+        {tool === "polygon" && polygonDraft.map((point, index) => index === 0
+          ? <button key={index} type="button" className="polygon-vertex first-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title={polygonDraft.length >= 3 ? "Cerrar polígono" : "Primer vértice"} aria-label="Cerrar polígono" onPointerDown={(event) => { event.stopPropagation(); closePolygon(); }} />
+          : <span key={index} className="polygon-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />)}
         {selectionActive && selectedBox && HANDLES.map((handle) => {
           const x = handle === "nw" || handle === "sw" || handle === "w" ? selectedBox.x : handle === "ne" || handle === "se" || handle === "e" ? selectedBox.x + selectedBox.width : selectedBox.x + selectedBox.width / 2;
           const y = handle === "nw" || handle === "ne" || handle === "n" ? selectedBox.y : handle === "sw" || handle === "se" || handle === "s" ? selectedBox.y + selectedBox.height : selectedBox.y + selectedBox.height / 2;
           return <button key={handle} type="button" className={`resize-handle resize-${handle}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} title="Arrastra para redimensionar" aria-label="Redimensionar caja" onPointerDown={(event) => resizeBox(event, selectedBox, handle)} />;
         })}
-        {selectedBox && labelEditorId === selectedBox.id && <div className={`label-editor${editorAlignRight ? " align-right" : ""}${editorAlignAbove ? " align-above" : ""}`} style={{ left: `${(editorAlignRight ? selectedBox.x : selectedBox.x + selectedBox.width) * 100}%`, top: `${(editorAlignAbove ? selectedBox.y : selectedBox.y + selectedBox.height) * 100}%` }} role="dialog" aria-label="Etiqueta del objeto" onPointerDown={(event) => event.stopPropagation()}>
+        {selectedAnnotation && selectedBounds && labelEditorId === selectedAnnotation.id && <div className={`label-editor${editorAlignRight ? " align-right" : ""}${editorAlignAbove ? " align-above" : ""}`} style={{ left: `${(editorAlignRight ? selectedBounds.left : selectedBounds.right) * 100}%`, top: `${(editorAlignAbove ? selectedBounds.top : selectedBounds.bottom) * 100}%` }} role="dialog" aria-label="Etiqueta del objeto" onPointerDown={(event) => event.stopPropagation()}>
           <div className="label-editor-heading"><span>Etiqueta del objeto</span><button type="button" aria-label="Cerrar selector de etiqueta" onClick={() => setLabelEditorId(undefined)}><X size={14} /></button></div>
-          <div className="label-editor-options">{task?.classes.map((item, index) => <button type="button" key={item.id} className={selectedBox.class_id === item.id ? "selected" : ""} aria-pressed={selectedBox.class_id === item.id} onClick={() => assignClass(item.id)}><kbd>{index + 1}</kbd><i style={{ background: item.color }} /><span>{item.name}</span>{selectedBox.class_id === item.id && <Check size={14} />}</button>)}</div>
+          <div className="label-editor-options">{task?.classes.map((item, index) => <button type="button" key={item.id} className={selectedAnnotation.class_id === item.id ? "selected" : ""} aria-pressed={selectedAnnotation.class_id === item.id} onClick={() => assignClass(item.id)}><kbd>{index + 1}</kbd><i style={{ background: item.color }} /><span>{item.name}</span>{selectedAnnotation.class_id === item.id && <Check size={14} />}</button>)}</div>
         </div>}
       </div></div>
+      {tool === "polygon" && <div className="polygon-hint">{polygonDraft.length >= 3 ? "Pulsa el primer vértice para cerrar el polígono" : "Haz clic en la imagen para agregar vértices"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       <div className="zoom-controls"><button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button onClick={() => setZoom(Math.min(3, zoom + 0.25))}><Plus size={16} /></button><button onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
     </main>
-    <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl)" onClick={() => setTool("select")}><MousePointer2 size={20} /></button><button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => { setTool("draw"); setLabelEditorId(undefined); }}><Square size={20} /></button><button title="Eliminar selección" disabled={!selectedId} onClick={removeSelected}><Trash2 size={20} /></button><span /><button title="Deshacer (elimina la última caja)" onClick={() => { setAnnotations((items) => items.slice(0, -1)); setLabelEditorId(undefined); setDirty(true); }}><Undo2 size={20} /></button><button className="tool-confirm" title="Guardar" onClick={() => void save()}><Check size={20} /></button></aside>
+    <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl)" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button><button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button><button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button><button title="Eliminar selección" disabled={!selectedId} onClick={removeSelected}><Trash2 size={20} /></button><span /><button title="Deshacer último vértice o anotación" disabled={!polygonDraft.length && !annotations.length} onClick={undo}><Undo2 size={20} /></button><button className="tool-confirm" title="Guardar" onClick={() => void save()}><Check size={20} /></button></aside>
   </div>;
 }

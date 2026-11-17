@@ -10,14 +10,30 @@ export interface LabelClass {
   color: string;
 }
 
-export interface Annotation {
+export interface Point {
+  x: number;
+  y: number;
+}
+
+interface AnnotationBase {
   id: string;
   class_id: number;
+}
+
+export interface BoxAnnotation extends AnnotationBase {
+  type?: "box";
   x: number;
   y: number;
   width: number;
   height: number;
 }
+
+export interface PolygonAnnotation extends AnnotationBase {
+  type: "polygon";
+  points: Point[];
+}
+
+export type Annotation = BoxAnnotation | PolygonAnnotation;
 
 export interface Project {
   id: number;
