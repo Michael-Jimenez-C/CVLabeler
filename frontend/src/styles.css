@@ -238,6 +238,7 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .resize-ne, .resize-sw { cursor: nesw-resize; }
 .resize-n, .resize-s { cursor: ns-resize; }
 .resize-e, .resize-w { cursor: ew-resize; }
+.polygon-edit-handle { cursor: move; }
 .tool-draw .canvas-document, .tool-polygon .canvas-document { cursor: crosshair; }
 .tool-select .canvas-document { cursor: default; }
 .tool-select .annotation-canvas rect, .tool-select .annotation-canvas polygon { cursor: move; }

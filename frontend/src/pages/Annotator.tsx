@@ -12,7 +12,8 @@ type Tool = "draw" | "select" | "polygon";
 type Interaction =
   | { kind: "draw"; pointerId: number; start: Point }
   | { kind: "move"; pointerId: number; start: Point; annotation: Annotation }
-  | { kind: "resize"; pointerId: number; box: BoxAnnotation; handle: ResizeHandle };
+  | { kind: "resize"; pointerId: number; box: BoxAnnotation; handle: ResizeHandle }
+  | { kind: "vertex"; pointerId: number; polygon: PolygonAnnotation; vertexIndex: number };
 
 const MIN_BOX_SIZE = 0.005;
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
@@ -196,6 +197,15 @@ export default function Annotator({ taskId, navigate }: Props) {
     setLabelEditorId(box.id);
     interaction.current = { kind: "resize", pointerId: event.pointerId, box: { ...box }, handle };
   };
+  const moveVertex = (event: PointerEvent<HTMLButtonElement>, polygon: PolygonAnnotation, vertexIndex: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    canvas.current?.setPointerCapture(event.pointerId);
+    setSelectedId(polygon.id);
+    setLabelEditorId(polygon.id);
+    interaction.current = { kind: "vertex", pointerId: event.pointerId, polygon, vertexIndex };
+  };
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const active = interaction.current;
     if (!active || active.pointerId !== event.pointerId) {
@@ -208,6 +218,11 @@ export default function Annotator({ taskId, navigate }: Props) {
       const box = { ...draftRef.current, x: Math.min(active.start.x, point.x), y: Math.min(active.start.y, point.y), width: Math.abs(point.x - active.start.x), height: Math.abs(point.y - active.start.y) };
       draftRef.current = box;
       setDraft(box);
+      return;
+    }
+    if (active.kind === "vertex") {
+      setAnnotations((items) => items.map((item) => item.id === active.polygon.id && item.type === "polygon" ? { ...item, points: item.points.map((vertex, index) => index === active.vertexIndex ? point : vertex) } : item));
+      setDirty(true);
       return;
     }
     if (active.kind === "move") {
@@ -317,6 +332,7 @@ export default function Annotator({ taskId, navigate }: Props) {
           const y = handle === "nw" || handle === "ne" || handle === "n" ? selectedBox.y : handle === "sw" || handle === "se" || handle === "s" ? selectedBox.y + selectedBox.height : selectedBox.y + selectedBox.height / 2;
           return <button key={handle} type="button" className={`resize-handle resize-${handle}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} title="Arrastra para redimensionar" aria-label="Redimensionar caja" onPointerDown={(event) => resizeBox(event, selectedBox, handle)} />;
         })}
+        {selectionActive && selectedAnnotation?.type === "polygon" && selectedAnnotation.points.map((point, index) => <button key={index} type="button" className="resize-handle polygon-edit-handle" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title="Arrastra para mover el vértice" aria-label={`Mover vértice ${index + 1}`} onPointerDown={(event) => moveVertex(event, selectedAnnotation, index)} />)}
         {selectedAnnotation && selectedBounds && labelEditorId === selectedAnnotation.id && <div className={`label-editor${editorAlignRight ? " align-right" : ""}${editorAlignAbove ? " align-above" : ""}`} style={{ left: `${(editorAlignRight ? selectedBounds.left : selectedBounds.right) * 100}%`, top: `${(editorAlignAbove ? selectedBounds.top : selectedBounds.bottom) * 100}%` }} role="dialog" aria-label="Etiqueta del objeto" onPointerDown={(event) => event.stopPropagation()}>
           <div className="label-editor-heading"><span>Etiqueta del objeto</span><button type="button" aria-label="Cerrar selector de etiqueta" onClick={() => setLabelEditorId(undefined)}><X size={14} /></button></div>
           <div className="label-editor-options">{task?.classes.map((item, index) => <button type="button" key={item.id} className={selectedAnnotation.class_id === item.id ? "selected" : ""} aria-pressed={selectedAnnotation.class_id === item.id} onClick={() => assignClass(item.id)}><kbd>{index + 1}</kbd><i style={{ background: item.color }} /><span>{item.name}</span>{selectedAnnotation.class_id === item.id && <Check size={14} />}</button>)}</div>

@@ -246,7 +246,7 @@ Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando co
 `Annotator.tsx` concentra el estado y las interacciones del editor:
 
 - Dibujo de cajas mediante pointer events y captura del puntero; dibujo de polígonos agregando vértices con clics y cierre sobre el primer vértice.
-- Selección y movimiento de ambas formas; redimensionado de cajas por esquinas y bordes.
+- Selección y movimiento de ambas formas; redimensionado de cajas por esquinas y bordes y edición de vértices individuales en polígonos.
 - Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
 - Zoom entre 50 % y 300 %.
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
