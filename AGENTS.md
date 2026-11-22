@@ -116,7 +116,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 
 ### Arranque y entrega del frontend
 
-- `initialize_database()` ejecuta `Base.metadata.create_all`, inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
+- `initialize_database()` ejecuta `Base.metadata.create_all`, aplica la adición idempotente de `tasks.split` en bases anteriores, inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.
@@ -132,7 +132,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 - **Project**: pertenece a un workspace, tiene `project_type` y guarda clases/configuración en la columna física `metadata`, expuesta en SQLAlchemy como `project_metadata`.
 - **Resource**: imagen del workspace. `prefix` es la clave única del objeto en S3.
 - **LabelingJob**: lote de trabajo asociado a un proyecto, con estado y asignado opcional.
-- **Task**: relación entre recurso, job y proyecto. Guarda anotaciones en `data` y el indicador `done`. La combinación `(resource_id, project_id)` es única.
+- **Task**: relación entre recurso, job y proyecto. Guarda anotaciones en `data`, el indicador `done` y el split opcional `train`, `valid` o `test`. La combinación `(resource_id, project_id)` es única.
 - **ModelRecord / Prediction**: estructuras persistentes reservadas para modelos y predicciones; no tienen flujo de aplicación completo.
 - **ProjectTypeRecord / StatusRecord / ResourceTypeRecord**: catálogos relacionados con los enums del dominio.
 
@@ -207,7 +207,7 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
 | `DELETE /api/resources/{resource_id}` | Elimina recurso y objeto S3 solo si no pertenece a un proyecto |
 | `GET /api/jobs/{job_id}` | Detalle del job, proyecto y tareas |
-| `PATCH /api/jobs/{job_id}` | Cambia estado y asignación según corresponda |
+| `PATCH /api/jobs/{job_id}` | Cambia estado y asignación; al entrar en review/dataset acepta proporciones y reparte los splits |
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |
 | `DELETE /api/jobs/{job_id}` | Elimina job, tareas, recursos asociados y objetos S3 |
 | `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks |
@@ -222,8 +222,9 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
 - Mover un job a `unassigned` elimina su asignación; moverlo a otro estado asigna al usuario actual si no tenía asignado.
+- Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones.
 - La autoasignación conserva el job y lo pasa a `in_progress`.
-- La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y elimina el job original.
+- La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.
 - Solo se pueden borrar desde Resources las imágenes que no estén asociadas a ninguna task.
 
@@ -361,7 +362,7 @@ Después de verificar, ejecuta `git status --short` y elimina únicamente artefa
 - No agregues comentarios que repitan lo evidente. Actualiza los que documenten decisiones o comportamiento cuando cambien.
 - No edites `uv.lock` ni `package-lock.json` manualmente; se actualizan mediante el gestor correspondiente cuando una dependencia autorizada cambia.
 - No ejecutes el backend como `python src/main.py` para validar producción: ese entrypoint activa recarga. Usa el comando Uvicorn documentado o la imagen.
-- La base se crea actualmente con `create_all`; no hay un sistema de migraciones configurado. Un cambio destructivo o de esquema existente requiere tratar explícitamente compatibilidad y migración, no solo modificar modelos.
+- La base se crea con `create_all` y `ensure_schema_compatibility()` aplica adiciones idempotentes concretas como `tasks.split`; no hay un sistema general de migraciones configurado. Un cambio destructivo o de esquema existente requiere tratar explícitamente compatibilidad y migración, no solo modificar modelos.
 
 ## 11. Lista de comprobación antes de entregar
 

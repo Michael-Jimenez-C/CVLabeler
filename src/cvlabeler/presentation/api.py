@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
+    assign_task_splits,
     create_project,
     job_dict,
     project_dict,
@@ -220,6 +221,8 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
     job.status = int(data.status)
+    if data.status in (JobStatus.REVIEW, JobStatus.DATASET):
+        assign_task_splits(job.tasks, data.split_proportions)
     if data.status == JobStatus.UNASSIGNED:
         job.assigned_id = None
     elif not job.assigned_id:
@@ -265,6 +268,8 @@ def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db)
     db.expire(job, ["tasks"])
     db.delete(job)
     db.commit()
+    for new_job in new_jobs:
+        db.expire(new_job, ["tasks"])
     return [job_dict(new_job) for new_job in new_jobs]
 
 

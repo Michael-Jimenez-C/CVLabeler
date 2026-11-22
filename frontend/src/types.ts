@@ -59,10 +59,19 @@ export interface ProjectDetail extends Project {
   jobs: Job[];
 }
 
+export type DatasetSplit = "train" | "valid" | "test";
+
+export interface SplitProportions {
+  train: number;
+  valid: number;
+  test: number;
+}
+
 export interface Task {
   id: string;
   name: string;
   done: boolean;
+  split: DatasetSplit | null;
   annotations: Annotation[];
   image_url: string;
 }

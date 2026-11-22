@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     project_id INTEGER NOT NULL REFERENCES projects(id),
     data JSONB NOT NULL,
     done BOOLEAN NOT NULL DEFAULT false,
+    split VARCHAR(5),
     UNIQUE (resource_id, project_id)
 );
 
@@ -89,3 +90,4 @@ COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = d
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
 COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; las cajas usan x, y, width, height y los polígonos type=polygon con points, todo normalizado.';
+COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';

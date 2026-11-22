@@ -3,6 +3,7 @@ import { Check, ChevronDown, Clock3, FolderOpen, MoreHorizontal, Plus, Trash2, U
 import { api } from "../api";
 import type { Job, ProjectDetail, User } from "../types";
 import { ProjectLayout } from "../components/Layout";
+import SplitModal from "../components/SplitModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 type JobAction = Job["status"] | "assign" | "delete";
@@ -19,6 +20,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   const [menuJob, setMenuJob] = useState<number>();
   const [assignJob, setAssignJob] = useState<Job>();
   const [assignmentTarget, setAssignmentTarget] = useState<number>();
+  const [splitRequest, setSplitRequest] = useState<{ jobs: Job[]; target: "review" | "dataset" }>();
   const [dropColumn, setDropColumn] = useState<Job["status"]>();
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -58,6 +60,10 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
       } else {
         const status = { unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[action];
         if (job.status_id === status) return;
+        if (action === "review" || action === "dataset") {
+          setSplitRequest({ jobs: [job], target: action });
+          return;
+        }
         await api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       }
       await load();
@@ -88,12 +94,15 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
     {assignJob && <AssignmentModal job={assignJob} onClose={() => { setAssignJob(undefined); setAssignmentTarget(undefined); }} onDone={async (jobs) => {
       try {
-        if (assignmentTarget !== undefined && assignmentTarget !== 1) {
+        if (assignmentTarget === 2 || assignmentTarget === 3) {
+          setSplitRequest({ jobs, target: assignmentTarget === 2 ? "review" : "dataset" });
+        } else if (assignmentTarget !== undefined && assignmentTarget !== 1) {
           for (const assigned of jobs) await api(`/api/jobs/${assigned.id}`, { method: "PATCH", body: JSON.stringify({ status: assignmentTarget }) });
         }
       } catch (reason) { setError((reason as Error).message); }
       finally { setAssignJob(undefined); setAssignmentTarget(undefined); await load(); }
     }} />}
+    {splitRequest && <SplitModal jobs={splitRequest.jobs} target={splitRequest.target} onClose={() => setSplitRequest(undefined)} onDone={load} />}
   </ProjectLayout>;
 }
 

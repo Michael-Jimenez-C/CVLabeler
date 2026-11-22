@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, create_engine
+from sqlalchemy import Boolean, ForeignKey, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 from cvlabeler.config import DATABASE_URL
@@ -113,6 +113,7 @@ class Task(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     data: Mapped[dict] = mapped_column(JSON, default=lambda: {"annotations": []})
     done: Mapped[bool] = mapped_column(Boolean, default=False)
+    split: Mapped[str | None] = mapped_column(String(5), nullable=True)
     job: Mapped[LabelingJob] = relationship(back_populates="tasks")
     resource: Mapped[Resource] = relationship()
 
@@ -128,6 +129,13 @@ class Prediction(Base):
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def ensure_schema_compatibility() -> None:
+    with engine.begin() as connection:
+        columns = inspect(connection).get_columns("tasks")
+        if "split" not in {column["name"] for column in columns}:
+            connection.execute(text("ALTER TABLE tasks ADD COLUMN split VARCHAR(5)"))
 
 
 def get_db() -> Generator[Session]:

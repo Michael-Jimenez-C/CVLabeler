@@ -3,12 +3,14 @@ import { ArrowLeft, CheckCircle2, ImagePlus, Upload } from "lucide-react";
 import { api } from "../api";
 import type { JobDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
+import SplitModal from "../components/SplitModal";
 
 interface Props { jobId: number; navigate: (path: string) => void; onLogout: () => void }
 
 export default function JobGrid({ jobId, navigate }: Props) {
   const [job, setJob] = useState<JobDetail>();
   const [filter, setFilter] = useState<"all" | "done" | "pending">("all");
+  const [splitTarget, setSplitTarget] = useState<"review" | "dataset">();
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const load = () => api<JobDetail>(`/api/jobs/${jobId}`).then(setJob).catch((reason) => setError(reason.message));
@@ -22,8 +24,14 @@ export default function JobGrid({ jobId, navigate }: Props) {
     catch (reason) { setError((reason as Error).message); }
   };
   const changeStatus = async (status: number) => {
-    await api(`/api/jobs/${jobId}`, { method: "PATCH", body: JSON.stringify({ status }) });
-    await load();
+    if ((status === 2 || status === 3) && job?.status_id !== status) {
+      setSplitTarget(status === 2 ? "review" : "dataset");
+      return;
+    }
+    try {
+      await api(`/api/jobs/${jobId}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await load();
+    } catch (reason) { setError((reason as Error).message); }
   };
   const tasks = job?.tasks.filter((task) => filter === "all" || (filter === "done" ? task.done : !task.done)) || [];
   const progress = job?.image_count ? Math.round(job.annotated_count / job.image_count * 100) : 0;
@@ -34,9 +42,10 @@ export default function JobGrid({ jobId, navigate }: Props) {
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
       <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Sin etiquetar</button><button className={filter === "done" ? "active" : ""} onClick={() => setFilter("done")}>Etiquetadas</button></div>
-        {tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><svg viewBox="0 0 1 1" preserveAspectRatio="none">{task.annotations.map((annotation) => annotation.type === "polygon" ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} /> : <rect key={annotation.id} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />)}</svg>{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><small>{task.annotations.length} anotaciones</small></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p><button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button></div>}
+        {tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><svg viewBox="0 0 1 1" preserveAspectRatio="none">{task.annotations.map((annotation) => annotation.type === "polygon" ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} /> : <rect key={annotation.id} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />)}</svg>{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{task.annotations.length} anotaciones</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p><button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button></div>}
       </section>
     </div>
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
+    {job && splitTarget && <SplitModal jobs={[job]} target={splitTarget} onClose={() => setSplitTarget(undefined)} onDone={load} />}
   </ProjectLayout>;
 }

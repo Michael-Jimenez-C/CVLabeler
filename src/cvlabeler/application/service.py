@@ -1,3 +1,4 @@
+from random import shuffle
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -24,8 +25,9 @@ from cvlabeler.infrastructure.database import (
     UserWorkspace,
     Workspace,
     engine,
+    ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput
+from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, SplitProportionsInput
 from cvlabeler.security import hash_password
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -33,6 +35,7 @@ CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"
 
 def initialize_database() -> None:
     Base.metadata.create_all(engine)
+    ensure_schema_compatibility()
     with Session(bind=engine) as db:
         descriptions = {
             ProjectTypeRecord: {
@@ -108,6 +111,23 @@ def create_project(db: Session, user: User, data: ProjectInput) -> Project:
     return project
 
 
+def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) -> None:
+    shuffled = list(tasks)
+    shuffle(shuffled)
+    weights = [proportions.train, proportions.valid, proportions.test]
+    exact_counts = [len(tasks) * weight / 100 for weight in weights]
+    counts = [int(count) for count in exact_counts]
+    remaining = len(tasks) - sum(counts)
+    by_remainder = sorted(range(3), key=lambda index: exact_counts[index] - counts[index], reverse=True)
+    for index in by_remainder[:remaining]:
+        counts[index] += 1
+    offset = 0
+    for split, count in zip(("train", "valid", "test"), counts, strict=True):
+        for task in shuffled[offset:offset + count]:
+            task.split = split
+        offset += count
+
+
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
     class_ids = {item["id"] for item in task.job.project.project_metadata.get("classes", [])}
     if any(annotation.class_id not in class_ids for annotation in data.annotations):
@@ -147,6 +167,7 @@ def task_dict(task: Task) -> dict:
         "id": task.id,
         "name": task.resource.name,
         "done": task.done,
+        "split": task.split,
         "annotations": task.data.get("annotations", []),
         "image_url": f"/api/tasks/{task.id}/image",
     }

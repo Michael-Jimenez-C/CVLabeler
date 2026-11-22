@@ -21,8 +21,21 @@ class JobInput(BaseModel):
     tag: str = Field(min_length=1, max_length=100)
 
 
+class SplitProportionsInput(BaseModel):
+    train: int = Field(default=70, ge=0, le=100)
+    valid: int = Field(default=20, ge=0, le=100)
+    test: int = Field(default=10, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def valid_total(self):
+        if self.train + self.valid + self.test != 100:
+            raise ValueError("Las proporciones train, valid y test deben sumar 100")
+        return self
+
+
 class JobStatusInput(BaseModel):
     status: JobStatus
+    split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
 
 
 class AssignmentInput(BaseModel):
