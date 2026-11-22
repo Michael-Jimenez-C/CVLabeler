@@ -159,6 +159,7 @@ def job_dict(job: LabelingJob) -> dict:
         "assigned_id": job.assigned_id,
         "image_count": len(job.tasks),
         "annotated_count": sum(task.done for task in job.tasks),
+        "has_splits": any(task.split is not None for task in job.tasks),
     }
 
 

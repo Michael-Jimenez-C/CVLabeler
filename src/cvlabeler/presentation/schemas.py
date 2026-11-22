@@ -36,6 +36,7 @@ class SplitProportionsInput(BaseModel):
 class JobStatusInput(BaseModel):
     status: JobStatus
     split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
+    keep_splits: bool = False
 
 
 class AssignmentInput(BaseModel):

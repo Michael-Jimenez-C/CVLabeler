@@ -207,7 +207,7 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
 | `DELETE /api/resources/{resource_id}` | Elimina recurso y objeto S3 solo si no pertenece a un proyecto |
 | `GET /api/jobs/{job_id}` | Detalle del job, proyecto y tareas |
-| `PATCH /api/jobs/{job_id}` | Cambia estado y asignación; al entrar en review/dataset acepta proporciones y reparte los splits |
+| `PATCH /api/jobs/{job_id}` | Cambia estado y asignación; al entrar en review/dataset acepta proporciones y reparte los splits, o `keep_splits=true` para conservar los actuales |
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |
 | `DELETE /api/jobs/{job_id}` | Elimina job, tareas, recursos asociados y objetos S3 |
 | `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks |
@@ -222,7 +222,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
 - Mover un job a `unassigned` elimina su asignación; moverlo a otro estado asigna al usuario actual si no tenía asignado.
-- Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones.
+- Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones; con `keep_splits=true` se conservan los splits existentes y solo cambia el estado.
 - La autoasignación conserva el job y lo pasa a `in_progress`.
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.

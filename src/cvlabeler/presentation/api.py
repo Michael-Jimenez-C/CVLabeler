@@ -221,7 +221,7 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
     job.status = int(data.status)
-    if data.status in (JobStatus.REVIEW, JobStatus.DATASET):
+    if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
         assign_task_splits(job.tasks, data.split_proportions)
     if data.status == JobStatus.UNASSIGNED:
         job.assigned_id = None

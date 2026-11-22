@@ -53,6 +53,7 @@ export interface Job {
   assigned_id: string | null;
   image_count: number;
   annotated_count: number;
+  has_splits: boolean;
 }
 
 export interface ProjectDetail extends Project {
