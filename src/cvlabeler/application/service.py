@@ -1,9 +1,11 @@
 from random import shuffle
 from uuid import uuid4
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
 
+from cvlabeler.application import exporters
+from cvlabeler.application.exporters import ExportItem, build_export
 from cvlabeler.config import AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     JOB_STATUS_NAMES,
@@ -13,8 +15,10 @@ from cvlabeler.domain import (
     ProjectType,
     ResourceType,
 )
+from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import (
     Base,
+    DatasetVersion,
     LabelingJob,
     Project,
     ProjectTypeRecord,
@@ -23,11 +27,12 @@ from cvlabeler.infrastructure.database import (
     Task,
     User,
     UserWorkspace,
+    VersionItem,
     Workspace,
     engine,
     ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, SplitProportionsInput
+from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, SplitProportionsInput, VersionInput
 from cvlabeler.security import hash_password
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -111,7 +116,7 @@ def create_project(db: Session, user: User, data: ProjectInput) -> Project:
     return project
 
 
-def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) -> None:
+def planned_splits(tasks: list[Task], proportions: SplitProportionsInput) -> dict[str, str]:
     shuffled = list(tasks)
     shuffle(shuffled)
     weights = [proportions.train, proportions.valid, proportions.test]
@@ -121,11 +126,65 @@ def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) ->
     by_remainder = sorted(range(3), key=lambda index: exact_counts[index] - counts[index], reverse=True)
     for index in by_remainder[:remaining]:
         counts[index] += 1
+    mapping = {}
     offset = 0
     for split, count in zip(("train", "valid", "test"), counts, strict=True):
         for task in shuffled[offset:offset + count]:
-            task.split = split
+            mapping[task.id] = split
         offset += count
+    return mapping
+
+
+def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) -> None:
+    mapping = planned_splits(tasks, proportions)
+    for task in tasks:
+        task.split = mapping[task.id]
+
+
+def create_version(db: Session, project: Project, user: User, data: VersionInput) -> tuple[DatasetVersion, list[str]]:
+    tasks = list(db.scalars(
+        select(Task)
+        .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
+        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET))
+        .options(joinedload(Task.resource))
+        .order_by(Task.id)
+    ).unique())
+    if not tasks:
+        raise ValueError("No hay imágenes en estado dataset para versionar")
+    if data.keep_splits:
+        splits = {task.id: task.split or "train" for task in tasks}
+    else:
+        splits = planned_splits(tasks, data.split_proportions)
+    items = [
+        ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data))
+        for task in tasks
+    ]
+    archive, skipped, thumbs = build_export(project, items, data.export_format, data.compression)
+    number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
+    prefix = f"exports/{project.id}/versions/v{number}/"
+    key = f"{prefix}archive.{exporters.COMPRESSIONS[data.compression]}"
+    thumb_keys = {task_id: f"{prefix}thumbs/{index:03d}.jpg" for index, (task_id, _) in enumerate(thumbs)}
+    try:
+        storage.upload_file(key, str(archive))
+        for task_id, thumbnail in thumbs:
+            storage.upload_bytes(thumb_keys[task_id], thumbnail)
+    finally:
+        archive.unlink(missing_ok=True)
+    version = DatasetVersion(
+        number=number,
+        name=data.name or f"v{number}",
+        project_id=project.id,
+        export_format=data.export_format,
+        compression=data.compression,
+        token=str(uuid4()),
+        key=key,
+        created_by=user.id,
+        items=[VersionItem(task_id=item.task_id, split=item.split, data=item.data, thumb=thumb_keys.get(item.task_id)) for item in items],
+    )
+    db.add(version)
+    db.commit()
+    db.refresh(version)
+    return version, skipped
 
 
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
@@ -160,6 +219,23 @@ def job_dict(job: LabelingJob) -> dict:
         "image_count": len(job.tasks),
         "annotated_count": sum(task.done for task in job.tasks),
         "has_splits": any(task.split is not None for task in job.tasks),
+    }
+
+
+def version_dict(version: DatasetVersion) -> dict:
+    splits = {"train": 0, "valid": 0, "test": 0}
+    for item in version.items:
+        splits[item.split] = splits.get(item.split, 0) + 1
+    return {
+        "id": version.id,
+        "number": version.number,
+        "name": version.name,
+        "export_format": version.export_format,
+        "compression": version.compression,
+        "created_at": version.created_at.isoformat(),
+        "created_by": version.creator.name,
+        "image_count": len(version.items),
+        "splits": splits,
     }
 
 

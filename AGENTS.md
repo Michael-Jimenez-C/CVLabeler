@@ -53,7 +53,8 @@ cvlabeler/
 │       ├── domain.py                   # Enums y catálogos de nombres del dominio
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
 │       ├── application/
-│       │   └── service.py              # Inicialización, seed y operaciones de negocio
+│       │   ├── service.py              # Inicialización, seed y operaciones de negocio
+│       │   └── exporters.py            # Exportación de datasets (COCO) y detección de tamaño de imagen
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   └── storage.py              # Bucket y operaciones de imágenes S3
@@ -68,10 +69,13 @@ cvlabeler/
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
-│   │   │   └── Layout.tsx              # Marca, sidebar y layout de proyecto
+│   │   │   ├── Layout.tsx              # Marca, sidebar y layout de proyecto
+│   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
+│   │   │   └── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
+│   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
 │   │       └── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
@@ -134,6 +138,8 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 - **LabelingJob**: lote de trabajo asociado a un proyecto, con estado y asignado opcional.
 - **Task**: relación entre recurso, job y proyecto. Guarda anotaciones en `data`, el indicador `done` y el split opcional `train`, `valid` o `test`. La combinación `(resource_id, project_id)` es única.
 - **ModelRecord / Prediction**: estructuras persistentes reservadas para modelos y predicciones; no tienen flujo de aplicación completo.
+- **DatasetVersion**: snapshot inmutable de un dataset. Congela las anotaciones y el split de las tasks de los jobs en estado `dataset`, guarda el formato/compresión elegidos y la clave S3 del archivo generado; `token` habilita la descarga sin sesión. Se numera secuencialmente por proyecto.
+- **VersionItem**: fila del snapshot: referencia a la task origen (pasa a `NULL` si se elimina), split congelado, `data` copiada y `thumb` (miniatura propia de la versión en S3, para que el preview no dependa de la task viva). Las imágenes no se copian; el archivo de la versión ya las contiene.
 - **ProjectTypeRecord / StatusRecord / ResourceTypeRecord**: catálogos relacionados con los enums del dominio.
 
 Los identificadores de usuarios, workspaces y tasks son UUID almacenados como strings en SQLAlchemy. Proyectos, recursos y jobs usan identificadores enteros autoincrementales. Respeta estas diferencias en esquemas, URLs y tipos TypeScript.
@@ -202,6 +208,11 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `POST /api/projects` | Crea proyecto, clases y job inicial |
 | `GET /api/projects/{project_id}` | Detalle del proyecto y sus jobs |
 | `DELETE /api/projects/{project_id}` | Elimina proyecto, jobs y tareas; conserva recursos/imágenes |
+| `POST /api/projects/{project_id}/versions` | Crea una versión: congela anotaciones y splits de las tasks en dataset, genera el archivo y lo sube a S3 |
+| `GET /api/projects/{project_id}/versions` | Lista las versiones del proyecto con conteos por split |
+| `GET /api/versions/{version_id}` | Detalle de la versión, incluidos sus ítems y token de descarga |
+| `DELETE /api/versions/{version_id}` | Elimina la versión, sus ítems y su archivo S3 |
+| `GET /api/versions/{version_id}/download` | Transmite el archivo de la versión como adjunto; admite sesión o `?token=` |
 | `POST /api/projects/{project_id}/jobs` | Crea un job sin asignar |
 | `GET /api/resources` | Lista imágenes del workspace y su proyecto, si aplica |
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
@@ -227,6 +238,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.
 - Solo se pueden borrar desde Resources las imágenes que no estén asociadas a ninguna task.
+- Exportar un proyecto se hace mediante **versiones** (`POST /api/projects/{id}/versions`): toma únicamente las tasks de los jobs en estado `dataset`, congela sus anotaciones y un reparto train/valid/test (nuevo con el slider o `keep_splits=true`), genera un ZIP o TAR.GZ (COCO v1.0; el registro `EXPORTERS` en `application/exporters.py` es el punto de extensión para otros formatos como YOLO), lo sube a `exports/{project_id}/versions/v{n}` y crea las filas snapshot en `dataset_versions`/`version_items`. `GET /api/versions/{id}/download` retransmite el archivo desde S3 con sesión o con el `token` de la versión. Eliminar una versión borra también su objeto S3; los exports ya no se sobreescriben entre sí. Las imágenes cuyas dimensiones no se puedan leer se omiten y se reportan en `skipped`.
 
 ## 7. Frontend
 
@@ -237,6 +249,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/` | Login o `Projects` según la sesión |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
+| `/projects/{id}/versions` | `Versions` |
 | `/jobs/{id}` | `JobGrid` |
 | `/tasks/{uuid}` | `Annotator` |
 

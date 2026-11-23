@@ -39,6 +39,14 @@ class JobStatusInput(BaseModel):
     keep_splits: bool = False
 
 
+class VersionInput(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    export_format: str = Field(default="coco", min_length=1, max_length=20)
+    compression: str = Field(default="zip", min_length=1, max_length=10)
+    split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
+    keep_splits: bool = False
+
+
 class AssignmentInput(BaseModel):
     mode: Literal["self", "team"]
     user_ids: list[str] = Field(default_factory=list, max_length=50)

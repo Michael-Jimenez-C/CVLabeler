@@ -37,3 +37,27 @@ def download_image(key: str) -> tuple[bytes, str]:
 def delete_images(keys: list[str]) -> None:
     for key in keys:
         client.delete_object(Bucket=S3_BUCKET, Key=key)
+
+
+def upload_file(key: str, path: str) -> None:
+    ensure_bucket()
+    client.upload_file(path, S3_BUCKET, key)
+
+
+def upload_bytes(key: str, data: bytes, content_type: str = "image/jpeg") -> None:
+    ensure_bucket()
+    client.put_object(Bucket=S3_BUCKET, Key=key, Body=data, ContentType=content_type)
+
+
+def list_keys(prefix: str) -> list[str]:
+    response = client.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix)
+    return [item["Key"] for item in response.get("Contents", [])]
+
+
+def open_stream(key: str):
+    return client.get_object(Bucket=S3_BUCKET, Key=key)
+
+
+def delete_prefix(prefix: str) -> None:
+    for key in list_keys(prefix):
+        client.delete_object(Bucket=S3_BUCKET, Key=key)

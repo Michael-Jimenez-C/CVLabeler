@@ -3,20 +3,23 @@ from uuid import uuid4
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
     assign_task_splits,
     create_project,
+    create_version,
     job_dict,
     project_dict,
     save_annotations,
     task_dict,
+    version_dict,
 )
 from cvlabeler.domain import JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, Task, User, UserWorkspace, get_db
+from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, get_db
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     AssignmentInput,
@@ -24,6 +27,7 @@ from cvlabeler.presentation.schemas import (
     JobStatusInput,
     LoginInput,
     ProjectInput,
+    VersionInput,
 )
 from cvlabeler.security import verify_password
 
@@ -149,6 +153,95 @@ def delete_project(project_id: int, db: Session = Depends(get_db), user: User = 
     db.delete(project)
     db.commit()
     return Response(status_code=204)
+
+
+def version_or_404(db: Session, version_id: int) -> DatasetVersion:
+    version = db.get(DatasetVersion, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Versión no encontrada")
+    return version
+
+
+@router.get("/projects/{project_id}/versions")
+def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    project = user_project(db, user, project_id)
+    versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
+    return [version_dict(version) for version in versions]
+
+
+@router.post("/projects/{project_id}/versions", status_code=201)
+def add_version(project_id: int, data: VersionInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    project = user_project(db, user, project_id)
+    try:
+        version, skipped = create_version(db, project, user, data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ClientError as error:
+        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+    return {**version_dict(version), "token": version.token, "skipped": skipped}
+
+
+@router.get("/versions/{version_id}")
+def get_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    version = version_or_404(db, version_id)
+    user_project(db, user, version.project_id)
+    items = [
+        {
+            "task_id": item.task_id,
+            "split": item.split,
+            "annotated": bool(item.data.get("annotations")),
+            "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
+        }
+        for item in version.items
+    ]
+    return {**version_dict(version), "token": version.token, "items": items}
+
+
+@router.delete("/versions/{version_id}", status_code=204)
+def delete_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    version = version_or_404(db, version_id)
+    user_project(db, user, version.project_id)
+    db.delete(version)
+    db.commit()
+    try:
+        storage.delete_prefix(version.key.rsplit("/", 1)[0] + "/")
+    except ClientError:
+        pass
+    return Response(status_code=204)
+
+
+@router.get("/versions/{version_id}/thumbs/{item_id}")
+def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    version = version_or_404(db, version_id)
+    user_project(db, user, version.project_id)
+    item = db.get(VersionItem, item_id)
+    if item is None or item.version_id != version.id or not item.thumb:
+        raise HTTPException(status_code=404, detail="Miniatura no encontrada")
+    try:
+        data, _ = storage.download_image(item.thumb)
+    except ClientError as error:
+        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+    return Response(data, media_type="image/jpeg")
+
+
+@router.get("/versions/{version_id}/download")
+def download_version(version_id: int, request: Request, token: str | None = None, db: Session = Depends(get_db)):
+    version = version_or_404(db, version_id)
+    if not token or token != version.token:
+        user = current_user(request=request, db=db)
+        user_project(db, user, version.project_id)
+    try:
+        body = storage.open_stream(version.key)["Body"]
+    except ClientError as error:
+        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+    def stream():
+        try:
+            yield from body.iter_chunks(512 * 1024)
+        finally:
+            body.close()
+    extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
+    filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
+    return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.post("/projects/{project_id}/jobs", status_code=201)

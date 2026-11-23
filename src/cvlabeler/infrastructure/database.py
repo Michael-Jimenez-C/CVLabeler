@@ -126,6 +126,36 @@ class Prediction(Base):
     data: Mapped[dict] = mapped_column(JSON)
 
 
+class DatasetVersion(Base):
+    __tablename__ = "dataset_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    number: Mapped[int]
+    name: Mapped[str] = mapped_column(String(100))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    export_format: Mapped[str] = mapped_column(String(20))
+    compression: Mapped[str] = mapped_column(String(10))
+    token: Mapped[str] = mapped_column(String(36), unique=True)
+    key: Mapped[str] = mapped_column(String(255))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+    project: Mapped[Project] = relationship()
+    creator: Mapped[User] = relationship()
+    items: Mapped[list["VersionItem"]] = relationship(cascade="all, delete-orphan")
+
+
+class VersionItem(Base):
+    __tablename__ = "version_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("dataset_versions.id"))
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    split: Mapped[str] = mapped_column(String(5))
+    data: Mapped[dict] = mapped_column(JSON, default=lambda: {"annotations": []})
+    thumb: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    task: Mapped[Task | None] = relationship()
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
@@ -136,6 +166,11 @@ def ensure_schema_compatibility() -> None:
         columns = inspect(connection).get_columns("tasks")
         if "split" not in {column["name"] for column in columns}:
             connection.execute(text("ALTER TABLE tasks ADD COLUMN split VARCHAR(5)"))
+        inspector = inspect(connection)
+        if "version_items" in inspector.get_table_names():
+            item_columns = {column["name"] for column in inspector.get_columns("version_items")}
+            if "thumb" not in item_columns:
+                connection.execute(text("ALTER TABLE version_items ADD COLUMN thumb VARCHAR(255)"))
 
 
 def get_db() -> Generator[Session]:

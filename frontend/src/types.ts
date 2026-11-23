@@ -68,6 +68,30 @@ export interface SplitProportions {
   test: number;
 }
 
+export interface DatasetVersion {
+  id: number;
+  number: number;
+  name: string;
+  export_format: string;
+  compression: string;
+  created_at: string;
+  created_by: string;
+  image_count: number;
+  splits: Record<DatasetSplit, number>;
+}
+
+export interface VersionItem {
+  task_id: string | null;
+  split: DatasetSplit;
+  annotated: boolean;
+  thumb_url: string | null;
+}
+
+export interface VersionDetail extends DatasetVersion {
+  token: string;
+  items: VersionItem[];
+}
+
 export interface Task {
   id: string;
   name: string;
