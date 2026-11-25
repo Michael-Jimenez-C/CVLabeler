@@ -38,7 +38,7 @@ export default function Versions({ projectId, navigate }: Props) {
     } catch (reason) { setError((reason as Error).message); }
   };
 
-  return <ProjectLayout project={project} onProjects={() => navigate("/")}>
+  return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Versions</h1></div><button className="primary" onClick={() => setCreating(true)} disabled={!datasetImages}><Plus size={17} /> Crear versión</button></header>
     <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button className="active"><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
@@ -125,10 +125,21 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const [showCode, setShowCode] = useState(false);
   const [tab, setTab] = useState<"terminal" | "url">("terminal");
   const [copied, setCopied] = useState(false);
+  const [token, setToken] = useState(version.token);
+  const [expiresAt, setExpiresAt] = useState(version.token_expires_at);
   const extension = version.compression === "tgz" ? "tar.gz" : "zip";
   const filename = `${version.name.replace(/\s+/g, "_")}-v${version.number}.${extension}`;
-  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${version.token}`;
+  const expired = !expiresAt || new Date(expiresAt).getTime() <= Date.now();
+  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}`;
   const snippet = `curl -L -o "${filename}" "${rawUrl}"`;
+  const rotate = async () => {
+    setBusy(true);
+    try {
+      const data = await api<{ token: string; token_expires_at: string }>(`/api/versions/${version.id}/token`, { method: "POST" });
+      setToken(data.token);
+      setExpiresAt(data.token_expires_at);
+    } finally { setBusy(false); }
+  };
   const confirm = () => {
     if (mode === "code") { setShowCode(true); return; }
     setBusy(true);
@@ -157,6 +168,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
         <p>URL con token de acceso. No la compartas fuera de tu equipo: permite descargar esta versión sin iniciar sesión.</p>
         <div className="code-snippet"><code>{rawUrl}</code><button className="icon-button" aria-label="Copiar URL" onClick={() => copy(rawUrl)}><Copy size={14} /></button></div>
       </>}
+      {expired ? <div className="distribution-note"><span>El token de descarga está expirado. <button className="link-button" disabled={busy} onClick={() => void rotate()}>Generar uno nuevo</button> (válido por 7 días).</span></div> : <div className="distribution-note"><span>Token válido hasta el {new Date(expiresAt!).toLocaleDateString()}. <button className="link-button" disabled={busy} onClick={() => void rotate()}>Regenerar</button> si necesitas invalidar el anterior.</span></div>}
       {copied && <div className="distribution-note"><span>Copiado al portapapeles.</span></div>}
       <div className="modal-actions"><button className="primary" onClick={onClose}>Listo</button></div>
     </>}

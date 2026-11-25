@@ -98,6 +98,7 @@ export interface VersionItem {
 
 export interface VersionDetail extends DatasetVersion {
   token: string;
+  token_expires_at: string | null;
   items: VersionItem[];
 }
 

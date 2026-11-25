@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS dataset_versions (
     export_format VARCHAR(20) NOT NULL,
     compression VARCHAR(10) NOT NULL,
     token UUID NOT NULL UNIQUE,
+    token_expires_at TIMESTAMP,
     key VARCHAR(255) NOT NULL,
     created_by UUID NOT NULL REFERENCES users(id),
     created_at TIMESTAMP NOT NULL
@@ -114,6 +115,6 @@ COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración 
 COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; las cajas usan x, y, width, height y los polígonos type=polygon con points, todo normalizado.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
 COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones, splits y el archivo generado en S3 (key) de las tasks en estado dataset.';
-COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión.';
+COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';
 COMMENT ON COLUMN version_items.task_id IS 'Referencia a la task origen; SET NULL si la task se elimina (el archivo de la versión ya contiene la imagen).';
 COMMENT ON COLUMN version_items.thumb IS 'Clave S3 de la miniatura propia de la versión (JPEG 256px); null si no se pudo generar.';

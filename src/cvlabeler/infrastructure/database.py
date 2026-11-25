@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, create_engine, inspect, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 from cvlabeler.config import DATABASE_URL
@@ -136,6 +136,7 @@ class DatasetVersion(Base):
     export_format: Mapped[str] = mapped_column(String(20))
     compression: Mapped[str] = mapped_column(String(10))
     token: Mapped[str] = mapped_column(String(36), unique=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     key: Mapped[str] = mapped_column(String(255))
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
@@ -171,6 +172,10 @@ def ensure_schema_compatibility() -> None:
             item_columns = {column["name"] for column in inspector.get_columns("version_items")}
             if "thumb" not in item_columns:
                 connection.execute(text("ALTER TABLE version_items ADD COLUMN thumb VARCHAR(255)"))
+        if "dataset_versions" in inspector.get_table_names():
+            version_columns = {column["name"] for column in inspect(connection).get_columns("dataset_versions")}
+            if "token_expires_at" not in version_columns:
+                connection.execute(text("ALTER TABLE dataset_versions ADD COLUMN token_expires_at TIMESTAMP"))
 
 
 def get_db() -> Generator[Session]:

@@ -6,6 +6,7 @@ import type { User } from "./types";
 import { Brand } from "./components/Layout";
 import Projects from "./pages/Projects";
 import ProjectBoard from "./pages/ProjectBoard";
+import Upload from "./pages/Upload";
 import Versions from "./pages/Versions";
 import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
@@ -34,6 +35,7 @@ export default function App() {
 
   const projectMatch = path.match(/^\/projects\/(\d+)$/);
   const versionsMatch = path.match(/^\/projects\/(\d+)\/versions$/);
+  const uploadMatch = path.match(/^\/projects\/(\d+)\/upload$/);
   const jobMatch = path.match(/^\/jobs\/(\d+)$/);
   const taskMatch = path.match(/^\/tasks\/([\w-]+)$/);
   const common = { navigate, onLogout: async () => { await api("/api/auth/logout", { method: "POST" }); setUser(null); navigate("/"); } };
@@ -41,6 +43,7 @@ export default function App() {
   if (path === "/resources") return <Resources {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
+  if (uploadMatch) return <Upload {...common} projectId={Number(uploadMatch[1])} />;
   if (jobMatch) return <JobGrid {...common} jobId={Number(jobMatch[1])} />;
   if (taskMatch) return <Annotator taskId={taskMatch[1]} navigate={navigate} />;
   return <Projects {...common} user={user} />;

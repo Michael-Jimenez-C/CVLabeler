@@ -1,7 +1,11 @@
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from uuid import uuid4
+import hmac
+import time
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, update
@@ -13,6 +17,7 @@ from cvlabeler.application.service import (
     create_version,
     job_dict,
     project_dict,
+    sanitize_image,
     save_annotations,
     task_dict,
     version_dict,
@@ -34,6 +39,54 @@ from cvlabeler.presentation.schemas import (
 from cvlabeler.security import verify_password
 
 router = APIRouter(prefix="/api")
+
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_LOCK_SECONDS = 600
+LOGIN_LOCK_MAX = 3600
+# ponytail: rate limit en memoria, un proceso; mover a Redis si se escala horizontal
+_login_attempts: dict[str, dict] = {}
+
+
+def check_login_lock(email: str) -> None:
+    entry = _login_attempts.get(email)
+    if entry and entry["locked_until"] > time.time():
+        remaining = int(entry["locked_until"] - time.time())
+        raise HTTPException(status_code=429, detail=f"Demasiados intentos. Espera {remaining // 60 + 1} minutos")
+
+
+def register_login_failure(email: str) -> None:
+    entry = _login_attempts.setdefault(email, {"failures": 0, "locked_until": 0, "lock_seconds": LOGIN_LOCK_SECONDS})
+    entry["failures"] += 1
+    if entry["failures"] >= LOGIN_MAX_ATTEMPTS:
+        entry["locked_until"] = time.time() + entry["lock_seconds"]
+        entry["failures"] = 0
+        entry["lock_seconds"] = min(entry["lock_seconds"] * 2, LOGIN_LOCK_MAX)
+
+
+def clear_login_failures(email: str) -> None:
+    _login_attempts.pop(email, None)
+
+
+IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "script-src 'none'"}
+
+
+def stream_s3_image(key: str) -> StreamingResponse:
+    try:
+        response = storage.open_stream(key)
+    except (ClientError, BotoCoreError) as error:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
+    body = response["Body"]
+    content_type = response.get("ContentType", "")
+    if not content_type.startswith("image/") or content_type == "image/svg+xml":
+        content_type = "application/octet-stream"
+
+    def stream():
+        try:
+            yield from body.iter_chunks(256 * 1024)
+        finally:
+            body.close()
+
+    return StreamingResponse(stream(), media_type=content_type, headers=IMAGE_HEADERS)
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
@@ -94,9 +147,13 @@ def user_task(db: Session, user: User, task_id: str) -> Task:
 
 @router.post("/auth/login")
 def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == data.email.lower().strip()))
+    email = data.email.lower().strip()
+    check_login_lock(email)
+    user = db.scalar(select(User).where(User.email == email))
     if not user or not verify_password(data.password, user.password_hash):
+        register_login_failure(email)
         raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
+    clear_login_failures(email)
     request.session["user_id"] = user.id
     return {"id": user.id, "email": user.email, "name": user.name}
 
@@ -196,7 +253,7 @@ def get_version(version_id: int, db: Session = Depends(get_db), user: User = Dep
         }
         for item in version.items
     ]
-    return {**version_dict(version), "token": version.token, "items": items}
+    return {**version_dict(version), "token": version.token, "token_expires_at": version.token_expires_at.isoformat() if version.token_expires_at else None, "items": items}
 
 
 @router.delete("/versions/{version_id}", status_code=204)
@@ -219,22 +276,37 @@ def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), 
     item = db.get(VersionItem, item_id)
     if item is None or item.version_id != version.id or not item.thumb:
         raise HTTPException(status_code=404, detail="Miniatura no encontrada")
-    try:
-        data, _ = storage.download_image(item.thumb)
-    except ClientError as error:
-        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-    return Response(data, media_type="image/jpeg")
+    return stream_s3_image(item.thumb)
+
+
+@router.post("/versions/{version_id}/token")
+def rotate_version_token(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    version = version_or_404(db, version_id)
+    user_project(db, user, version.project_id)
+    version.token = str(uuid4())
+    version.token_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    db.commit()
+    return {"token": version.token, "token_expires_at": version.token_expires_at.isoformat()}
 
 
 @router.get("/versions/{version_id}/download")
 def download_version(version_id: int, request: Request, token: str | None = None, db: Session = Depends(get_db)):
     version = version_or_404(db, version_id)
-    if not token or token != version.token:
+    expires_at = version.token_expires_at
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    token_valid = (
+        token
+        and expires_at
+        and expires_at > datetime.now(timezone.utc)
+        and hmac.compare_digest(token, version.token)
+    )
+    if not token_valid:
         user = current_user(request=request, db=db)
         user_project(db, user, version.project_id)
     try:
         body = storage.open_stream(version.key)["Body"]
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
     def stream():
         try:
@@ -282,11 +354,7 @@ def list_resources(db: Session = Depends(get_db), user: User = Depends(current_u
 @router.get("/resources/{resource_id}/image")
 def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     resource = user_resource(db, user, resource_id)
-    try:
-        content, content_type = storage.download_image(resource.prefix)
-    except ClientError as error:
-        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
-    return Response(content=content, media_type=content_type)
+    return stream_s3_image(resource.prefix)
 
 
 @router.delete("/resources/{resource_id}", status_code=204)
@@ -415,17 +483,21 @@ def upload_tasks(
     user: User = Depends(current_user),
 ):
     job = user_job(db, user, job_id)
+    if JobStatus(job.status) in (JobStatus.REVIEW, JobStatus.DATASET):
+        raise HTTPException(status_code=409, detail="No se pueden subir imágenes a un job en revisión o dataset")
     if not files or len(files) > 100:
         raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
-    if any(not file.content_type or not file.content_type.startswith("image/") for file in files):
-        raise HTTPException(status_code=415, detail="Todos los archivos deben ser imágenes")
     created = []
     for file in files:
         filename = Path(file.filename or "imagen").name[:255]
+        try:
+            data, content_type = sanitize_image(file.file)
+        except ValueError as error:
+            raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
         key = f"projects/{job.project_id}/{uuid4().hex}"
         try:
-            storage.upload_image(key, file.file, file.content_type)
-        except (ClientError, OSError) as error:
+            storage.upload_image(key, BytesIO(data), content_type)
+        except (ClientError, BotoCoreError, OSError) as error:
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
         resource = Resource(
             name=filename,
@@ -520,8 +592,4 @@ def update_annotations(
 @router.get("/tasks/{task_id}/image")
 def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     task = user_task(db, user, task_id)
-    try:
-        content, content_type = storage.download_image(task.resource.prefix)
-    except ClientError as error:
-        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
-    return Response(content=content, media_type=content_type)
+    return stream_s3_image(task.resource.prefix)

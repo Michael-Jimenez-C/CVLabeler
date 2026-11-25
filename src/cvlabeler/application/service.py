@@ -1,6 +1,9 @@
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from random import shuffle
 from uuid import uuid4
 
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -36,6 +39,29 @@ from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, Split
 from cvlabeler.security import hash_password
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
+
+MAX_IMAGE_BYTES = 25 * 1024 * 1024
+IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+
+
+def sanitize_image(stream) -> tuple[bytes, str]:
+    data = stream.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("La imagen supera el límite de 25 MB")
+    try:
+        probe = Image.open(BytesIO(data))
+        probe.verify()
+        image = Image.open(BytesIO(data))
+        image.load()
+    except Exception as error:
+        raise ValueError("El archivo no es una imagen válida") from error
+    if image.format not in IMAGE_FORMATS:
+        raise ValueError("Formato no admitido: solo PNG, JPG o WEBP")
+    buffer = BytesIO()
+    if image.format == "JPEG" and image.mode not in ("RGB", "L"):
+        image = image.convert("RGB")
+    image.save(buffer, format=image.format)
+    return buffer.getvalue(), IMAGE_FORMATS[image.format]
 
 
 def initialize_database() -> None:
@@ -177,6 +203,7 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         export_format=data.export_format,
         compression=data.compression,
         token=str(uuid4()),
+        token_expires_at=datetime.now(timezone.utc) + timedelta(days=7),
         key=key,
         created_by=user.id,
         items=[VersionItem(task_id=item.task_id, split=item.split, data=item.data, thumb=thumb_keys.get(item.task_id)) for item in items],

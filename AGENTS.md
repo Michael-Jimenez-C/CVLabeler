@@ -69,13 +69,14 @@ cvlabeler/
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
-│   │   │   ├── Layout.tsx              # Marca, sidebar y layout de proyecto
+│   │   │   ├── Layout.tsx              # Marca, sidebar con navegación del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
 │   │   │   └── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
+│   │       ├── Upload.tsx              # Subida de imágenes con drag & drop que crea un job nuevo
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
@@ -139,7 +140,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 - **LabelingJob**: lote de trabajo asociado a un proyecto, con estado y asignado opcional.
 - **Task**: relación entre recurso, job y proyecto. Guarda anotaciones en `data`, el indicador `done` y el split opcional `train`, `valid` o `test`. La combinación `(resource_id, project_id)` es única.
 - **ModelRecord / Prediction**: estructuras persistentes reservadas para modelos y predicciones; no tienen flujo de aplicación completo.
-- **DatasetVersion**: snapshot inmutable de un dataset. Congela las anotaciones y el split de las tasks de los jobs en estado `dataset`, guarda el formato/compresión elegidos y la clave S3 del archivo generado; `token` habilita la descarga sin sesión. Se numera secuencialmente por proyecto.
+- **DatasetVersion**: snapshot inmutable de un dataset. Congela las anotaciones y el split de las tasks de los jobs en estado `dataset`, guarda el formato/compresión elegidos y la clave S3 del archivo generado; `token` habilita la descarga sin sesión hasta `token_expires_at` (7 días, renovable con `POST /api/versions/{id}/token`; las versiones anteriores a esta columna tienen token sin fecha y deben rotarlo). Se numera secuencialmente por proyecto.
 - **VersionItem**: fila del snapshot: referencia a la task origen (pasa a `NULL` si se elimina), split congelado, `data` copiada y `thumb` (miniatura propia de la versión en S3, para que el preview no dependa de la task viva). Las imágenes no se copian; el archivo de la versión ya las contiene.
 - **ProjectTypeRecord / StatusRecord / ResourceTypeRecord**: catálogos relacionados con los enums del dominio.
 
@@ -213,7 +214,8 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `GET /api/projects/{project_id}/versions` | Lista las versiones del proyecto con conteos por split |
 | `GET /api/versions/{version_id}` | Detalle de la versión, incluidos sus ítems y token de descarga |
 | `DELETE /api/versions/{version_id}` | Elimina la versión, sus ítems y su archivo S3 |
-| `GET /api/versions/{version_id}/download` | Transmite el archivo de la versión como adjunto; admite sesión o `?token=` |
+| `GET /api/versions/{version_id}/download` | Transmite el archivo de la versión como adjunto; admite sesión o `?token=` vigente |
+| `POST /api/versions/{version_id}/token` | Rota el token de descarga y extiende su expiración 7 días |
 | `POST /api/projects/{project_id}/jobs` | Crea un job sin asignar |
 | `GET /api/resources` | Lista imágenes del workspace y su proyecto, si aplica |
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
@@ -223,7 +225,7 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `POST /api/jobs/{job_id}/merge` | Fusiona otros jobs del mismo proyecto y estado dentro del job destino: mueve sus tasks y elimina los jobs vacíos |
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |
 | `DELETE /api/jobs/{job_id}` | Elimina job, tareas, recursos asociados y objetos S3 |
-| `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks |
+| `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks; rechaza con 409 si el job está en `review` o `dataset` |
 | `GET /api/tasks/{task_id}` | Detalle, clases, estado del job y orden de navegación |
 | `PUT /api/tasks/{task_id}/annotations` | Valida y guarda anotaciones y `done` |
 | `POST /api/tasks/{task_id}/review` | Aprueba (`done=true`) o rechaza (`done=false`) una task; solo con el job en `review`, conserva las anotaciones |
@@ -234,8 +236,12 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 
 ### Reglas de flujo que deben conservarse
 
+- `POST /api/auth/login` limita a 5 intentos fallidos por correo; luego bloquea 10 minutos y el bloqueo se duplica en reincidencias hasta 1 hora (en memoria del proceso).
+- Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
+- Solo se pueden subir imágenes a jobs `unassigned` o `in_progress`: el backend rechaza la subida con 409 si el job está en `review` o `dataset`, y el frontend oculta los botones de subida en esos estados.
+- El menú "Subir datos" del sidebar (`/projects/{id}/upload`, página `Upload.tsx`) crea un job nuevo con nombre e imágenes en dos llamadas (`POST /api/projects/{id}/jobs` y `POST /api/jobs/{id}/tasks`) y navega al job creado; admite arrastrar y soltar, hasta 100 imágenes por lote.
 - Mover un job a `unassigned` elimina su asignación; moverlo a otro estado asigna al usuario actual si no tenía asignado.
 - Las transiciones de estado están restringidas por `ALLOWED_JOB_TRANSITIONS` en `domain.py`: `unassigned` solo pasa a `in_progress`; `in_progress` puede volver a `unassigned` o pasar a `review`/`dataset`; `review` vuelve a `in_progress` o avanza a `dataset`; `dataset` solo vuelve a `unassigned` o `review`. `PATCH /api/jobs/{id}` rechaza el resto con 409 y el board, el menú del job y el selector de `JobGrid` solo ofrecen los destinos permitidos.
 - Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones; con `keep_splits=true` se conservan los splits existentes y solo cambia el estado.
@@ -257,6 +263,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/versions` | `Versions` |
+| `/projects/{id}/upload` | `Upload` |
 | `/jobs/{id}` | `JobGrid` |
 | `/tasks/{uuid}` | `Annotator` |
 

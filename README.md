@@ -2,6 +2,8 @@
 
 Herramienta open source de etiquetado de imágenes con bounding boxes y polígonos. Incluye autenticación, proyectos, jobs, carga de imágenes a almacenamiento S3 y un editor SVG con coordenadas normalizadas.
 
+Las imágenes subidas se re-codifican en el servidor (solo PNG/JPG/WEBP reales, máximo 25 MB por archivo) y se sirven con streaming y cabeceras de seguridad. El login bloquea tras 5 intentos fallidos durante 10 minutos, con bloqueos crecientes hasta 1 hora. Los enlaces de descarga de versiones usan un token con vigencia de 7 días, renovable desde el diálogo de descarga.
+
 ## Arranque con Podman
 
 Copia el ejemplo de configuración y completa todos los placeholders en tu archivo local:
@@ -86,6 +88,8 @@ Al mover un job a revisión o dataset, la aplicación solicita las proporciones 
 Con el job en revisión, el editor pasa a modo revisión de solo lectura: un panel flotante permite aprobar o rechazar cada imagen (rechazar la desmarca como etiquetada pero conserva sus anotaciones). Desde la vista del job, "Finalizar revisión" envía las imágenes aprobadas al dataset y crea un job "· rechazadas" en etiquetado con el mismo asignado; si todo se rechazó, el job completo vuelve a etiquetado.
 
 Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionarlos con otros de la misma columna: el job seleccionado con más imágenes se conserva y recibe todas las imágenes (con sus anotaciones y splits), y los demás desaparecen del board.
+
+El menú **Subir datos** del panel lateral del proyecto abre una vista para crear un lote nuevo: escribes el nombre del job, arrastras las imágenes (o las seleccionas, hasta 100 por lote) y se crea el job con todo cargado, asignado a ti en etiquetado. Las imágenes solo se pueden subir a jobs sin asignar o en etiquetado; un job en revisión o dataset no admite nuevas imágenes.
 
 ## Versiones y exportación del dataset
 

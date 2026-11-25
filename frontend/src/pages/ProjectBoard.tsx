@@ -89,7 +89,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     void jobAction(job, target);
   };
 
-  return <ProjectLayout project={project} onProjects={() => navigate("/")}>
+  return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={addJob}><Plus size={17} /> Nuevo job</button></header>
     <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
@@ -131,7 +131,7 @@ function JobCard({ job, menuOpen, onMenu, onAction, onOpen, onUpload, onDragStar
       <button role="menuitem" onClick={() => onAction("merge")}><Combine size={15} /> Fusionar…</button>
       <div className="menu-separator" /><button role="menuitem" className="danger" onClick={() => onAction("delete")}><Trash2 size={15} /> Eliminar job</button>
     </div>}</div>
-    <button className="job-card-main" onClick={onOpen}><div className="job-card-top"><span className={`status-dot status-${job.status}`} />{job.status === "dataset" ? <Check size={15} /> : <Clock3 size={15} />}</div><h3>{job.tag}</h3><p>{job.image_count} imágenes{job.assigned_id ? " · asignado" : ""}</p><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><small>{progress}% etiquetado</small></button><button className="job-upload" onClick={onUpload}><Upload size={15} /> Subir imágenes<ChevronDown size={14} /></button>
+    <button className="job-card-main" onClick={onOpen}><div className="job-card-top"><span className={`status-dot status-${job.status}`} />{job.status === "dataset" ? <Check size={15} /> : <Clock3 size={15} />}</div><h3>{job.tag}</h3><p>{job.image_count} imágenes{job.assigned_id ? " · asignado" : ""}</p><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><small>{progress}% etiquetado</small></button>{(job.status === "unassigned" || job.status === "in_progress") && <button className="job-upload" onClick={onUpload}><Upload size={15} /> Subir imágenes<ChevronDown size={14} /></button>}
   </article>;
 }
 
