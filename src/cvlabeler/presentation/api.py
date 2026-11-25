@@ -24,6 +24,7 @@ from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     AssignmentInput,
     JobInput,
+    JobMergeInput,
     JobStatusInput,
     LoginInput,
     ProjectInput,
@@ -314,18 +315,40 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 @router.patch("/jobs/{job_id}")
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
-    current = JobStatus(job.status)
-    if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
-        raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
-    job.status = int(data.status)
-    if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
-        assign_task_splits(job.tasks, data.split_proportions)
-    if data.status == JobStatus.UNASSIGNED:
-        job.assigned_id = None
-    elif not job.assigned_id:
-        job.assigned_id = user.id
+    if data.tag is not None:
+        job.tag = data.tag.strip()
+    if data.status is not None:
+        current = JobStatus(job.status)
+        if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
+            raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
+        job.status = int(data.status)
+        if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
+            assign_task_splits(job.tasks, data.split_proportions)
+        if data.status == JobStatus.UNASSIGNED:
+            job.assigned_id = None
+        elif not job.assigned_id:
+            job.assigned_id = user.id
     db.commit()
     return job_dict(job)
+
+
+@router.post("/jobs/{job_id}/merge")
+def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    target = user_job(db, user, job_id)
+    sources = [user_job(db, user, source_id) for source_id in dict.fromkeys(data.job_ids) if source_id != job_id]
+    if not sources:
+        raise HTTPException(status_code=422, detail="Selecciona al menos otro job para fusionar")
+    if any(source.project_id != target.project_id or source.status != target.status for source in sources):
+        raise HTTPException(status_code=422, detail="Solo se pueden fusionar jobs del mismo proyecto y estado")
+    for source in sources:
+        db.execute(update(Task).where(Task.labeling_job_id == source.id).values(labeling_job_id=target.id))
+    db.flush()
+    for source in sources:
+        db.expire(source, ["tasks"])
+        db.delete(source)
+    db.commit()
+    db.expire(target, ["tasks"])
+    return job_dict(target)
 
 
 @router.post("/jobs/{job_id}/assignment")

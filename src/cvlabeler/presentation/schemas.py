@@ -34,9 +34,14 @@ class SplitProportionsInput(BaseModel):
 
 
 class JobStatusInput(BaseModel):
-    status: JobStatus
+    status: JobStatus | None = None
+    tag: str | None = Field(default=None, min_length=1, max_length=100)
     split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
     keep_splits: bool = False
+
+
+class JobMergeInput(BaseModel):
+    job_ids: list[int] = Field(min_length=1)
 
 
 class TaskReviewInput(BaseModel):

@@ -85,6 +85,8 @@ Al mover un job a revisión o dataset, la aplicación solicita las proporciones 
 
 Con el job en revisión, el editor pasa a modo revisión de solo lectura: un panel flotante permite aprobar o rechazar cada imagen (rechazar la desmarca como etiquetada pero conserva sus anotaciones). Desde la vista del job, "Finalizar revisión" envía las imágenes aprobadas al dataset y crea un job "· rechazadas" en etiquetado con el mismo asignado; si todo se rechazó, el job completo vuelve a etiquetado.
 
+Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionarlos con otros de la misma columna: el job seleccionado con más imágenes se conserva y recibe todas las imágenes (con sus anotaciones y splits), y los demás desaparecen del board.
+
 ## Versiones y exportación del dataset
 
 La pestaña **Versiones** del proyecto (junto al Board) congela las imágenes en estado dataset como versiones inmutables estilo Roboflow. Al crear una versión eliges su nombre, el reparto train/valid/test (con el slider, o conservando los splits actuales), el formato de anotaciones (actualmente COCO) y la compresión (ZIP o TAR.GZ); la aplicación genera el archivo con las imágenes por split y un `annotations.json` COCO, y lo guarda en el almacenamiento S3.

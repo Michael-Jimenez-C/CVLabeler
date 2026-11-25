@@ -341,6 +341,21 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .member-option small { margin-top: 3px; color: #7996b7; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
 .member-option b { margin-left: auto; color: #a8bbd1; font-size: 9px; font-weight: 500; white-space: nowrap; }
 .distribution-note { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 7px; background: #18212d; color: #7996b7; font-size: 10px; line-height: 1.5; }
+.merge-modal { position: relative; width: min(520px, 100%); }
+.merge-modal > p { color: #7996b7; font-size: 11px; line-height: 1.5; }
+.merge-search { display: flex; align-items: center; gap: 8px; margin: 18px 0 12px; padding: 9px 12px; border: 1px solid #394e6b; border-radius: 8px; background: #1e2633; color: #7996b7; }
+.merge-search input { flex: 1; border: 0; background: transparent; color: #dbe4f0; font-size: 12px; outline: none; }
+.merge-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; font-size: 10px; color: #7996b7; }
+.merge-toolbar span { margin-right: auto; font-weight: 600; color: #a8bbd1; }
+.merge-toolbar button { border: 0; background: transparent; color: #a78bfa; font-size: 10px; font-weight: 600; }
+.merge-list { display: grid; gap: 6px; max-height: 300px; overflow-y: auto; margin-bottom: 13px; }
+.merge-option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #32435a; border-radius: 8px; cursor: pointer; }
+.merge-option.selected { border-color: #8b5cf677; background: #8b5cf60b; }
+.merge-option input { width: 15px; height: 15px; margin: 0; accent-color: #8b5cf6; }
+.merge-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 600; }
+.merge-option small { margin-left: auto; flex: 0 0 auto; color: #7996b7; font-size: 9px; }
+.merge-survivor { flex: 0 0 auto; padding: 2px 7px; border-radius: 999px; background: #16a34a22; color: #4ade80; font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.merge-empty { margin: 12px 0; color: #59799e; font-size: 10px; text-align: center; }
 .split-modal { position: relative; }
 .split-slider-labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 20px 0 10px; }
 .split-slider-label { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
