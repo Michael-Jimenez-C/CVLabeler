@@ -83,6 +83,8 @@ Las anotaciones se guardan en `task.data` con coordenadas normalizadas entre 0 y
 
 Al mover un job a revisión o dataset, la aplicación solicita las proporciones para `train`, `valid` y `test` (70/20/10 por defecto). Las imágenes se reparten aleatoriamente con los conteos más próximos posible a esos porcentajes, y el split asignado aparece en cada imagen del job. Las proporciones deben sumar 100. Si el job ya tiene splits asignados, el diálogo ofrece la opción "Dejar splits actuales" para conservar ese reparto y solo cambiar de estado.
 
+Con el job en revisión, el editor pasa a modo revisión de solo lectura: un panel flotante permite aprobar o rechazar cada imagen (rechazar la desmarca como etiquetada pero conserva sus anotaciones). Desde la vista del job, "Finalizar revisión" envía las imágenes aprobadas al dataset y crea un job "· rechazadas" en etiquetado con el mismo asignado; si todo se rechazó, el job completo vuelve a etiquetado.
+
 ## Versiones y exportación del dataset
 
 La pestaña **Versiones** del proyecto (junto al Board) congela las imágenes en estado dataset como versiones inmutables estilo Roboflow. Al crear una versión eliges su nombre, el reparto train/valid/test (con el slider, o conservando los splits actuales), el formato de anotaciones (actualmente COCO) y la compresión (ZIP o TAR.GZ); la aplicación genera el archivo con las imágenes por split y un `annotations.json` COCO, y lo guarda en el almacenamiento S3.

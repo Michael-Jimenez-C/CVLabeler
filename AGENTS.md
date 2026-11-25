@@ -222,8 +222,10 @@ Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoi
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |
 | `DELETE /api/jobs/{job_id}` | Elimina job, tareas, recursos asociados y objetos S3 |
 | `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks |
-| `GET /api/tasks/{task_id}` | Detalle, clases y orden de navegación del job |
+| `GET /api/tasks/{task_id}` | Detalle, clases, estado del job y orden de navegación |
 | `PUT /api/tasks/{task_id}/annotations` | Valida y guarda anotaciones y `done` |
+| `POST /api/tasks/{task_id}/review` | Aprueba (`done=true`) o rechaza (`done=false`) una task; solo con el job en `review`, conserva las anotaciones |
+| `POST /api/jobs/{job_id}/finish-review` | Cierra la revisión: las rechazadas pasan a un job nuevo `· rechazadas` en `in_progress` con el mismo asignado y el original va a `dataset`; si todas fueron rechazadas, el job completo vuelve a `in_progress` |
 | `GET /api/tasks/{task_id}/image` | Descarga la imagen de una task desde S3 |
 
 La documentación interactiva de FastAPI está disponible en `/docs` cuando la aplicación está en ejecución.
@@ -236,6 +238,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - Las transiciones de estado están restringidas por `ALLOWED_JOB_TRANSITIONS` en `domain.py`: `unassigned` solo pasa a `in_progress`; `in_progress` puede volver a `unassigned` o pasar a `review`/`dataset`; `review` vuelve a `in_progress` o avanza a `dataset`; `dataset` solo vuelve a `unassigned` o `review`. `PATCH /api/jobs/{id}` rechaza el resto con 409 y el board, el menú del job y el selector de `JobGrid` solo ofrecen los destinos permitidos.
 - Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones; con `keep_splits=true` se conservan los splits existentes y solo cambia el estado.
 - La autoasignación conserva el job y lo pasa a `in_progress`.
+- En un job en `review`, el editor entra en modo revisión: solo lectura con un panel flotante para aprobar o rechazar cada imagen (`POST /api/tasks/{id}/review` cambia `done` sin tocar las anotaciones). Desde `JobGrid`, "Finalizar revisión" (`POST /api/jobs/{id}/finish-review`) manda las aprobadas a `dataset` y las rechazadas a un job `· rechazadas` en `in_progress` con el mismo asignado; si todas se rechazan, el job entero vuelve a `in_progress`.
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.
 - Solo se pueden borrar desde Resources las imágenes que no estén asociadas a ninguna task.

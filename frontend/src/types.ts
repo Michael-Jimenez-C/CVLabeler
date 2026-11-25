@@ -118,6 +118,7 @@ export interface JobDetail extends Job {
 
 export interface TaskDetail extends Task {
   job_id: number;
+  job_status: JobStatus;
   project_id: number;
   classes: LabelClass[];
   task_ids: string[];

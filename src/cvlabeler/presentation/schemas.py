@@ -39,6 +39,10 @@ class JobStatusInput(BaseModel):
     keep_splits: bool = False
 
 
+class TaskReviewInput(BaseModel):
+    approved: bool
+
+
 class VersionInput(BaseModel):
     name: str | None = Field(default=None, max_length=100)
     export_format: str = Field(default="coco", min_length=1, max_length=20)

@@ -27,6 +27,7 @@ from cvlabeler.presentation.schemas import (
     JobStatusInput,
     LoginInput,
     ProjectInput,
+    TaskReviewInput,
     VersionInput,
 )
 from cvlabeler.security import verify_password
@@ -434,10 +435,48 @@ def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(c
     return {
         **task_dict(task),
         "job_id": task.labeling_job_id,
+        "job_status": JOB_STATUS_NAMES[JobStatus(task.job.status)],
         "project_id": task.project_id,
         "classes": task.job.project.project_metadata.get("classes", []),
         "task_ids": [item.id for item in siblings],
     }
+
+
+@router.post("/tasks/{task_id}/review")
+def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    task = user_task(db, user, task_id)
+    if task.job.status != int(JobStatus.REVIEW):
+        raise HTTPException(status_code=409, detail="El job no está en revisión")
+    task.done = data.approved
+    db.commit()
+    return task_dict(task)
+
+
+@router.post("/jobs/{job_id}/finish-review")
+def finish_review(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    job = user_job(db, user, job_id)
+    if job.status != int(JobStatus.REVIEW):
+        raise HTTPException(status_code=409, detail="El job no está en revisión")
+    rejected = [task for task in job.tasks if not task.done]
+    if rejected and len(rejected) < len(job.tasks):
+        rework = LabelingJob(
+            tag=f"{job.tag} · rechazadas",
+            project_id=job.project_id,
+            status=int(JobStatus.IN_PROGRESS),
+            assigned_id=job.assigned_id,
+        )
+        db.add(rework)
+        db.flush()
+        for task in rejected:
+            db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=rework.id))
+        db.flush()
+        db.expire(job, ["tasks"])
+    if len(rejected) == len(job.tasks):
+        job.status = int(JobStatus.IN_PROGRESS)
+    else:
+        job.status = int(JobStatus.DATASET)
+    db.commit()
+    return job_dict(job)
 
 
 @router.put("/tasks/{task_id}/annotations")
