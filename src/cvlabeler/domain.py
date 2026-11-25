@@ -17,6 +17,14 @@ class ResourceType(IntEnum):
     IMAGE = 1
 
 
+ALLOWED_JOB_TRANSITIONS = {
+    JobStatus.UNASSIGNED: {JobStatus.IN_PROGRESS},
+    JobStatus.IN_PROGRESS: {JobStatus.UNASSIGNED, JobStatus.REVIEW, JobStatus.DATASET},
+    JobStatus.REVIEW: {JobStatus.IN_PROGRESS, JobStatus.DATASET},
+    JobStatus.DATASET: {JobStatus.UNASSIGNED, JobStatus.REVIEW},
+}
+
+
 PROJECT_TYPE_NAMES = {
     ProjectType.BOUNDING_BOXES: "Bounding boxes",
     ProjectType.CLASSIFICATION: "Classification",

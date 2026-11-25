@@ -45,10 +45,19 @@ export interface Project {
   thumbnail_task_id: string | null;
 }
 
+export type JobStatus = "unassigned" | "in_progress" | "review" | "dataset";
+
+export const JOB_TRANSITIONS: Record<JobStatus, JobStatus[]> = {
+  unassigned: ["in_progress"],
+  in_progress: ["unassigned", "review", "dataset"],
+  review: ["in_progress", "dataset"],
+  dataset: ["unassigned", "review"],
+};
+
 export interface Job {
   id: number;
   tag: string;
-  status: "unassigned" | "in_progress" | "review" | "dataset";
+  status: JobStatus;
   status_id: number;
   assigned_id: string | null;
   image_count: number;

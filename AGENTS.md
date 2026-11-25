@@ -233,6 +233,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
 - Mover un job a `unassigned` elimina su asignación; moverlo a otro estado asigna al usuario actual si no tenía asignado.
+- Las transiciones de estado están restringidas por `ALLOWED_JOB_TRANSITIONS` en `domain.py`: `unassigned` solo pasa a `in_progress`; `in_progress` puede volver a `unassigned` o pasar a `review`/`dataset`; `review` vuelve a `in_progress` o avanza a `dataset`; `dataset` solo vuelve a `unassigned` o `review`. `PATCH /api/jobs/{id}` rechaza el resto con 409 y el board, el menú del job y el selector de `JobGrid` solo ofrecen los destinos permitidos.
 - Al mover un job a `review` o `dataset`, se solicitan proporciones enteras `train`/`valid`/`test` que sumen 100 (70/20/10 por defecto) y se reasignan aleatoriamente todas sus tasks con conteos lo más próximos posible a esas proporciones; con `keep_splits=true` se conservan los splits existentes y solo cambia el estado.
 - La autoasignación conserva el job y lo pasa a `in_progress`.
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.

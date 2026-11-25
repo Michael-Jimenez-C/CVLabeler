@@ -394,6 +394,8 @@ a.primary { text-decoration: none; }
 .job-card button { cursor: pointer; }
 .board-column.drop-target { border-color: #8b5cf6; background: #8b5cf60c; box-shadow: inset 0 0 0 1px #8b5cf633; }
 .board-column.drop-target .empty-column { border-color: #8b5cf688; color: #a78bfa; }
+.board-column.drop-invalid { background: #00000059; border-color: #1c2531; cursor: not-allowed; position: relative; }
+.board-column.drop-invalid::after { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); border: 3px solid #7d8ca3; border-radius: 50%; background: linear-gradient(to top right, transparent calc(50% - 2px), #7d8ca3 calc(50% - 2px), #7d8ca3 calc(50% + 2px), transparent calc(50% + 2px)), #0f141bcc; pointer-events: none; z-index: 1; }
 
 .page-heading-actions { display: flex; align-items: center; gap: 9px; }
 .project-card { display: block; padding: 0; }

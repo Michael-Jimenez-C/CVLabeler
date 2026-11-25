@@ -17,7 +17,7 @@ from cvlabeler.application.service import (
     task_dict,
     version_dict,
 )
-from cvlabeler.domain import JobStatus, ResourceType
+from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, get_db
 from cvlabeler.presentation.schemas import (
@@ -313,6 +313,9 @@ def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(cur
 @router.patch("/jobs/{job_id}")
 def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
     job = user_job(db, user, job_id)
+    current = JobStatus(job.status)
+    if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
+        raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
     job.status = int(data.status)
     if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
         assign_task_splits(job.tasks, data.split_proportions)
