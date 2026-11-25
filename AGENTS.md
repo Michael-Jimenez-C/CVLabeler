@@ -191,7 +191,7 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
 - El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.
 - Cada polígono tiene entre 3 y 1000 vértices `{x, y}` normalizados y no incluye dimensiones de caja.
 - `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente.
-- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso.
+- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. Una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
 - El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
 
 ## 6. API HTTP y autorización
@@ -267,6 +267,7 @@ Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando co
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
 - Confirmación antes de navegar con cambios sin guardar o con un polígono incompleto.
 - Guardado con `Ctrl+S` o `Cmd+S`; caja con `B`, polígono con `P`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
+- Marcado de imagen nula (sin detecciones relevantes) con `N` o el botón del rail: guarda la lista de anotaciones vacía con `done=true`, por lo que cuenta como etiquetada en los contadores. Si la imagen ya tiene anotaciones, un modal confirma que se borrarán antes de marcarla.
 - Durante el dibujo de un polígono, `Backspace` elimina el último vértice y `Escape` cancela el borrador; no se puede guardar hasta cerrarlo o cancelarlo.
 
 Al modificar el editor, verifica tanto las coordenadas guardadas como las interacciones con ratón/puntero, atajos, cambio de imagen y estados sucio/guardando/error. No conviertas coordenadas a píxeles en la API ni persistas borradores locales como si ya estuvieran guardados.

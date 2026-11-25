@@ -210,6 +210,7 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .annotation-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background-color: #111821; background-image: linear-gradient(45deg, #ffffff05 25%, transparent 25%), linear-gradient(-45deg, #ffffff05 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ffffff05 75%), linear-gradient(-45deg, transparent 75%, #ffffff05 75%); background-size: 24px 24px; background-position: 0 0, 0 12px, 12px -12px, -12px 0; }
 .canvas-scroll { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 30px; }
 .canvas-document { position: relative; flex: 0 0 auto; max-width: none; line-height: 0; user-select: none; touch-action: none; box-shadow: 0 8px 35px #0006; }
+.null-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #0f141b99; color: #94a3b8; font-size: 13px; pointer-events: none; }
 .canvas-document img { display: block; width: 100%; height: auto; max-height: calc(100vh - 130px); object-fit: contain; pointer-events: none; }
 .annotation-canvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .annotation-canvas rect, .annotation-canvas polygon { fill: #8b5cf614; stroke-width: 2px; vector-effect: non-scaling-stroke; }
