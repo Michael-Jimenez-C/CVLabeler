@@ -1,3 +1,4 @@
+from asyncio import to_thread
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -146,72 +147,84 @@ def user_task(db: Session, user: User, task_id: str) -> Task:
 
 
 @router.post("/auth/login")
-def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
-    email = data.email.lower().strip()
-    check_login_lock(email)
-    user = db.scalar(select(User).where(User.email == email))
-    if not user or not verify_password(data.password, user.password_hash):
-        register_login_failure(email)
-        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
-    clear_login_failures(email)
-    request.session["user_id"] = user.id
-    return {"id": user.id, "email": user.email, "name": user.name}
+async def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
+    def work():
+        email = data.email.lower().strip()
+        check_login_lock(email)
+        user = db.scalar(select(User).where(User.email == email))
+        if not user or not verify_password(data.password, user.password_hash):
+            register_login_failure(email)
+            raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
+        clear_login_failures(email)
+        request.session["user_id"] = user.id
+        return {"id": user.id, "email": user.email, "name": user.name}
+    return await to_thread(work)
 
 
 @router.post("/auth/logout", status_code=204)
-def logout(request: Request):
+async def logout(request: Request):
     request.session.clear()
     return Response(status_code=204)
 
 
 @router.get("/auth/me")
-def me(user: User = Depends(current_user)):
+async def me(user: User = Depends(current_user)):
     return {"id": user.id, "email": user.email, "name": user.name}
 
 
 @router.get("/members")
-def list_members(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    members = db.scalars(
-        select(User)
-        .join(UserWorkspace, UserWorkspace.user_id == User.id)
-        .where(UserWorkspace.workspace_id.in_(select(UserWorkspace.workspace_id).where(UserWorkspace.user_id == user.id)))
-        .order_by(User.name)
-    ).all()
-    return [{"id": member.id, "name": member.name, "email": member.email} for member in members]
+async def list_members(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        members = db.scalars(
+            select(User)
+            .join(UserWorkspace, UserWorkspace.user_id == User.id)
+            .where(UserWorkspace.workspace_id.in_(select(UserWorkspace.workspace_id).where(UserWorkspace.user_id == user.id)))
+            .order_by(User.name)
+        ).all()
+        return [{"id": member.id, "name": member.name, "email": member.email} for member in members]
+    return await to_thread(work)
 
 
 @router.get("/projects")
-def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    projects = db.scalars(
-        select(Project)
-        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
-        .where(UserWorkspace.user_id == user.id)
-        .order_by(Project.id.desc())
-    ).all()
-    return [project_dict(db, project) for project in projects]
+async def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        projects = db.scalars(
+            select(Project)
+            .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+            .where(UserWorkspace.user_id == user.id)
+            .order_by(Project.id.desc())
+        ).all()
+        return [project_dict(db, project) for project in projects]
+    return await to_thread(work)
 
 
 @router.post("/projects", status_code=201)
-def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    try:
-        project = create_project(db, user, data)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    return project_dict(db, project)
+async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        try:
+            project = create_project(db, user, data)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return project_dict(db, project)
+    return await to_thread(work)
 
 
 @router.get("/projects/{project_id}")
-def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    project = user_project(db, user, project_id)
-    return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
+async def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        project = user_project(db, user, project_id)
+        return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
+    return await to_thread(work)
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    project = user_project(db, user, project_id)
-    db.delete(project)
-    db.commit()
-    return Response(status_code=204)
+async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        project = user_project(db, user, project_id)
+        db.delete(project)
+        db.commit()
+        return Response(status_code=204)
+    return await to_thread(work)
 
 
 def version_or_404(db: Session, version_id: int) -> DatasetVersion:
@@ -222,374 +235,418 @@ def version_or_404(db: Session, version_id: int) -> DatasetVersion:
 
 
 @router.get("/projects/{project_id}/versions")
-def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    project = user_project(db, user, project_id)
-    versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
-    return [version_dict(version) for version in versions]
+async def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        project = user_project(db, user, project_id)
+        versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
+        return [version_dict(version) for version in versions]
+    return await to_thread(work)
 
 
 @router.post("/projects/{project_id}/versions", status_code=201)
-def add_version(project_id: int, data: VersionInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    project = user_project(db, user, project_id)
-    try:
-        version, skipped = create_version(db, project, user, data)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except ClientError as error:
-        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-    return {**version_dict(version), "token": version.token, "skipped": skipped}
+async def add_version(project_id: int, data: VersionInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        project = user_project(db, user, project_id)
+        try:
+            version, skipped = create_version(db, project, user, data)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except ClientError as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        return {**version_dict(version), "token": version.token, "skipped": skipped}
+    return await to_thread(work)
 
 
 @router.get("/versions/{version_id}")
-def get_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    version = version_or_404(db, version_id)
-    user_project(db, user, version.project_id)
-    items = [
-        {
-            "task_id": item.task_id,
-            "split": item.split,
-            "annotated": bool(item.data.get("annotations")),
-            "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
-        }
-        for item in version.items
-    ]
-    return {**version_dict(version), "token": version.token, "token_expires_at": version.token_expires_at.isoformat() if version.token_expires_at else None, "items": items}
+async def get_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id)
+        items = [
+            {
+                "task_id": item.task_id,
+                "split": item.split,
+                "annotated": bool(item.data.get("annotations")),
+                "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
+            }
+            for item in version.items
+        ]
+        return {**version_dict(version), "token": version.token, "token_expires_at": version.token_expires_at.isoformat() if version.token_expires_at else None, "items": items}
+    return await to_thread(work)
 
 
 @router.delete("/versions/{version_id}", status_code=204)
-def delete_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    version = version_or_404(db, version_id)
-    user_project(db, user, version.project_id)
-    db.delete(version)
-    db.commit()
-    try:
-        storage.delete_prefix(version.key.rsplit("/", 1)[0] + "/")
-    except ClientError:
-        pass
-    return Response(status_code=204)
+async def delete_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id)
+        db.delete(version)
+        db.commit()
+        try:
+            storage.delete_prefix(version.key.rsplit("/", 1)[0] + "/")
+        except ClientError:
+            pass
+        return Response(status_code=204)
+    return await to_thread(work)
 
 
 @router.get("/versions/{version_id}/thumbs/{item_id}")
-def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    version = version_or_404(db, version_id)
-    user_project(db, user, version.project_id)
-    item = db.get(VersionItem, item_id)
-    if item is None or item.version_id != version.id or not item.thumb:
-        raise HTTPException(status_code=404, detail="Miniatura no encontrada")
-    return stream_s3_image(item.thumb)
+async def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id)
+        item = db.get(VersionItem, item_id)
+        if item is None or item.version_id != version.id or not item.thumb:
+            raise HTTPException(status_code=404, detail="Miniatura no encontrada")
+        return stream_s3_image(item.thumb)
+    return await to_thread(work)
 
 
 @router.post("/versions/{version_id}/token")
-def rotate_version_token(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    version = version_or_404(db, version_id)
-    user_project(db, user, version.project_id)
-    version.token = str(uuid4())
-    version.token_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
-    db.commit()
-    return {"token": version.token, "token_expires_at": version.token_expires_at.isoformat()}
+async def rotate_version_token(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id)
+        version.token = str(uuid4())
+        version.token_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        db.commit()
+        return {"token": version.token, "token_expires_at": version.token_expires_at.isoformat()}
+    return await to_thread(work)
 
 
 @router.get("/versions/{version_id}/download")
-def download_version(version_id: int, request: Request, token: str | None = None, db: Session = Depends(get_db)):
-    version = version_or_404(db, version_id)
-    expires_at = version.token_expires_at
-    if expires_at and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    token_valid = (
-        token
-        and expires_at
-        and expires_at > datetime.now(timezone.utc)
-        and hmac.compare_digest(token, version.token)
-    )
-    if not token_valid:
-        user = current_user(request=request, db=db)
-        user_project(db, user, version.project_id)
-    try:
-        body = storage.open_stream(version.key)["Body"]
-    except (ClientError, BotoCoreError) as error:
-        raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-    def stream():
+async def download_version(version_id: int, request: Request, token: str | None = None, db: Session = Depends(get_db)):
+    def work():
+        version = version_or_404(db, version_id)
+        expires_at = version.token_expires_at
+        if expires_at and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        token_valid = (
+            token
+            and expires_at
+            and expires_at > datetime.now(timezone.utc)
+            and hmac.compare_digest(token, version.token)
+        )
+        if not token_valid:
+            user = current_user(request=request, db=db)
+            user_project(db, user, version.project_id)
         try:
-            yield from body.iter_chunks(512 * 1024)
-        finally:
-            body.close()
-    extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
-    filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
-    return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+            body = storage.open_stream(version.key)["Body"]
+        except (ClientError, BotoCoreError) as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        def stream():
+            try:
+                yield from body.iter_chunks(512 * 1024)
+            finally:
+                body.close()
+        extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
+        filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
+        return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return await to_thread(work)
 
 
 @router.post("/projects/{project_id}/jobs", status_code=201)
-def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    project = user_project(db, user, project_id)
-    job = LabelingJob(tag=data.tag.strip(), project_id=project.id, status=int(JobStatus.UNASSIGNED))
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    return job_dict(job)
+async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        project = user_project(db, user, project_id)
+        job = LabelingJob(tag=data.tag.strip(), project_id=project.id, status=int(JobStatus.UNASSIGNED))
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return job_dict(job)
+    return await to_thread(work)
 
 
 @router.get("/resources")
-def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    resources = db.scalars(
-        select(Resource)
-        .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
-        .where(UserWorkspace.user_id == user.id)
-        .order_by(Resource.id.desc())
-    ).all()
-    result = []
-    for resource in resources:
-        task = db.scalar(select(Task).where(Task.resource_id == resource.id))
-        project_name = db.scalar(select(Project.name).where(Project.id == task.project_id)) if task else None
-        result.append({
-            "id": resource.id,
-            "name": resource.name,
-            "created_at": resource.created_at.isoformat(),
-            "project_id": task.project_id if task else None,
-            "project_name": project_name,
-            "image_url": f"/api/resources/{resource.id}/image",
-        })
-    return result
+async def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        resources = db.scalars(
+            select(Resource)
+            .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+            .where(UserWorkspace.user_id == user.id)
+            .order_by(Resource.id.desc())
+        ).all()
+        result = []
+        for resource in resources:
+            task = db.scalar(select(Task).where(Task.resource_id == resource.id))
+            project_name = db.scalar(select(Project.name).where(Project.id == task.project_id)) if task else None
+            result.append({
+                "id": resource.id,
+                "name": resource.name,
+                "created_at": resource.created_at.isoformat(),
+                "project_id": task.project_id if task else None,
+                "project_name": project_name,
+                "image_url": f"/api/resources/{resource.id}/image",
+            })
+        return result
+    return await to_thread(work)
 
 
 @router.get("/resources/{resource_id}/image")
-def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    resource = user_resource(db, user, resource_id)
-    return stream_s3_image(resource.prefix)
+async def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        resource = user_resource(db, user, resource_id)
+        return stream_s3_image(resource.prefix)
+    return await to_thread(work)
 
 
 @router.delete("/resources/{resource_id}", status_code=204)
-def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    resource = user_resource(db, user, resource_id)
-    if db.scalar(select(Task.id).where(Task.resource_id == resource.id).limit(1)):
-        raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
-    key = resource.prefix
-    db.delete(resource)
-    db.commit()
-    storage.delete_images([key])
-    return Response(status_code=204)
+async def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        resource = user_resource(db, user, resource_id)
+        if db.scalar(select(Task.id).where(Task.resource_id == resource.id).limit(1)):
+            raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
+        key = resource.prefix
+        db.delete(resource)
+        db.commit()
+        storage.delete_images([key])
+        return Response(status_code=204)
+    return await to_thread(work)
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    job = user_job(db, user, job_id)
-    return {
-        **job_dict(job),
-        "project": project_dict(db, job.project),
-        "project_id": job.project_id,
-        "tasks": [task_dict(task) for task in job.tasks],
-    }
+async def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        job = user_job(db, user, job_id)
+        return {
+            **job_dict(job),
+            "project": project_dict(db, job.project),
+            "project_id": job.project_id,
+            "tasks": [task_dict(task) for task in job.tasks],
+        }
+    return await to_thread(work)
 
 
 @router.patch("/jobs/{job_id}")
-def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    job = user_job(db, user, job_id)
-    if data.tag is not None:
-        job.tag = data.tag.strip()
-    if data.status is not None:
-        current = JobStatus(job.status)
-        if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
-            raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
-        job.status = int(data.status)
-        if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
-            assign_task_splits(job.tasks, data.split_proportions)
-        if data.status == JobStatus.UNASSIGNED:
-            job.assigned_id = None
-        elif not job.assigned_id:
-            job.assigned_id = user.id
-    db.commit()
-    return job_dict(job)
+async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        job = user_job(db, user, job_id)
+        if data.tag is not None:
+            job.tag = data.tag.strip()
+        if data.status is not None:
+            current = JobStatus(job.status)
+            if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
+                raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
+            job.status = int(data.status)
+            if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
+                assign_task_splits(job.tasks, data.split_proportions)
+            if data.status == JobStatus.UNASSIGNED:
+                job.assigned_id = None
+            elif not job.assigned_id:
+                job.assigned_id = user.id
+        db.commit()
+        return job_dict(job)
+    return await to_thread(work)
 
 
 @router.post("/jobs/{job_id}/merge")
-def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    target = user_job(db, user, job_id)
-    sources = [user_job(db, user, source_id) for source_id in dict.fromkeys(data.job_ids) if source_id != job_id]
-    if not sources:
-        raise HTTPException(status_code=422, detail="Selecciona al menos otro job para fusionar")
-    if any(source.project_id != target.project_id or source.status != target.status for source in sources):
-        raise HTTPException(status_code=422, detail="Solo se pueden fusionar jobs del mismo proyecto y estado")
-    for source in sources:
-        db.execute(update(Task).where(Task.labeling_job_id == source.id).values(labeling_job_id=target.id))
-    db.flush()
-    for source in sources:
-        db.expire(source, ["tasks"])
-        db.delete(source)
-    db.commit()
-    db.expire(target, ["tasks"])
-    return job_dict(target)
+async def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        target = user_job(db, user, job_id)
+        sources = [user_job(db, user, source_id) for source_id in dict.fromkeys(data.job_ids) if source_id != job_id]
+        if not sources:
+            raise HTTPException(status_code=422, detail="Selecciona al menos otro job para fusionar")
+        if any(source.project_id != target.project_id or source.status != target.status for source in sources):
+            raise HTTPException(status_code=422, detail="Solo se pueden fusionar jobs del mismo proyecto y estado")
+        for source in sources:
+            db.execute(update(Task).where(Task.labeling_job_id == source.id).values(labeling_job_id=target.id))
+        db.flush()
+        for source in sources:
+            db.expire(source, ["tasks"])
+            db.delete(source)
+        db.commit()
+        db.expire(target, ["tasks"])
+        return job_dict(target)
+    return await to_thread(work)
 
 
 @router.post("/jobs/{job_id}/assignment")
-def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    job = user_job(db, user, job_id)
-    if data.mode == "self":
-        job.assigned_id = user.id
-        job.status = int(JobStatus.IN_PROGRESS)
-        db.commit()
-        return [job_dict(job)]
+async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        job = user_job(db, user, job_id)
+        if data.mode == "self":
+            job.assigned_id = user.id
+            job.status = int(JobStatus.IN_PROGRESS)
+            db.commit()
+            return [job_dict(job)]
 
-    user_ids = list(dict.fromkeys(data.user_ids))
-    if not user_ids:
-        raise HTTPException(status_code=422, detail="Selecciona al menos una persona")
-    members = list(db.scalars(
-        select(User)
-        .join(UserWorkspace, UserWorkspace.user_id == User.id)
-        .where(User.id.in_(user_ids), UserWorkspace.workspace_id == job.project.workspace_id)
-    ).all())
-    if len(members) != len(user_ids):
-        raise HTTPException(status_code=422, detail="Todos los asignados deben pertenecer al workspace")
-    members.sort(key=lambda member: user_ids.index(member.id))
-    new_jobs = []
-    for member in members:
-        new_job = LabelingJob(
-            tag=f"{job.tag} · {member.name}",
-            project_id=job.project_id,
-            status=int(JobStatus.IN_PROGRESS),
-            assigned_id=member.id,
-        )
-        db.add(new_job)
-        new_jobs.append(new_job)
-    db.flush()
-    for index, task in enumerate(job.tasks):
-        db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=new_jobs[index % len(new_jobs)].id))
-    db.flush()
-    db.expire(job, ["tasks"])
-    db.delete(job)
-    db.commit()
-    for new_job in new_jobs:
-        db.expire(new_job, ["tasks"])
-    return [job_dict(new_job) for new_job in new_jobs]
+        user_ids = list(dict.fromkeys(data.user_ids))
+        if not user_ids:
+            raise HTTPException(status_code=422, detail="Selecciona al menos una persona")
+        members = list(db.scalars(
+            select(User)
+            .join(UserWorkspace, UserWorkspace.user_id == User.id)
+            .where(User.id.in_(user_ids), UserWorkspace.workspace_id == job.project.workspace_id)
+        ).all())
+        if len(members) != len(user_ids):
+            raise HTTPException(status_code=422, detail="Todos los asignados deben pertenecer al workspace")
+        members.sort(key=lambda member: user_ids.index(member.id))
+        new_jobs = []
+        for member in members:
+            new_job = LabelingJob(
+                tag=f"{job.tag} · {member.name}",
+                project_id=job.project_id,
+                status=int(JobStatus.IN_PROGRESS),
+                assigned_id=member.id,
+            )
+            db.add(new_job)
+            new_jobs.append(new_job)
+        db.flush()
+        for index, task in enumerate(job.tasks):
+            db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=new_jobs[index % len(new_jobs)].id))
+        db.flush()
+        db.expire(job, ["tasks"])
+        db.delete(job)
+        db.commit()
+        for new_job in new_jobs:
+            db.expire(new_job, ["tasks"])
+        return [job_dict(new_job) for new_job in new_jobs]
+    return await to_thread(work)
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
-def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    job = user_job(db, user, job_id)
-    resources = [task.resource for task in job.tasks]
-    keys = [resource.prefix for resource in resources]
-    db.delete(job)
-    db.flush()
-    for resource in resources:
-        db.delete(resource)
-    db.commit()
-    storage.delete_images(keys)
-    return Response(status_code=204)
+async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        job = user_job(db, user, job_id)
+        resources = [task.resource for task in job.tasks]
+        keys = [resource.prefix for resource in resources]
+        db.delete(job)
+        db.flush()
+        for resource in resources:
+            db.delete(resource)
+        db.commit()
+        storage.delete_images(keys)
+        return Response(status_code=204)
+    return await to_thread(work)
 
 
 @router.post("/jobs/{job_id}/tasks", status_code=201)
-def upload_tasks(
+async def upload_tasks(
     job_id: int,
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    job = user_job(db, user, job_id)
-    if JobStatus(job.status) in (JobStatus.REVIEW, JobStatus.DATASET):
-        raise HTTPException(status_code=409, detail="No se pueden subir imágenes a un job en revisión o dataset")
-    if not files or len(files) > 100:
-        raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
-    created = []
-    for file in files:
-        filename = Path(file.filename or "imagen").name[:255]
-        try:
-            data, content_type = sanitize_image(file.file)
-        except ValueError as error:
-            raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
-        key = f"projects/{job.project_id}/{uuid4().hex}"
-        try:
-            storage.upload_image(key, BytesIO(data), content_type)
-        except (ClientError, BotoCoreError, OSError) as error:
-            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-        resource = Resource(
-            name=filename,
-            workspace_id=job.project.workspace_id,
-            prefix=key,
-            type=int(ResourceType.IMAGE),
-        )
-        db.add(resource)
-        db.flush()
-        task = Task(
-            id=str(uuid4()),
-            resource_id=resource.id,
-            labeling_job_id=job.id,
-            project_id=job.project_id,
-            data={"annotations": []},
-        )
-        db.add(task)
-        db.flush()
-        created.append(task_dict(task))
-    job.status = int(JobStatus.IN_PROGRESS)
-    job.assigned_id = user.id
-    db.commit()
-    return created
+    def work():
+        job = user_job(db, user, job_id)
+        if JobStatus(job.status) in (JobStatus.REVIEW, JobStatus.DATASET):
+            raise HTTPException(status_code=409, detail="No se pueden subir imágenes a un job en revisión o dataset")
+        if not files or len(files) > 100:
+            raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
+        created = []
+        for file in files:
+            filename = Path(file.filename or "imagen").name[:255]
+            try:
+                data, content_type = sanitize_image(file.file)
+            except ValueError as error:
+                raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
+            key = f"projects/{job.project_id}/{uuid4().hex}"
+            try:
+                storage.upload_image(key, BytesIO(data), content_type)
+            except (ClientError, BotoCoreError, OSError) as error:
+                raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+            resource = Resource(
+                name=filename,
+                workspace_id=job.project.workspace_id,
+                prefix=key,
+                type=int(ResourceType.IMAGE),
+            )
+            db.add(resource)
+            db.flush()
+            task = Task(
+                id=str(uuid4()),
+                resource_id=resource.id,
+                labeling_job_id=job.id,
+                project_id=job.project_id,
+                data={"annotations": []},
+            )
+            db.add(task)
+            db.flush()
+            created.append(task_dict(task))
+        job.status = int(JobStatus.IN_PROGRESS)
+        job.assigned_id = user.id
+        db.commit()
+        return created
+    return await to_thread(work)
 
 
 @router.get("/tasks/{task_id}")
-def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    task = user_task(db, user, task_id)
-    siblings = db.scalars(select(Task).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
-    return {
-        **task_dict(task),
-        "job_id": task.labeling_job_id,
-        "job_status": JOB_STATUS_NAMES[JobStatus(task.job.status)],
-        "project_id": task.project_id,
-        "classes": task.job.project.project_metadata.get("classes", []),
-        "task_ids": [item.id for item in siblings],
-    }
+async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        task = user_task(db, user, task_id)
+        siblings = db.scalars(select(Task).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
+        return {
+            **task_dict(task),
+            "job_id": task.labeling_job_id,
+            "job_status": JOB_STATUS_NAMES[JobStatus(task.job.status)],
+            "project_id": task.project_id,
+            "classes": task.job.project.project_metadata.get("classes", []),
+            "task_ids": [item.id for item in siblings],
+        }
+    return await to_thread(work)
 
 
 @router.post("/tasks/{task_id}/review")
-def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    task = user_task(db, user, task_id)
-    if task.job.status != int(JobStatus.REVIEW):
-        raise HTTPException(status_code=409, detail="El job no está en revisión")
-    task.done = data.approved
-    db.commit()
-    return task_dict(task)
+async def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        task = user_task(db, user, task_id)
+        if task.job.status != int(JobStatus.REVIEW):
+            raise HTTPException(status_code=409, detail="El job no está en revisión")
+        task.done = data.approved
+        db.commit()
+        return task_dict(task)
+    return await to_thread(work)
 
 
 @router.post("/jobs/{job_id}/finish-review")
-def finish_review(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    job = user_job(db, user, job_id)
-    if job.status != int(JobStatus.REVIEW):
-        raise HTTPException(status_code=409, detail="El job no está en revisión")
-    rejected = [task for task in job.tasks if not task.done]
-    if rejected and len(rejected) < len(job.tasks):
-        rework = LabelingJob(
-            tag=f"{job.tag} · rechazadas",
-            project_id=job.project_id,
-            status=int(JobStatus.IN_PROGRESS),
-            assigned_id=job.assigned_id,
-        )
-        db.add(rework)
-        db.flush()
-        for task in rejected:
-            db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=rework.id))
-        db.flush()
-        db.expire(job, ["tasks"])
-    if len(rejected) == len(job.tasks):
-        job.status = int(JobStatus.IN_PROGRESS)
-    else:
-        job.status = int(JobStatus.DATASET)
-    db.commit()
-    return job_dict(job)
+async def finish_review(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        job = user_job(db, user, job_id)
+        if job.status != int(JobStatus.REVIEW):
+            raise HTTPException(status_code=409, detail="El job no está en revisión")
+        rejected = [task for task in job.tasks if not task.done]
+        if rejected and len(rejected) < len(job.tasks):
+            rework = LabelingJob(
+                tag=f"{job.tag} · rechazadas",
+                project_id=job.project_id,
+                status=int(JobStatus.IN_PROGRESS),
+                assigned_id=job.assigned_id,
+            )
+            db.add(rework)
+            db.flush()
+            for task in rejected:
+                db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=rework.id))
+            db.flush()
+            db.expire(job, ["tasks"])
+        if len(rejected) == len(job.tasks):
+            job.status = int(JobStatus.IN_PROGRESS)
+        else:
+            job.status = int(JobStatus.DATASET)
+        db.commit()
+        return job_dict(job)
+    return await to_thread(work)
 
 
 @router.put("/tasks/{task_id}/annotations")
-def update_annotations(
+async def update_annotations(
     task_id: str,
     data: AnnotationsInput,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    task = user_task(db, user, task_id)
-    try:
-        save_annotations(db, task, data)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    return task_dict(task)
+    def work():
+        task = user_task(db, user, task_id)
+        try:
+            save_annotations(db, task, data)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return task_dict(task)
+    return await to_thread(work)
 
 
 @router.get("/tasks/{task_id}/image")
-def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    task = user_task(db, user, task_id)
-    return stream_s3_image(task.resource.prefix)
+async def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        task = user_task(db, user, task_id)
+        return stream_s3_image(task.resource.prefix)
+    return await to_thread(work)

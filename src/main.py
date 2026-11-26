@@ -1,3 +1,4 @@
+from asyncio import to_thread
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -13,7 +14,7 @@ from cvlabeler.presentation.api import router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize_database()
+    await to_thread(initialize_database)
     yield
 
 

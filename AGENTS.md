@@ -387,6 +387,7 @@ Después de verificar, ejecuta `git status --short` y elimina únicamente artefa
 
 - Escribe código y nombres técnicos siguiendo los idiomas y estilos ya presentes: Python tipado, SQLAlchemy 2, Pydantic v2, React con hooks y TypeScript estricto.
 - Usa imports relativos dentro del frontend y imports absolutos desde `cvlabeler` en backend, como en los módulos actuales.
+- Mantén los endpoints como `async def` y ejecuta el trabajo bloqueante (SQLAlchemy, boto3, Pillow, scrypt) con `asyncio.to_thread` usando el patrón `def work(): ...` + `return await to_thread(work)`; los módulos de aplicación e infraestructura permanecen síncronos y las dependencias sync (`get_db`, `current_user`) ya las ejecuta FastAPI en su threadpool.
 - Reutiliza `get_db`, `current_user`, `user_project`, `user_job`, `user_task`, `user_resource` y `api<T>` en lugar de duplicar sesiones, autorización o clientes HTTP.
 - Mantén `noUnusedLocals`, `noUnusedParameters` y demás reglas estrictas de TypeScript.
 - No agregues comentarios que repitan lo evidente. Actualiza los que documenten decisiones o comportamiento cuando cambien.
@@ -406,3 +407,21 @@ Después de verificar, ejecuta `git status --short` y elimina únicamente artefa
 8. `git status --short` fue revisado y los cambios propios están identificados.
 9. **No se hizo ningún commit ni push sin permiso explícito.**
 10. El resumen final indica qué cambió, qué se verificó y qué queda pendiente, si algo queda.
+
+## 12. Decisiones registradas
+
+### 2026-11-25 — SQLAlchemy síncrono con `asyncio.to_thread`, no `AsyncSession`
+
+Los endpoints son `async def` y descargan el trabajo bloqueante con `asyncio.to_thread`, pero el engine de SQLAlchemy se mantiene síncrono. Motivos:
+
+- `AsyncSession` exigiría drivers nuevos (`asyncpg` para PostgreSQL, `aiosqlite` para desarrollo local), y el lazy loading deja de funcionar en contexto async: habría que reescribir `service.py`, los helpers `user_*` y los `*_dict` con eager loading explícito.
+- Las consultas del proyecto son ligeras y el cuello de botella real con carga (Pillow, boto3, scrypt, exports) sigue siendo código bloqueante que necesita hilos de todos modos; el patrón híbrido no desaparece.
+- SQLite serializa las escrituras de todos modos, así que la ganancia de concurrencia sería mínima en desarrollo.
+
+Cuándo revisarla: si en despliegue con PostgreSQL y alta concurrencia un profiler muestra el threadpool saturado por esperas de base de datos (no por exports ni S3), migrar a `create_async_engine` + `AsyncSession`. Los endpoints ya son `async def`; el cambio queda acotado al interior de cada `work()`.
+
+### 2026-11-25 — Se eliminará el soporte de SQLite (pendiente de ejecutar)
+
+Decisión: borrar cualquier referencia a SQLite; PostgreSQL pasa a ser la única base soportada, tanto autoalojada como desplegada, por ser la mejor opción en ambos escenarios (concurrencia de escritura, tipos, paridad entre desarrollo y producción). SQLite no aporta valor real frente a Postgres.
+
+Al ejecutarla hay que tocar como mínimo: el default de `DATABASE_URL` y `connect_args` en `config.py`/`database.py`, `.env.example`, `README.md`, `database.sql`, las secciones 2, 8 y 9 de este archivo y la guía de verificación "Persistencia". Mientras esta entrada exista sin ejecutar, el código aún acepta SQLite y la documentación describe ese estado.
