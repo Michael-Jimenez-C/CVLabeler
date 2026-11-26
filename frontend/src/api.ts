@@ -1,3 +1,5 @@
+import type { Job, Task } from "./types";
+
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) {
@@ -14,4 +16,15 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
   }
   if (response.status === 204) return undefined as T;
   return response.json();
+}
+
+export async function createJobWithImages(projectId: number, tag: string, files: File[]): Promise<{ job: Job; tasks: Task[] }> {
+  const job = await api<Job>(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
+  const tasks: Task[] = [];
+  for (let i = 0; i < files.length; i += 100) {
+    const data = new FormData();
+    files.slice(i, i + 100).forEach((file) => data.append("files", file));
+    tasks.push(...await api<Task[]>(`/api/jobs/${job.id}/tasks`, { method: "POST", body: data }));
+  }
+  return { job, tasks };
 }

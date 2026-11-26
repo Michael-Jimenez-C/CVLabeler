@@ -89,7 +89,9 @@ Con el job en revisión, el editor pasa a modo revisión de solo lectura: un pan
 
 Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionarlos con otros de la misma columna: el job seleccionado con más imágenes se conserva y recibe todas las imágenes (con sus anotaciones y splits), y los demás desaparecen del board.
 
-El menú **Subir datos** del panel lateral del proyecto abre una vista para crear un lote nuevo: escribes el nombre del job, arrastras las imágenes (o las seleccionas, hasta 100 por lote) y se crea el job con todo cargado, asignado a ti en etiquetado. Las imágenes solo se pueden subir a jobs sin asignar o en etiquetado; un job en revisión o dataset no admite nuevas imágenes.
+El menú **Subir datos** del panel lateral del proyecto abre una vista para crear un lote nuevo: escribes el nombre del job, arrastras las imágenes (o las seleccionas) y se crea el job con todo cargado, asignado a ti en etiquetado. Las imágenes solo se pueden subir a jobs sin asignar o en etiquetado; un job en revisión o dataset no admite nuevas imágenes.
+
+Si sueltas un video (MP4/WebM, uno a la vez), aparece un paso intermedio con dos caminos, ambos con extracción de frames en el propio navegador: **Dividir en frames** (preview con controles, muestreo cada N segundos o cada N frames y contador en vivo de imágenes; los frames pasan a la lista normal) o **Etiquetar video y dividir** (una vista con el mismo layout del etiquetador: dibujas cajas o polígonos sobre el video marcando keyframes; cada forma se mantiene desde que la creas, se interpola linealmente entre keyframes al mover la línea de tiempo —los polígonos interpolan vértice a vértice cuando ambos keyframes tienen el mismo número de vértices—, arrastrarla, redimensionarla con los anchors o mover sus vértices crea un keyframe nuevo en ese instante, y eliminarla la hace desaparecer desde ese momento sin perder su historia; al finalizar cada frame muestreado queda como imagen del job con sus anotaciones ya guardadas).
 
 ## Versiones y exportación del dataset
 
