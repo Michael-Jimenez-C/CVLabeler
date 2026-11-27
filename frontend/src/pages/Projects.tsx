@@ -23,7 +23,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
   const [error, setError] = useState("");
 
   const load = () => api<Project[]>("/api/projects").then(setProjects).catch((reason) => setError(reason.message));
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { if (user.workspace_id) void load(); }, []);
   useEffect(() => { api<Workspace[]>("/api/workspaces").then(setWorkspaces).catch(() => undefined); }, []);
   useEffect(() => {
     const close = () => { setMenuProject(undefined); setSwitcherOpen(false); };
@@ -50,6 +50,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
   };
 
   const currentWorkspace = workspaces.find((workspace) => workspace.id === user.workspace_id);
+  const isAdmin = currentWorkspace?.role === "admin";
 
   const createWorkspace = async () => {
     const name = newName.trim();
@@ -84,29 +85,31 @@ export default function Projects({ user, navigate, onLogout }: Props) {
           </div>}
         </div>}
         </div>
-        <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
+        <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div>{user.workspace_id && <button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button>}<button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
       </header>
       <main className="projects-content">
-        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || "Mi espacio"}</h1><p>Convierte tus imágenes en conocimiento.</p></div><div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Imágenes del espacio</button><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button></div></div>
-        <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
+        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || (user.workspace_id ? "Workspace" : "Crea tu workspace")}</h1><p>Todos los miembros pueden ver los proyectos del workspace.</p></div>{user.workspace_id && <div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Imágenes del espacio</button>{isAdmin && <button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button>}</div>}</div>
         {error && <div className="error-message">{error}</div>}
-        <div className="project-grid">
-          {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={() => void remove(project)} />)}
-          {!filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : "Crea tu primer proyecto"}</h2><p>{query ? "Prueba con otro nombre." : "Define las clases y empieza a etiquetar."}</p>{!query && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
-        </div>
+        {!user.workspace_id ? <div className="empty-projects workspace-empty"><FolderPlus size={34} /><h2>Empieza con un workspace</h2><p>Tu cuenta se conserva. Crea un espacio para organizar proyectos y equipo.</p><form className="workspace-bootstrap" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} required /><button className="primary" disabled={!newName.trim()}>Crear workspace</button></form></div> : <>
+          <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
+          <div className="project-grid">
+            {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => void remove(project) : undefined} />)}
+            {!filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : isAdmin ? "Crea tu primer proyecto" : "Aún no hay proyectos"}</h2><p>{query ? "Prueba con otro nombre." : isAdmin ? "Define las clases y empieza a etiquetar." : "Un admin puede crear el primer proyecto."}</p>{!query && isAdmin && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
+          </div>
+        </>}
       </main>
       {showCreate && <CreateProject onClose={() => setShowCreate(false)} onCreated={(project) => navigate(`/projects/${project.id}`)} />}
     </div>
   );
 }
 
-function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete }: { project: Project; menuOpen: boolean; onMenu: () => void; onOpen: () => void; onDelete: () => void }) {
+function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete }: { project: Project; menuOpen: boolean; onMenu: () => void; onOpen: () => void; onDelete?: () => void }) {
   return <article className="project-card">
     <button className="project-card-open" onClick={onOpen}>
       <div className="project-card-image">{project.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image`} alt="" /> : <Image size={34} />}</div>
       <div className="project-card-body"><span className="project-type">{project.project_type}</span><h2>{project.name}</h2><p>{project.image_count} imágenes · {project.annotated_count} etiquetadas</p><div className="class-dots">{project.classes.slice(0, 4).map((item) => <i key={item.id} style={{ background: item.color }} />)}</div></div>
     </button>
-    <div className="project-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${project.name}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreVertical size={18} /></button>{menuOpen && <div className="context-menu" onClick={(event) => event.stopPropagation()}><button className="danger" onClick={onDelete}><Trash2 size={15} /> Eliminar proyecto</button></div>}</div>
+    {onDelete && <div className="project-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${project.name}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreVertical size={18} /></button>{menuOpen && <div className="context-menu" onClick={(event) => event.stopPropagation()}><button className="danger" onClick={onDelete}><Trash2 size={15} /> Eliminar proyecto</button></div>}</div>}
   </article>;
 }
 

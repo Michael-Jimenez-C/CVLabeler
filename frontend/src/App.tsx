@@ -81,12 +81,12 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setBusy(true);
     setError("");
     try {
-      const user = await api<User>(register ? "/api/auth/register" : "/api/auth/login", {
+      await api<User>(register ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
         body: JSON.stringify(register ? { name, email, password, invite_token: inviteToken || undefined } : { email, password }),
       });
       if (register || inviteToken) window.history.replaceState({}, "", "/");
-      onLogin(user);
+      onLogin(await api<User>("/api/auth/me"));
     } catch (reason) {
       setError((reason as Error).message);
     } finally {

@@ -85,6 +85,22 @@ class WorkspaceSwitchInput(BaseModel):
 class WorkspaceCreateInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre no puede estar vacío")
+        return value
+
+
+class MemberRoleInput(BaseModel):
+    role: Literal["admin", "member"]
+
+
+class WorkspaceDeleteInput(BaseModel):
+    confirmation: str = Field(min_length=1, max_length=20)
+
 
 class WorkspaceInviteAcceptInput(BaseModel):
     invite_token: str = Field(min_length=1, max_length=128)

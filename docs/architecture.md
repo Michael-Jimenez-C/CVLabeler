@@ -40,7 +40,7 @@ cvlabeler/
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
 │   │       ├── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
-│   │       └── Organization.tsx        # Miembros e invitaciones temporales del workspace
+│   │       └── Organization.tsx        # Ajustes, miembros, roles, invitaciones y borrado del workspace
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend
 │   ├── package-lock.json               # Resolución bloqueada de npm

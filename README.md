@@ -10,6 +10,10 @@ Con `ALLOW_NEW_USERS=true`, cualquier persona puede crear una cuenta desde la pa
 
 Los admins generan invitaciones desde el menú **Organización**, junto a la sesión del usuario. Cada enlace caduca en 7 días y es de un solo uso; al registrarse, la persona entra como miembro del workspace que la generó. Una invitación también funciona cuando el registro abierto está activo y, en ese caso, une al usuario al workspace existente en lugar de crear uno nuevo.
 
+Desde **Organización**, los admins pueden editar el nombre del workspace, invitar o quitar miembros y cambiar su rol entre admin y miembro. Todos los miembros ven los proyectos y pueden etiquetar; solo los admins crean o eliminan proyectos y administran la organización. El sistema impide quitar o degradar al último admin.
+
+La **Danger zone** permite eliminar el workspace escribiendo `ELIMINAR`. La acción borra permanentemente sus proyectos, jobs, anotaciones, versiones, imágenes y archivos S3, pero conserva las cuentas de usuario y sus otros workspaces. Si era el único workspace de la cuenta, esta puede crear uno nuevo al volver a proyectos.
+
 ## Arranque con Podman
 
 Copia el ejemplo de configuración y completa todos los placeholders en tu archivo local:

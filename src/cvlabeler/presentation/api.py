@@ -10,7 +10,7 @@ import time
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
@@ -29,7 +29,7 @@ from cvlabeler.application.service import (
 from cvlabeler.config import ALLOW_NEW_USERS
 from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
+from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, ModelRecord, Prediction, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     AssignmentInput,
@@ -37,11 +37,13 @@ from cvlabeler.presentation.schemas import (
     JobMergeInput,
     JobStatusInput,
     LoginInput,
+    MemberRoleInput,
     ProjectInput,
     RegisterInput,
     TaskReviewInput,
     VersionInput,
     WorkspaceCreateInput,
+    WorkspaceDeleteInput,
     WorkspaceInviteAcceptInput,
     WorkspaceSwitchInput,
 )
@@ -115,6 +117,13 @@ def current_workspace_id(request: Request, db: Session = Depends(get_db), user: 
         raise HTTPException(status_code=404, detail="Workspace no encontrado")
     request.session["workspace_id"] = membership.workspace_id
     return membership.workspace_id
+
+
+def require_admin(db: Session, user: User, workspace_id: str) -> UserWorkspace:
+    membership = db.get(UserWorkspace, (workspace_id, user.id))
+    if not membership or membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo los admins pueden realizar esta acción")
+    return membership
 
 
 def user_project(db: Session, user: User, project_id: int, workspace_id: str) -> Project:
@@ -205,12 +214,80 @@ async def get_organization(db: Session = Depends(get_db), user: User = Depends(c
     return await to_thread(work)
 
 
+@router.patch("/organization")
+async def update_organization(data: WorkspaceCreateInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        if db.scalar(select(Workspace.id).where(Workspace.name == data.name, Workspace.id != workspace_id)):
+            raise HTTPException(status_code=409, detail="Ya existe un workspace con ese nombre")
+        workspace = db.get(Workspace, workspace_id)
+        workspace.name = data.name
+        db.commit()
+        return {"id": workspace.id, "name": workspace.name, "role": "admin"}
+    return await to_thread(work)
+
+
+@router.delete("/organization", status_code=204)
+async def delete_organization(data: WorkspaceDeleteInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        if data.confirmation != "ELIMINAR":
+            raise HTTPException(status_code=400, detail="Escribe ELIMINAR para confirmar el borrado")
+        workspace = db.get(Workspace, workspace_id)
+        project_ids = list(db.scalars(select(Project.id).where(Project.workspace_id == workspace_id)))
+        version_ids = list(db.scalars(select(DatasetVersion.id).where(DatasetVersion.project_id.in_(project_ids))))
+        task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
+        keys = list(db.scalars(select(Resource.prefix).where(Resource.workspace_id == workspace_id)))
+        keys.extend(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
+        keys.extend(db.scalars(
+            select(VersionItem.thumb)
+            .join(DatasetVersion, DatasetVersion.id == VersionItem.version_id)
+            .where(DatasetVersion.project_id.in_(project_ids), VersionItem.thumb.is_not(None))
+        ))
+        db.execute(delete(VersionItem).where(VersionItem.version_id.in_(version_ids)))
+        db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
+        db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
+        db.execute(delete(DatasetVersion).where(DatasetVersion.project_id.in_(project_ids)))
+        db.execute(delete(LabelingJob).where(LabelingJob.project_id.in_(project_ids)))
+        db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
+        db.execute(delete(Project).where(Project.workspace_id == workspace_id))
+        db.execute(delete(Resource).where(Resource.workspace_id == workspace_id))
+        db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.workspace_id == workspace_id))
+        db.execute(delete(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id))
+        db.delete(workspace)
+        db.commit()
+        membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
+        if membership:
+            request.session["workspace_id"] = membership.workspace_id
+        else:
+            request.session.pop("workspace_id", None)
+        if keys:
+            storage.delete_images(keys)
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
+@router.patch("/organization/members/{member_id}", status_code=204)
+async def update_member_role(member_id: str, data: MemberRoleInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        target = db.get(UserWorkspace, (workspace_id, member_id))
+        if not target:
+            raise HTTPException(status_code=404, detail="Miembro no encontrado")
+        if target.role == "admin" and data.role == "member":
+            admins = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id, UserWorkspace.role == "admin"))
+            if admins <= 1:
+                raise HTTPException(status_code=409, detail="El workspace debe conservar al menos un admin")
+        target.role = data.role
+        db.commit()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
 @router.delete("/organization/members/{member_id}", status_code=204)
 async def remove_member(member_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        membership = db.get(UserWorkspace, (workspace_id, user.id))
-        if membership.role != "admin":
-            raise HTTPException(status_code=403, detail="Solo los admins pueden eliminar miembros")
+        require_admin(db, user, workspace_id)
         if member_id == user.id:
             raise HTTPException(status_code=400, detail="No puedes eliminarte a ti mismo del workspace")
         target = db.get(UserWorkspace, (workspace_id, member_id))
@@ -229,9 +306,7 @@ async def remove_member(member_id: str, db: Session = Depends(get_db), user: Use
 @router.post("/organization/invitations", status_code=201)
 async def create_invitation(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        membership = db.get(UserWorkspace, (workspace_id, user.id))
-        if membership.role != "admin":
-            raise HTTPException(status_code=403, detail="Solo los admins pueden crear invitaciones")
+        require_admin(db, user, workspace_id)
         token = secrets.token_urlsafe(32)
         expires_at = datetime.now(timezone.utc) + timedelta(days=7)
         db.add(WorkspaceInvitation(token_hash=hash_token(token), workspace_id=workspace_id, created_by=user.id, expires_at=expires_at))
@@ -318,8 +393,18 @@ async def logout(request: Request):
 
 
 @router.get("/auth/me")
-async def me(user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
-    return {"id": user.id, "email": user.email, "name": user.name, "workspace_id": workspace_id}
+async def me(request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        workspace_id = request.session.get("workspace_id")
+        if not workspace_id or not db.get(UserWorkspace, (workspace_id, user.id)):
+            membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
+            workspace_id = membership.workspace_id if membership else None
+            if workspace_id:
+                request.session["workspace_id"] = workspace_id
+            else:
+                request.session.pop("workspace_id", None)
+        return {"id": user.id, "email": user.email, "name": user.name, "workspace_id": workspace_id}
+    return await to_thread(work)
 
 
 @router.get("/members")
@@ -351,6 +436,7 @@ async def list_projects(db: Session = Depends(get_db), user: User = Depends(curr
 @router.post("/projects", status_code=201)
 async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
+        require_admin(db, user, workspace_id)
         try:
             project = create_project(db, user, data, workspace_id)
         except ValueError as error:
@@ -371,6 +457,7 @@ async def get_project(project_id: int, db: Session = Depends(get_db), user: User
 async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         project = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
         db.delete(project)
         db.commit()
         return Response(status_code=204)

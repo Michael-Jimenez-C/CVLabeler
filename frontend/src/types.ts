@@ -2,20 +2,22 @@ export interface User {
   id: string;
   email: string;
   name: string;
-  workspace_id?: string;
+  workspace_id?: string | null;
 }
+
+export type WorkspaceRole = "admin" | "member";
 
 export interface Workspace {
   id: string;
   name: string;
-  role: "admin" | "member";
+  role: WorkspaceRole;
 }
 
 export interface Organization {
   id: string;
   name: string;
-  role: "admin" | "member";
-  members: (User & { role: "admin" | "member" })[];
+  role: WorkspaceRole;
+  members: (User & { role: WorkspaceRole })[];
 }
 
 export interface Invitation {
