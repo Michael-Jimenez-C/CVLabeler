@@ -4,6 +4,18 @@ export interface User {
   name: string;
 }
 
+export interface Organization {
+  id: string;
+  name: string;
+  role: "admin" | "member";
+  members: (User & { role: "admin" | "member" })[];
+}
+
+export interface Invitation {
+  token: string;
+  expires_at: string;
+}
+
 export interface LabelClass {
   id: number;
   name: string;

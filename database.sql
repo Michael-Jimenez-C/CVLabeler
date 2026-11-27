@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS user_workspaces (
     PRIMARY KEY (workspace_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS workspace_invitations (
+    token_hash CHAR(64) PRIMARY KEY,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id),
+    created_by UUID NOT NULL REFERENCES users(id),
+    expires_at TIMESTAMP NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS project_types (
     id SMALLINT PRIMARY KEY,
     name VARCHAR(30) NOT NULL UNIQUE,
@@ -108,6 +115,7 @@ CREATE TABLE IF NOT EXISTS version_items (
     thumb VARCHAR(255)
 );
 
+COMMENT ON TABLE workspace_invitations IS 'Invitaciones de un solo uso; solo se guarda el hash SHA-256 del token y caduca a los 7 días.';
 COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification. Valores definidos en cvlabeler.domain.ProjectType.';
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';

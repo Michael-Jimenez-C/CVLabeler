@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{BASE_DIR / 'cvlabeler.db'}"
     session_secret: str
     secure_cookies: bool = False
+    allow_new_users: bool = False
     auto_seed: bool = True
     s3_endpoint_url: str = "http://localhost:9000"
     s3_access_key: str
@@ -33,6 +34,7 @@ settings = Settings()
 DATABASE_URL = settings.database_url
 SESSION_SECRET = settings.session_secret
 SECURE_COOKIES = settings.secure_cookies
+ALLOW_NEW_USERS = settings.allow_new_users
 AUTO_SEED = settings.auto_seed
 S3_ENDPOINT_URL = settings.s3_endpoint_url
 S3_ACCESS_KEY = settings.s3_access_key

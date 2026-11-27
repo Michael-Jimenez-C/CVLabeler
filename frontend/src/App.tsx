@@ -11,6 +11,7 @@ import Versions from "./pages/Versions";
 import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
 import Resources from "./pages/Resources";
+import Organization from "./pages/Organization";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -41,6 +42,7 @@ export default function App() {
   const common = { navigate, onLogout: async () => { await api("/api/auth/logout", { method: "POST" }); setUser(null); navigate("/"); } };
 
   if (path === "/resources") return <Resources {...common} user={user} />;
+  if (path === "/organization") return <Organization {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (uploadMatch) return <Upload {...common} projectId={Number(uploadMatch[1])} />;
@@ -50,18 +52,31 @@ export default function App() {
 }
 
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
+  const inviteToken = new URLSearchParams(window.location.search).get("token") || "";
+  const [register, setRegister] = useState(Boolean(inviteToken));
+  const [allowRegistration, setAllowRegistration] = useState(false);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    api<{ allow_new_users: boolean }>("/api/auth/registration").then((config) => setAllowRegistration(config.allow_new_users)).catch(() => undefined);
+  }, []);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      onLogin(await api<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }));
+      const user = await api<User>(register ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(register ? { name, email, password, invite_token: inviteToken || undefined } : { email, password }),
+      });
+      if (register || inviteToken) window.history.replaceState({}, "", "/");
+      onLogin(user);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -86,13 +101,17 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
       <section className="login-form-wrap">
         <form className="login-form" onSubmit={submit}>
           <div className="mobile-brand"><Brand /></div>
-          <span className="eyebrow">BIENVENIDO</span>
-          <h2>Tu próximo dataset empieza aquí.</h2>
-          <p>Ingresa a tu espacio de trabajo.</p>
-          <label>Correo electrónico<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="username" /></label>
-          <label>Contraseña<div className="password-field"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete="current-password" /><button type="button" aria-label="Mostrar contraseña" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>
+          <span className="eyebrow">{register ? "CREAR CUENTA" : "BIENVENIDO"}</span>
+          <h2>{register ? "Únete a CVLabeler." : "Tu próximo dataset empieza aquí."}</h2>
+          <p>{register ? (inviteToken ? "Completa tu registro para aceptar la invitación." : "Crea tu cuenta y tu espacio de trabajo.") : "Ingresa a tu espacio de trabajo."}</p>
+          {register && <label>Nombre<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} autoComplete="name" /></label>}
+          <label>Correo electrónico<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete={register ? "email" : "username"} /></label>
+          <label>Contraseña<div className="password-field"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} autoComplete={register ? "new-password" : "current-password"} /><button type="button" aria-label="Mostrar contraseña" onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>
           {error && <div className="error-message">{error}</div>}
-          <button className="primary login-submit" disabled={busy}>{busy ? "Ingresando…" : <>Ingresar <ArrowRight size={18} /></>}</button>
+          <button className="primary login-submit" disabled={busy}>{busy ? (register ? "Creando cuenta…" : "Ingresando…") : <>{register ? "Crear cuenta" : "Ingresar"} <ArrowRight size={18} /></>}</button>
+          <div className="auth-switch">
+            {register ? <button type="button" className="link-button" onClick={() => { setRegister(false); setError(""); }}>Ya tengo una cuenta</button> : allowRegistration ? <button type="button" className="link-button" onClick={() => { setRegister(true); setError(""); }}>Crear una cuenta</button> : "El registro requiere una invitación."}
+          </div>
         </form>
       </section>
     </main>

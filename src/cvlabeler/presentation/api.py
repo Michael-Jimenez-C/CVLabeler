@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from uuid import uuid4
 import hmac
+import secrets
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -18,14 +19,16 @@ from cvlabeler.application.service import (
     create_version,
     job_dict,
     project_dict,
+    register_user,
     sanitize_image,
     save_annotations,
     task_dict,
     version_dict,
 )
+from cvlabeler.config import ALLOW_NEW_USERS
 from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, get_db
+from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     AssignmentInput,
@@ -34,10 +37,11 @@ from cvlabeler.presentation.schemas import (
     JobStatusInput,
     LoginInput,
     ProjectInput,
+    RegisterInput,
     TaskReviewInput,
     VersionInput,
 )
-from cvlabeler.security import verify_password
+from cvlabeler.security import hash_token, verify_password
 
 router = APIRouter(prefix="/api")
 
@@ -98,6 +102,13 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def user_workspace(db: Session, user: User) -> tuple[Workspace, UserWorkspace]:
+    membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
+    if not membership:
+        raise HTTPException(status_code=404, detail="Workspace no encontrado")
+    return db.get(Workspace, membership.workspace_id), membership
+
+
 def user_project(db: Session, user: User, project_id: int) -> Project:
     project = db.scalar(
         select(Project)
@@ -144,6 +155,59 @@ def user_task(db: Session, user: User, task_id: str) -> Task:
     if not task:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return task
+
+
+@router.get("/auth/registration")
+async def registration_config():
+    return {"allow_new_users": ALLOW_NEW_USERS}
+
+
+@router.post("/auth/register", status_code=201)
+async def register(data: RegisterInput, request: Request, db: Session = Depends(get_db)):
+    if not ALLOW_NEW_USERS and not data.invite_token:
+        raise HTTPException(status_code=403, detail="El registro está cerrado; necesitas una invitación")
+
+    def work():
+        try:
+            user = register_user(db, data)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        request.session["user_id"] = user.id
+        return {"id": user.id, "email": user.email, "name": user.name}
+    return await to_thread(work)
+
+
+@router.get("/organization")
+async def get_organization(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        workspace, membership = user_workspace(db, user)
+        members = db.execute(
+            select(User, UserWorkspace.role)
+            .join(UserWorkspace, UserWorkspace.user_id == User.id)
+            .where(UserWorkspace.workspace_id == workspace.id)
+            .order_by(User.name)
+        ).all()
+        return {
+            "id": workspace.id,
+            "name": workspace.name,
+            "role": membership.role,
+            "members": [{"id": member.id, "name": member.name, "email": member.email, "role": role} for member, role in members],
+        }
+    return await to_thread(work)
+
+
+@router.post("/organization/invitations", status_code=201)
+async def create_invitation(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        workspace, membership = user_workspace(db, user)
+        if membership.role != "admin":
+            raise HTTPException(status_code=403, detail="Solo los admins pueden crear invitaciones")
+        token = secrets.token_urlsafe(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        db.add(WorkspaceInvitation(token_hash=hash_token(token), workspace_id=workspace.id, created_by=user.id, expires_at=expires_at))
+        db.commit()
+        return {"token": token, "expires_at": expires_at.isoformat()}
+    return await to_thread(work)
 
 
 @router.post("/auth/login")

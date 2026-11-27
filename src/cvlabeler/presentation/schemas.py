@@ -1,7 +1,8 @@
 from typing import Literal
 from uuid import uuid4
+import re
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from cvlabeler.domain import JobStatus, ProjectType
 
@@ -9,6 +10,27 @@ from cvlabeler.domain import JobStatus, ProjectType
 class LoginInput(BaseModel):
     email: str = Field(max_length=100)
     password: str = Field(min_length=8, max_length=128)
+
+
+class RegisterInput(LoginInput):
+    name: str = Field(min_length=1, max_length=100)
+    invite_token: str | None = Field(default=None, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        value = value.lower().strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Correo electrónico no válido")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre no puede estar vacío")
+        return value
 
 
 class ProjectInput(BaseModel):

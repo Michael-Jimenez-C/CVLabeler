@@ -4,6 +4,12 @@ Herramienta open source de etiquetado de imágenes con bounding boxes y polígon
 
 Las imágenes subidas se re-codifican en el servidor (solo PNG/JPG/WEBP reales, máximo 25 MB por archivo) y se sirven con streaming y cabeceras de seguridad. El login bloquea tras 5 intentos fallidos durante 10 minutos, con bloqueos crecientes hasta 1 hora. Los enlaces de descarga de versiones usan un token con vigencia de 7 días, renovable desde el diálogo de descarga.
 
+## Registro e invitaciones
+
+Con `ALLOW_NEW_USERS=true`, cualquier persona puede crear una cuenta desde la pantalla de acceso; el registro crea un workspace nuevo y convierte a ese primer usuario en admin. Con `ALLOW_NEW_USERS=false` (valor predeterminado), el registro solo admite un enlace de invitación.
+
+Los admins generan invitaciones desde el menú **Organización**, junto a la sesión del usuario. Cada enlace caduca en 7 días y es de un solo uso; al registrarse, la persona entra como miembro del workspace que la generó. Una invitación también funciona cuando el registro abierto está activo y, en ese caso, une al usuario al workspace existente en lugar de crear uno nuevo.
+
 ## Arranque con Podman
 
 Copia el ejemplo de configuración y completa todos los placeholders en tu archivo local:
@@ -64,6 +70,7 @@ uv run uvicorn main:app --app-dir src
 | `DATABASE_URL` | URL de SQLAlchemy; en Compose debe apuntar al servicio `db`. |
 | `SESSION_SECRET` | Secreto aleatorio para firmar sesiones. |
 | `SECURE_COOKIES` | Activa cookies exclusivas de HTTPS cuando el despliegue lo permita. |
+| `ALLOW_NEW_USERS` | `false` por defecto: exige invitación; `true` permite crear cuentas y workspaces nuevos. |
 | `AUTO_SEED` | Controla la creación de datos de demostración. |
 | `DEMO_EMAIL`, `DEMO_NAME`, `DEMO_PASSWORD` | Configuración local asociada al usuario de demostración. |
 | `S3_ENDPOINT_URL` | Endpoint del almacenamiento; en Compose usa el servicio `silo`. |

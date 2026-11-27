@@ -64,7 +64,7 @@ cvlabeler/
 ├── frontend/
 │   ├── src/
 │   │   ├── main.tsx                    # Bootstrap de React
-│   │   ├── App.tsx                     # Sesión, login y enrutamiento de la SPA
+│   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
 │   │   ├── api.ts                      # Cliente fetch y manejo común de errores
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
@@ -81,7 +81,8 @@ cvlabeler/
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
-│   │       └── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
+│   │       ├── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
+│   │       └── Organization.tsx        # Miembros e invitaciones temporales del workspace
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend
 │   ├── package-lock.json               # Resolución bloqueada de npm
@@ -135,7 +136,8 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 
 - **User**: identidad con email único y contraseña almacenada como hash scrypt con salt.
 - **Workspace**: espacio de trabajo y frontera principal de autorización.
-- **UserWorkspace**: relación usuario-workspace con rol; actualmente el seed usa `admin`.
+- **UserWorkspace**: relación usuario-workspace con rol; el seed y el registro abierto usan `admin`, y las invitaciones agregan miembros con rol `member`.
+- **WorkspaceInvitation**: invitación de un solo uso para un workspace. Persiste únicamente el hash SHA-256 del token, su creador y `expires_at` (7 días); se elimina al completar el registro.
 - **Project**: pertenece a un workspace, tiene `project_type` y guarda clases/configuración en la columna física `metadata`, expuesta en SQLAlchemy como `project_metadata`.
 - **Resource**: imagen del workspace. `prefix` es la clave única del objeto en S3.
 - **LabelingJob**: lote de trabajo asociado a un proyecto, con estado y asignado opcional.
@@ -199,13 +201,17 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
 
 ## 6. API HTTP y autorización
 
-Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, los endpoints de datos requieren una sesión válida. Las consultas de proyectos, recursos, jobs y tasks deben mantener joins o filtros por membresía del workspace.
+Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, configuración de registro y registro, los endpoints de datos requieren una sesión válida. Las consultas de proyectos, recursos, jobs y tasks deben mantener joins o filtros por membresía del workspace.
 
 | Método y ruta | Responsabilidad |
 | --- | --- |
 | `POST /api/auth/login` | Valida credenciales y crea sesión |
 | `POST /api/auth/logout` | Limpia la sesión |
 | `GET /api/auth/me` | Devuelve el usuario autenticado |
+| `GET /api/auth/registration` | Indica públicamente si el registro abierto está habilitado |
+| `POST /api/auth/register` | Crea una cuenta con workspace nuevo o mediante invitación e inicia sesión |
+| `GET /api/organization` | Detalle del workspace actual, rol y miembros |
+| `POST /api/organization/invitations` | Genera una invitación temporal de un solo uso; solo admins |
 | `GET /api/members` | Lista miembros de los workspaces del usuario |
 | `GET /api/projects` | Lista proyectos visibles con progreso |
 | `POST /api/projects` | Crea proyecto, clases y job inicial |
@@ -238,6 +244,8 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 ### Reglas de flujo que deben conservarse
 
 - `POST /api/auth/login` limita a 5 intentos fallidos por correo; luego bloquea 10 minutos y el bloqueo se duplica en reincidencias hasta 1 hora (en memoria del proceso).
+- `ALLOW_NEW_USERS=false` (predeterminado) cierra `POST /api/auth/register` salvo que reciba una invitación válida. Con `ALLOW_NEW_USERS=true`, el registro sin token crea un workspace nuevo y asigna el rol `admin`; con token, en ambos modos, agrega al usuario como `member` del workspace invitante. El token se compara mediante su hash, caduca en 7 días y se consume en la misma transacción del registro, por lo que no puede reutilizarse.
+- El menú Organización (`/organization`) muestra los miembros del workspace actual. Solo sus admins pueden generar y copiar enlaces `/register?token=...`; no hay historial ni revocación de invitaciones.
 - Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
@@ -262,6 +270,8 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | Ruta de UI | Componente |
 | --- | --- |
 | `/` | Login o `Projects` según la sesión |
+| `/register?token=...` | Registro mediante invitación; sin token aparece si el registro abierto está activo |
+| `/organization` | `Organization` |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/versions` | `Versions` |
@@ -296,6 +306,7 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `SESSI
 | `DATABASE_URL` | `sqlite:///cvlabeler.db` bajo la raíz; en Compose usa PostgreSQL del servicio `db` |
 | `SESSION_SECRET` | Obligatoria; firma cookies de sesión |
 | `SECURE_COOKIES` | `false`; activa cookies solo HTTPS cuando el despliegue lo permita |
+| `ALLOW_NEW_USERS` | `false`; con `true` permite registro público y creación de workspaces, con `false` exige invitación |
 | `AUTO_SEED` | `true`; habilita datos demo |
 | `DEMO_EMAIL`, `DEMO_NAME`, `DEMO_PASSWORD` | Credenciales demo requeridas si el seed está activo |
 | `S3_ENDPOINT_URL` | `http://localhost:9000`; en Compose `http://silo:9000` |
@@ -388,7 +399,7 @@ Después de verificar, ejecuta `git status --short` y elimina únicamente artefa
 - Escribe código y nombres técnicos siguiendo los idiomas y estilos ya presentes: Python tipado, SQLAlchemy 2, Pydantic v2, React con hooks y TypeScript estricto.
 - Usa imports relativos dentro del frontend y imports absolutos desde `cvlabeler` en backend, como en los módulos actuales.
 - Mantén los endpoints como `async def` y ejecuta el trabajo bloqueante (SQLAlchemy, boto3, Pillow, scrypt) con `asyncio.to_thread` usando el patrón `def work(): ...` + `return await to_thread(work)`; los módulos de aplicación e infraestructura permanecen síncronos y las dependencias sync (`get_db`, `current_user`) ya las ejecuta FastAPI en su threadpool.
-- Reutiliza `get_db`, `current_user`, `user_project`, `user_job`, `user_task`, `user_resource` y `api<T>` en lugar de duplicar sesiones, autorización o clientes HTTP.
+- Reutiliza `get_db`, `current_user`, `user_workspace`, `user_project`, `user_job`, `user_task`, `user_resource` y `api<T>` en lugar de duplicar sesiones, autorización o clientes HTTP.
 - Mantén `noUnusedLocals`, `noUnusedParameters` y demás reglas estrictas de TypeScript.
 - No agregues comentarios que repitan lo evidente. Actualiza los que documenten decisiones o comportamiento cuando cambien.
 - No edites `uv.lock` ni `package-lock.json` manualmente; se actualizan mediante el gestor correspondiente cuando una dependencia autorizada cambia.

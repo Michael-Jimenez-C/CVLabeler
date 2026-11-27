@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Images, LogOut, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, Images, LogOut, ShieldAlert, Trash2, Users } from "lucide-react";
 import { api } from "../api";
 import type { User, WorkspaceResource } from "../types";
 import { Brand } from "../components/Layout";
@@ -16,7 +16,7 @@ export default function Resources({ user, navigate, onLogout }: Props) {
   const orphans = resources.filter((resource) => !resource.project_id).length;
 
   return <div className="projects-page">
-    <header className="projects-topbar"><Brand /><div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div></header>
+    <header className="projects-topbar"><Brand /><div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div></header>
     <main className="projects-content">
       <button className="back-link resources-back" onClick={() => navigate("/")}><ArrowLeft size={16} /> Volver a proyectos</button>
       <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Imágenes</h1><p>{resources.length} en total · {orphans} sin proyecto</p></div></div>

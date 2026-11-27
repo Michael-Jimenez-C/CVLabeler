@@ -36,6 +36,15 @@ class UserWorkspace(Base):
     role: Mapped[str] = mapped_column(String(10), default="admin")
 
 
+class WorkspaceInvitation(Base):
+    __tablename__ = "workspace_invitations"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ProjectTypeRecord(Base):
     __tablename__ = "project_types"
 

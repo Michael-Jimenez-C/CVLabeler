@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2 } from "lucide-react";
+import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2, Users } from "lucide-react";
 import { api } from "../api";
 import type { Project, User } from "../types";
 import { Brand } from "../components/Layout";
@@ -39,7 +39,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
     <div className="projects-page">
       <header className="projects-topbar">
         <Brand />
-        <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
+        <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
       </header>
       <main className="projects-content">
         <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>Mi espacio</h1><p>Convierte tus imágenes en conocimiento.</p></div><div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Imágenes del espacio</button><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button></div></div>

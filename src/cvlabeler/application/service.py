@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import exporters
 from cvlabeler.application.exporters import ExportItem, build_export
-from cvlabeler.config import AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
+from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     JOB_STATUS_NAMES,
     PROJECT_TYPE_NAMES,
@@ -32,11 +32,12 @@ from cvlabeler.infrastructure.database import (
     UserWorkspace,
     VersionItem,
     Workspace,
+    WorkspaceInvitation,
     engine,
     ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, SplitProportionsInput, VersionInput
-from cvlabeler.security import hash_password
+from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
+from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
 
@@ -115,6 +116,46 @@ def initialize_database() -> None:
                     users[0],
                     ProjectInput(name="Detección de daños", classes=["Flexural", "Shear", "Corrosión"]),
                 )
+
+
+def register_user(db: Session, data: RegisterInput) -> User:
+    if db.scalar(select(User.id).where(User.email == data.email)):
+        raise ValueError("Ya existe una cuenta con ese correo")
+
+    invitation = None
+    if data.invite_token:
+        invitation = db.scalar(
+            select(WorkspaceInvitation)
+            .where(WorkspaceInvitation.token_hash == hash_token(data.invite_token))
+            .with_for_update()
+        )
+        expires_at = invitation.expires_at if invitation else None
+        if expires_at and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if not invitation or not expires_at or expires_at <= datetime.now(timezone.utc):
+            raise ValueError("La invitación no es válida o ha caducado")
+    elif not ALLOW_NEW_USERS:
+        raise ValueError("El registro está cerrado; necesitas una invitación")
+
+    user = User(id=str(uuid4()), email=data.email, name=data.name, password_hash=hash_password(data.password))
+    db.add(user)
+    db.flush()
+    if invitation:
+        workspace_id = invitation.workspace_id
+        role = "member"
+        db.delete(invitation)
+    else:
+        workspace_name = f"Espacio de {data.email}"[:100]
+        if db.scalar(select(Workspace.id).where(Workspace.name == workspace_name)):
+            workspace_name = f"{workspace_name[:91]} {uuid4().hex[:8]}"
+        workspace = Workspace(id=str(uuid4()), name=workspace_name)
+        db.add(workspace)
+        db.flush()
+        workspace_id = workspace.id
+        role = "admin"
+    db.add(UserWorkspace(workspace_id=workspace_id, user_id=user.id, role=role))
+    db.commit()
+    return user
 
 
 def create_project(db: Session, user: User, data: ProjectInput) -> Project:
