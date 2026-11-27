@@ -5,7 +5,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | Ruta de UI | Componente |
 | --- | --- |
 | `/` | Login o `Projects` según la sesión |
-| `/register?token=...` | Registro mediante invitación; sin token aparece si el registro abierto está activo |
+| `/invite?token=...` | Enlace de invitación: sin sesión lleva al registro; con sesión, la SPA consume el token y agrega el workspace (`/register?token=...` sigue aceptándose por compatibilidad) |
 | `/organization` | `Organization` |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |

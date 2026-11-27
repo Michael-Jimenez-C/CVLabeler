@@ -15,9 +15,11 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `POST /api/auth/register` | Crea una cuenta (siempre con workspace propio) e inicia sesión; con invitación también la agrega como `member` del workspace invitante |
 | `GET /api/workspaces` | Lista los workspaces del usuario con su rol |
 | `POST /api/workspaces` | Crea un workspace propio (rol `admin`) y lo deja activo; 409 si el nombre existe |
+| `POST /api/workspaces/invitations/accept` | Acepta una invitación con la sesión activa: agrega al usuario como `member` y activa ese workspace; consume el token |
 | `POST /api/workspaces/switch` | Cambia el workspace activo de la sesión; exige membresía |
 | `GET /api/organization` | Detalle del workspace activo, rol y miembros |
 | `POST /api/organization/invitations` | Genera una invitación temporal de un solo uso; solo admins |
+| `DELETE /api/organization/members/{user_id}` | Quita un miembro del workspace activo; solo admins, nunca a sí mismo ni al último admin |
 | `GET /api/members` | Lista miembros del workspace activo |
 | `GET /api/projects` | Lista proyectos visibles con progreso |
 | `POST /api/projects` | Crea proyecto, clases y job inicial |
@@ -48,9 +50,9 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 ## Reglas de flujo que deben conservarse
 
 - `POST /api/auth/login` limita a 5 intentos fallidos por correo; luego bloquea 10 minutos y el bloqueo se duplica en reincidencias hasta 1 hora (en memoria del proceso).
-- `ALLOW_NEW_USERS=false` (predeterminado) cierra `POST /api/auth/register` salvo que reciba una invitación válida. Todo registro crea un workspace personal (`Espacio de {email}`, rol `admin`); si hay token de invitación, además agrega al usuario como `member` del workspace invitante. El token se compara mediante su hash, caduca en 7 días y se consume en la misma transacción del registro, por lo que no puede reutilizarse.
+- `ALLOW_NEW_USERS=false` (predeterminado) cierra `POST /api/auth/register` salvo que reciba una invitación válida. Todo registro crea un workspace personal (`Espacio de {email}`, rol `admin`); si hay token de invitación, además agrega al usuario como `member` del workspace invitante. El token se compara mediante su hash, caduca en 7 días y se consume en la misma transacción del registro o de la aceptación (`POST /api/workspaces/invitations/accept`, para usuarios ya registrados con sesión activa), por lo que no puede reutilizarse.
 - El workspace activo se guarda en la sesión (`workspace_id`). Las consultas de proyectos, recursos, jobs, tasks y miembros se acotan a ese workspace; si la sesión no lo tiene, se resuelve a la primera membresía del usuario y se persiste. `POST /api/workspaces/switch` cambia el activo y exige membresía del usuario en el workspace destino.
-- El menú Organización (`/organization`) muestra los miembros del workspace actual. Solo sus admins pueden generar y copiar enlaces `/register?token=...`; no hay historial ni revocación de invitaciones.
+- El menú Organización (`/organization`) muestra los miembros del workspace activo. Solo sus admins pueden generar y copiar enlaces `/invite?token=...` y eliminar miembros (no a sí mismos ni al último admin); no hay historial ni revocación de invitaciones.
 - Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.

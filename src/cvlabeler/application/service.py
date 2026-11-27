@@ -119,23 +119,26 @@ def initialize_database() -> None:
                 )
 
 
+def get_valid_invitation(db: Session, token: str) -> WorkspaceInvitation:
+    invitation = db.scalar(
+        select(WorkspaceInvitation)
+        .where(WorkspaceInvitation.token_hash == hash_token(token))
+        .with_for_update()
+    )
+    expires_at = invitation.expires_at if invitation else None
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not invitation or not expires_at or expires_at <= datetime.now(timezone.utc):
+        raise ValueError("La invitación no es válida o ha caducado")
+    return invitation
+
+
 def register_user(db: Session, data: RegisterInput) -> User:
     if db.scalar(select(User.id).where(User.email == data.email)):
         raise ValueError("Ya existe una cuenta con ese correo")
 
-    invitation = None
-    if data.invite_token:
-        invitation = db.scalar(
-            select(WorkspaceInvitation)
-            .where(WorkspaceInvitation.token_hash == hash_token(data.invite_token))
-            .with_for_update()
-        )
-        expires_at = invitation.expires_at if invitation else None
-        if expires_at and expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if not invitation or not expires_at or expires_at <= datetime.now(timezone.utc):
-            raise ValueError("La invitación no es válida o ha caducado")
-    elif not ALLOW_NEW_USERS:
+    invitation = get_valid_invitation(db, data.invite_token) if data.invite_token else None
+    if not invitation and not ALLOW_NEW_USERS:
         raise ValueError("El registro está cerrado; necesitas una invitación")
 
     user = User(id=str(uuid4()), email=data.email, name=data.name, password_hash=hash_password(data.password))

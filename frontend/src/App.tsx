@@ -25,6 +25,16 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    const token = new URLSearchParams(window.location.search).get("token");
+    if (!token) return;
+    window.history.replaceState({}, "", "/");
+    api("/api/workspaces/invitations/accept", { method: "POST", body: JSON.stringify({ invite_token: token }) })
+      .then(() => window.location.reload())
+      .catch((reason) => window.alert((reason as Error).message));
+  }, [user]);
+
   const navigate = (next: string) => {
     window.history.pushState({}, "", next);
     setPath(next);

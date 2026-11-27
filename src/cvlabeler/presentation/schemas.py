@@ -86,6 +86,10 @@ class WorkspaceCreateInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class WorkspaceInviteAcceptInput(BaseModel):
+    invite_token: str = Field(min_length=1, max_length=128)
+
+
 class AssignmentInput(BaseModel):
     mode: Literal["self", "team"]
     user_ids: list[str] = Field(default_factory=list, max_length=50)

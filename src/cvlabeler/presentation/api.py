@@ -10,13 +10,14 @@ import time
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
     assign_task_splits,
     create_project,
     create_version,
+    get_valid_invitation,
     job_dict,
     project_dict,
     register_user,
@@ -41,6 +42,7 @@ from cvlabeler.presentation.schemas import (
     TaskReviewInput,
     VersionInput,
     WorkspaceCreateInput,
+    WorkspaceInviteAcceptInput,
     WorkspaceSwitchInput,
 )
 from cvlabeler.security import hash_token, verify_password
@@ -203,6 +205,27 @@ async def get_organization(db: Session = Depends(get_db), user: User = Depends(c
     return await to_thread(work)
 
 
+@router.delete("/organization/members/{member_id}", status_code=204)
+async def remove_member(member_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        membership = db.get(UserWorkspace, (workspace_id, user.id))
+        if membership.role != "admin":
+            raise HTTPException(status_code=403, detail="Solo los admins pueden eliminar miembros")
+        if member_id == user.id:
+            raise HTTPException(status_code=400, detail="No puedes eliminarte a ti mismo del workspace")
+        target = db.get(UserWorkspace, (workspace_id, member_id))
+        if not target:
+            raise HTTPException(status_code=404, detail="Miembro no encontrado")
+        if target.role == "admin":
+            admins = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id, UserWorkspace.role == "admin"))
+            if admins <= 1:
+                raise HTTPException(status_code=409, detail="El workspace debe conservar al menos un admin")
+        db.delete(target)
+        db.commit()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
 @router.post("/organization/invitations", status_code=201)
 async def create_invitation(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
@@ -243,6 +266,22 @@ async def create_workspace(data: WorkspaceCreateInput, request: Request, db: Ses
         db.commit()
         request.session["workspace_id"] = workspace.id
         return {"id": workspace.id, "name": workspace.name, "role": "admin"}
+    return await to_thread(work)
+
+
+@router.post("/workspaces/invitations/accept")
+async def accept_invitation(data: WorkspaceInviteAcceptInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        try:
+            invitation = get_valid_invitation(db, data.invite_token)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        if not db.get(UserWorkspace, (invitation.workspace_id, user.id)):
+            db.add(UserWorkspace(workspace_id=invitation.workspace_id, user_id=user.id, role="member"))
+        db.delete(invitation)
+        db.commit()
+        request.session["workspace_id"] = invitation.workspace_id
+        return {"id": invitation.workspace_id}
     return await to_thread(work)
 
 

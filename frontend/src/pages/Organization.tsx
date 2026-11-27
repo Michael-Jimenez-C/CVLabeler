@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, LogOut, UserPlus, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, LogOut, UserMinus, UserPlus, Users } from "lucide-react";
 import { api } from "../api";
 import type { Invitation, Organization as OrganizationDetail, User } from "../types";
 import { Brand } from "../components/Layout";
@@ -17,6 +17,17 @@ export default function Organization({ user, navigate, onLogout }: Props) {
     api<OrganizationDetail>("/api/organization").then(setOrganization).catch((reason) => setError(reason.message));
   }, []);
 
+  const remove = async (member: User) => {
+    if (!window.confirm(`¿Eliminar a ${member.name} del workspace? Perderá acceso a sus proyectos.`)) return;
+    setError("");
+    try {
+      await api(`/api/organization/members/${member.id}`, { method: "DELETE" });
+      setOrganization(await api<OrganizationDetail>("/api/organization"));
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
+
   const invite = async () => {
     setBusy(true);
     setError("");
@@ -30,7 +41,7 @@ export default function Organization({ user, navigate, onLogout }: Props) {
     }
   };
 
-  const link = invitation ? `${window.location.origin}/register?token=${encodeURIComponent(invitation.token)}` : "";
+  const link = invitation ? `${window.location.origin}/invite?token=${encodeURIComponent(invitation.token)}` : "";
   const copy = async () => {
     setError("");
     setCopied(false);
@@ -51,7 +62,7 @@ export default function Organization({ user, navigate, onLogout }: Props) {
       <div className="organization-grid">
         <section className="organization-card">
           <div className="organization-card-heading"><Users size={18} /><h2>Miembros</h2><span>{organization?.members.length || 0}</span></div>
-          <div className="member-list">{organization?.members.map((member) => <div className="member-option" key={member.id}><span className="avatar">{member.name[0].toUpperCase()}</span><span><strong>{member.name}</strong><small>{member.email}</small></span><b>{member.role === "admin" ? "Admin" : "Miembro"}</b></div>)}</div>
+          <div className="member-list">{organization?.members.map((member) => <div className="member-option" key={member.id}><span className="avatar">{member.name[0].toUpperCase()}</span><span><strong>{member.name}</strong><small>{member.email}</small></span><b>{member.role === "admin" ? "Admin" : "Miembro"}</b>{organization.role === "admin" && member.id !== user.id && <button className="icon-button" title={`Eliminar a ${member.name}`} onClick={() => void remove(member)}><UserMinus size={16} /></button>}</div>)}</div>
         </section>
         {organization?.role === "admin" && <section className="organization-card">
           <div className="organization-card-heading"><UserPlus size={18} /><h2>Invitar personas</h2></div>
