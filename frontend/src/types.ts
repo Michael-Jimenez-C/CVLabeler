@@ -2,6 +2,13 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  workspace_id?: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  role: "admin" | "member";
 }
 
 export interface Organization {

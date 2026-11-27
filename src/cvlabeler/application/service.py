@@ -115,6 +115,7 @@ def initialize_database() -> None:
                     db,
                     users[0],
                     ProjectInput(name="Detección de daños", classes=["Flexural", "Shear", "Corrosión"]),
+                    workspace.id,
                 )
 
 
@@ -141,27 +142,23 @@ def register_user(db: Session, data: RegisterInput) -> User:
     db.add(user)
     db.flush()
     if invitation:
-        workspace_id = invitation.workspace_id
-        role = "member"
         db.delete(invitation)
-    else:
-        workspace_name = f"Espacio de {data.email}"[:100]
-        if db.scalar(select(Workspace.id).where(Workspace.name == workspace_name)):
-            workspace_name = f"{workspace_name[:91]} {uuid4().hex[:8]}"
-        workspace = Workspace(id=str(uuid4()), name=workspace_name)
-        db.add(workspace)
-        db.flush()
-        workspace_id = workspace.id
-        role = "admin"
-    db.add(UserWorkspace(workspace_id=workspace_id, user_id=user.id, role=role))
+    workspace_name = f"Espacio de {data.email}"[:100]
+    if db.scalar(select(Workspace.id).where(Workspace.name == workspace_name)):
+        workspace_name = f"{workspace_name[:91]} {uuid4().hex[:8]}"
+    workspace = Workspace(id=str(uuid4()), name=workspace_name)
+    db.add(workspace)
+    db.flush()
+    db.add(UserWorkspace(workspace_id=workspace.id, user_id=user.id, role="admin"))
+    if invitation:
+        db.add(UserWorkspace(workspace_id=invitation.workspace_id, user_id=user.id, role="member"))
     db.commit()
     return user
 
 
-def create_project(db: Session, user: User, data: ProjectInput) -> Project:
-    membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
-    if not membership:
-        raise ValueError("El usuario no pertenece a un workspace")
+def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:
+    if not db.get(UserWorkspace, (workspace_id, user.id)):
+        raise ValueError("El usuario no pertenece a ese workspace")
     classes = [
         {"id": index, "name": name.strip(), "color": CLASS_COLORS[index % len(CLASS_COLORS)]}
         for index, name in enumerate(data.classes)
@@ -170,7 +167,7 @@ def create_project(db: Session, user: User, data: ProjectInput) -> Project:
     if not classes:
         raise ValueError("Agrega al menos una clase")
     project = Project(
-        workspace_id=membership.workspace_id,
+        workspace_id=workspace_id,
         name=data.name.strip(),
         project_type=int(data.project_type),
         project_metadata={"classes": classes},

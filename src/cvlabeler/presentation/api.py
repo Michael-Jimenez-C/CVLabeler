@@ -40,6 +40,8 @@ from cvlabeler.presentation.schemas import (
     RegisterInput,
     TaskReviewInput,
     VersionInput,
+    WorkspaceCreateInput,
+    WorkspaceSwitchInput,
 )
 from cvlabeler.security import hash_token, verify_password
 
@@ -102,55 +104,59 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
-def user_workspace(db: Session, user: User) -> tuple[Workspace, UserWorkspace]:
+def current_workspace_id(request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> str:
+    workspace_id = request.session.get("workspace_id")
+    if workspace_id and db.get(UserWorkspace, (workspace_id, user.id)):
+        return workspace_id
     membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
     if not membership:
         raise HTTPException(status_code=404, detail="Workspace no encontrado")
-    return db.get(Workspace, membership.workspace_id), membership
+    request.session["workspace_id"] = membership.workspace_id
+    return membership.workspace_id
 
 
-def user_project(db: Session, user: User, project_id: int) -> Project:
+def user_project(db: Session, user: User, project_id: int, workspace_id: str) -> Project:
     project = db.scalar(
         select(Project)
         .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
-        .where(Project.id == project_id, UserWorkspace.user_id == user.id)
+        .where(Project.id == project_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
     )
     if not project:
         raise HTTPException(status_code=404, detail="Proyecto no encontrado")
     return project
 
 
-def user_resource(db: Session, user: User, resource_id: int) -> Resource:
+def user_resource(db: Session, user: User, resource_id: int, workspace_id: str) -> Resource:
     resource = db.scalar(
         select(Resource)
         .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
-        .where(Resource.id == resource_id, UserWorkspace.user_id == user.id)
+        .where(Resource.id == resource_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
     )
     if not resource:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return resource
 
 
-def user_job(db: Session, user: User, job_id: int) -> LabelingJob:
+def user_job(db: Session, user: User, job_id: int, workspace_id: str) -> LabelingJob:
     job = db.scalar(
         select(LabelingJob)
         .join(Project, Project.id == LabelingJob.project_id)
         .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
         .options(joinedload(LabelingJob.tasks).joinedload(Task.resource), joinedload(LabelingJob.project))
-        .where(LabelingJob.id == job_id, UserWorkspace.user_id == user.id)
+        .where(LabelingJob.id == job_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
     )
     if not job:
         raise HTTPException(status_code=404, detail="Job no encontrado")
     return job
 
 
-def user_task(db: Session, user: User, task_id: str) -> Task:
+def user_task(db: Session, user: User, task_id: str, workspace_id: str) -> Task:
     task = db.scalar(
         select(Task)
         .join(Project, Project.id == Task.project_id)
         .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
         .options(joinedload(Task.resource), joinedload(Task.job).joinedload(LabelingJob.project))
-        .where(Task.id == task_id, UserWorkspace.user_id == user.id)
+        .where(Task.id == task_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
     )
     if not task:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
@@ -178,9 +184,10 @@ async def register(data: RegisterInput, request: Request, db: Session = Depends(
 
 
 @router.get("/organization")
-async def get_organization(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_organization(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        workspace, membership = user_workspace(db, user)
+        workspace = db.get(Workspace, workspace_id)
+        membership = db.get(UserWorkspace, (workspace_id, user.id))
         members = db.execute(
             select(User, UserWorkspace.role)
             .join(UserWorkspace, UserWorkspace.user_id == User.id)
@@ -197,16 +204,56 @@ async def get_organization(db: Session = Depends(get_db), user: User = Depends(c
 
 
 @router.post("/organization/invitations", status_code=201)
-async def create_invitation(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def create_invitation(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        workspace, membership = user_workspace(db, user)
+        membership = db.get(UserWorkspace, (workspace_id, user.id))
         if membership.role != "admin":
             raise HTTPException(status_code=403, detail="Solo los admins pueden crear invitaciones")
         token = secrets.token_urlsafe(32)
         expires_at = datetime.now(timezone.utc) + timedelta(days=7)
-        db.add(WorkspaceInvitation(token_hash=hash_token(token), workspace_id=workspace.id, created_by=user.id, expires_at=expires_at))
+        db.add(WorkspaceInvitation(token_hash=hash_token(token), workspace_id=workspace_id, created_by=user.id, expires_at=expires_at))
         db.commit()
         return {"token": token, "expires_at": expires_at.isoformat()}
+    return await to_thread(work)
+
+
+@router.get("/workspaces")
+async def list_workspaces(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        rows = db.execute(
+            select(Workspace, UserWorkspace.role)
+            .join(UserWorkspace, UserWorkspace.workspace_id == Workspace.id)
+            .where(UserWorkspace.user_id == user.id)
+            .order_by(Workspace.name)
+        ).all()
+        return [{"id": workspace.id, "name": workspace.name, "role": role} for workspace, role in rows]
+    return await to_thread(work)
+
+
+@router.post("/workspaces", status_code=201)
+async def create_workspace(data: WorkspaceCreateInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        name = data.name.strip()[:100]
+        if db.scalar(select(Workspace.id).where(Workspace.name == name)):
+            raise HTTPException(status_code=409, detail="Ya existe un workspace con ese nombre")
+        workspace = Workspace(id=str(uuid4()), name=name)
+        db.add(workspace)
+        db.flush()
+        db.add(UserWorkspace(workspace_id=workspace.id, user_id=user.id, role="admin"))
+        db.commit()
+        request.session["workspace_id"] = workspace.id
+        return {"id": workspace.id, "name": workspace.name, "role": "admin"}
+    return await to_thread(work)
+
+
+@router.post("/workspaces/switch")
+async def switch_workspace(data: WorkspaceSwitchInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        membership = db.get(UserWorkspace, (data.workspace_id, user.id))
+        if not membership:
+            raise HTTPException(status_code=404, detail="Workspace no encontrado")
+        request.session["workspace_id"] = data.workspace_id
+        return {"id": data.workspace_id}
     return await to_thread(work)
 
 
@@ -232,17 +279,17 @@ async def logout(request: Request):
 
 
 @router.get("/auth/me")
-async def me(user: User = Depends(current_user)):
-    return {"id": user.id, "email": user.email, "name": user.name}
+async def me(user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    return {"id": user.id, "email": user.email, "name": user.name, "workspace_id": workspace_id}
 
 
 @router.get("/members")
-async def list_members(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def list_members(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         members = db.scalars(
             select(User)
             .join(UserWorkspace, UserWorkspace.user_id == User.id)
-            .where(UserWorkspace.workspace_id.in_(select(UserWorkspace.workspace_id).where(UserWorkspace.user_id == user.id)))
+            .where(UserWorkspace.workspace_id == workspace_id)
             .order_by(User.name)
         ).all()
         return [{"id": member.id, "name": member.name, "email": member.email} for member in members]
@@ -250,12 +297,12 @@ async def list_members(db: Session = Depends(get_db), user: User = Depends(curre
 
 
 @router.get("/projects")
-async def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         projects = db.scalars(
             select(Project)
             .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
-            .where(UserWorkspace.user_id == user.id)
+            .where(UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
             .order_by(Project.id.desc())
         ).all()
         return [project_dict(db, project) for project in projects]
@@ -263,10 +310,10 @@ async def list_projects(db: Session = Depends(get_db), user: User = Depends(curr
 
 
 @router.post("/projects", status_code=201)
-async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         try:
-            project = create_project(db, user, data)
+            project = create_project(db, user, data, workspace_id)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return project_dict(db, project)
@@ -274,17 +321,17 @@ async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: U
 
 
 @router.get("/projects/{project_id}")
-async def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        project = user_project(db, user, project_id)
+        project = user_project(db, user, project_id, workspace_id)
         return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
     return await to_thread(work)
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        project = user_project(db, user, project_id)
+        project = user_project(db, user, project_id, workspace_id)
         db.delete(project)
         db.commit()
         return Response(status_code=204)
@@ -299,18 +346,18 @@ def version_or_404(db: Session, version_id: int) -> DatasetVersion:
 
 
 @router.get("/projects/{project_id}/versions")
-async def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        project = user_project(db, user, project_id)
+        project = user_project(db, user, project_id, workspace_id)
         versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
         return [version_dict(version) for version in versions]
     return await to_thread(work)
 
 
 @router.post("/projects/{project_id}/versions", status_code=201)
-async def add_version(project_id: int, data: VersionInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def add_version(project_id: int, data: VersionInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        project = user_project(db, user, project_id)
+        project = user_project(db, user, project_id, workspace_id)
         try:
             version, skipped = create_version(db, project, user, data)
         except ValueError as error:
@@ -322,10 +369,10 @@ async def add_version(project_id: int, data: VersionInput, db: Session = Depends
 
 
 @router.get("/versions/{version_id}")
-async def get_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         version = version_or_404(db, version_id)
-        user_project(db, user, version.project_id)
+        user_project(db, user, version.project_id, workspace_id)
         items = [
             {
                 "task_id": item.task_id,
@@ -340,10 +387,10 @@ async def get_version(version_id: int, db: Session = Depends(get_db), user: User
 
 
 @router.delete("/versions/{version_id}", status_code=204)
-async def delete_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def delete_version(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         version = version_or_404(db, version_id)
-        user_project(db, user, version.project_id)
+        user_project(db, user, version.project_id, workspace_id)
         db.delete(version)
         db.commit()
         try:
@@ -355,10 +402,10 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
 
 
 @router.get("/versions/{version_id}/thumbs/{item_id}")
-async def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def version_thumb(version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         version = version_or_404(db, version_id)
-        user_project(db, user, version.project_id)
+        user_project(db, user, version.project_id, workspace_id)
         item = db.get(VersionItem, item_id)
         if item is None or item.version_id != version.id or not item.thumb:
             raise HTTPException(status_code=404, detail="Miniatura no encontrada")
@@ -367,10 +414,10 @@ async def version_thumb(version_id: int, item_id: int, db: Session = Depends(get
 
 
 @router.post("/versions/{version_id}/token")
-async def rotate_version_token(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def rotate_version_token(version_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         version = version_or_404(db, version_id)
-        user_project(db, user, version.project_id)
+        user_project(db, user, version.project_id, workspace_id)
         version.token = str(uuid4())
         version.token_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
         db.commit()
@@ -393,7 +440,8 @@ async def download_version(version_id: int, request: Request, token: str | None 
         )
         if not token_valid:
             user = current_user(request=request, db=db)
-            user_project(db, user, version.project_id)
+            workspace_id = current_workspace_id(request=request, db=db, user=user)
+            user_project(db, user, version.project_id, workspace_id)
         try:
             body = storage.open_stream(version.key)["Body"]
         except (ClientError, BotoCoreError) as error:
@@ -410,9 +458,9 @@ async def download_version(version_id: int, request: Request, token: str | None 
 
 
 @router.post("/projects/{project_id}/jobs", status_code=201)
-async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        project = user_project(db, user, project_id)
+        project = user_project(db, user, project_id, workspace_id)
         job = LabelingJob(tag=data.tag.strip(), project_id=project.id, status=int(JobStatus.UNASSIGNED))
         db.add(job)
         db.commit()
@@ -422,7 +470,7 @@ async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db)
 
 
 @router.get("/resources")
-async def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         resources = db.scalars(
             select(Resource)
@@ -447,17 +495,17 @@ async def list_resources(db: Session = Depends(get_db), user: User = Depends(cur
 
 
 @router.get("/resources/{resource_id}/image")
-async def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_resource_image(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        resource = user_resource(db, user, resource_id)
+        resource = user_resource(db, user, resource_id, workspace_id)
         return stream_s3_image(resource.prefix)
     return await to_thread(work)
 
 
 @router.delete("/resources/{resource_id}", status_code=204)
-async def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def delete_resource(resource_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        resource = user_resource(db, user, resource_id)
+        resource = user_resource(db, user, resource_id, workspace_id)
         if db.scalar(select(Task.id).where(Task.resource_id == resource.id).limit(1)):
             raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
         key = resource.prefix
@@ -469,9 +517,9 @@ async def delete_resource(resource_id: int, db: Session = Depends(get_db), user:
 
 
 @router.get("/jobs/{job_id}")
-async def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         return {
             **job_dict(job),
             "project": project_dict(db, job.project),
@@ -482,9 +530,9 @@ async def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depen
 
 
 @router.patch("/jobs/{job_id}")
-async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         if data.tag is not None:
             job.tag = data.tag.strip()
         if data.status is not None:
@@ -504,10 +552,10 @@ async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(ge
 
 
 @router.post("/jobs/{job_id}/merge")
-async def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        target = user_job(db, user, job_id)
-        sources = [user_job(db, user, source_id) for source_id in dict.fromkeys(data.job_ids) if source_id != job_id]
+        target = user_job(db, user, job_id, workspace_id)
+        sources = [user_job(db, user, source_id, workspace_id) for source_id in dict.fromkeys(data.job_ids) if source_id != job_id]
         if not sources:
             raise HTTPException(status_code=422, detail="Selecciona al menos otro job para fusionar")
         if any(source.project_id != target.project_id or source.status != target.status for source in sources):
@@ -525,9 +573,9 @@ async def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get
 
 
 @router.post("/jobs/{job_id}/assignment")
-async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         if data.mode == "self":
             job.assigned_id = user.id
             job.status = int(JobStatus.IN_PROGRESS)
@@ -569,9 +617,9 @@ async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(g
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
-async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         resources = [task.resource for task in job.tasks]
         keys = [resource.prefix for resource in resources]
         db.delete(job)
@@ -590,9 +638,10 @@ async def upload_tasks(
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
 ):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         if JobStatus(job.status) in (JobStatus.REVIEW, JobStatus.DATASET):
             raise HTTPException(status_code=409, detail="No se pueden subir imágenes a un job en revisión o dataset")
         if not files or len(files) > 100:
@@ -635,9 +684,9 @@ async def upload_tasks(
 
 
 @router.get("/tasks/{task_id}")
-async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        task = user_task(db, user, task_id)
+        task = user_task(db, user, task_id, workspace_id)
         siblings = db.scalars(select(Task).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
         return {
             **task_dict(task),
@@ -651,9 +700,9 @@ async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.post("/tasks/{task_id}/review")
-async def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        task = user_task(db, user, task_id)
+        task = user_task(db, user, task_id, workspace_id)
         if task.job.status != int(JobStatus.REVIEW):
             raise HTTPException(status_code=409, detail="El job no está en revisión")
         task.done = data.approved
@@ -663,9 +712,9 @@ async def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends
 
 
 @router.post("/jobs/{job_id}/finish-review")
-async def finish_review(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def finish_review(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        job = user_job(db, user, job_id)
+        job = user_job(db, user, job_id, workspace_id)
         if job.status != int(JobStatus.REVIEW):
             raise HTTPException(status_code=409, detail="El job no está en revisión")
         rejected = [task for task in job.tasks if not task.done]
@@ -697,9 +746,10 @@ async def update_annotations(
     data: AnnotationsInput,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
 ):
     def work():
-        task = user_task(db, user, task_id)
+        task = user_task(db, user, task_id, workspace_id)
         try:
             save_annotations(db, task, data)
         except ValueError as error:
@@ -709,8 +759,8 @@ async def update_annotations(
 
 
 @router.get("/tasks/{task_id}/image")
-async def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
-        task = user_task(db, user, task_id)
+        task = user_task(db, user, task_id, workspace_id)
         return stream_s3_image(task.resource.prefix)
     return await to_thread(work)

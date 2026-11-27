@@ -78,6 +78,14 @@ class VersionInput(BaseModel):
     keep_splits: bool = False
 
 
+class WorkspaceSwitchInput(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+
+
+class WorkspaceCreateInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
 class AssignmentInput(BaseModel):
     mode: Literal["self", "team"]
     user_ids: list[str] = Field(default_factory=list, max_length=50)

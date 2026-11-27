@@ -61,6 +61,24 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .projects-page { min-height: 100vh; background: #1e2633; }
 .projects-topbar { height: 70px; display: flex; align-items: center; justify-content: space-between; padding: 0 4.5vw; border-bottom: 1px solid #32435a; background: #1b2430; }
+.topbar-left { display: flex; align-items: center; gap: 14px; }
+.workspace-switch-wrap { position: relative; }
+.workspace-switch { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 7px; border: 1px solid #32435a; border-radius: 9px; background: #101823; color: #dbe7f5; font-size: 12px; }
+.workspace-switch:hover, .workspace-switch[aria-expanded="true"] { border-color: #8b5cf6; }
+.workspace-switch .avatar { width: 26px; height: 26px; font-size: 11px; }
+.workspace-switch-name { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+.workspace-switch-name small { color: #7996b7; font-size: 10px; }
+.workspace-menu { position: absolute; top: calc(100% + 8px); left: 0; width: 250px; padding: 6px; border: 1px solid #394e6b; border-radius: 11px; background: #232e3d; box-shadow: 0 14px 35px #0007; z-index: 30; }
+.workspace-menu .nav-label { display: block; padding: 7px 9px 5px; }
+.workspace-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px; border: 0; border-radius: 7px; background: none; color: #d1dae6; text-align: left; font-size: 12px; }
+.workspace-menu > button:hover { background: #32435a; }
+.workspace-menu > button.active { background: #8b5cf61c; }
+.workspace-menu > button svg { margin-left: auto; color: #a78bfa; }
+.workspace-menu > button .avatar { width: 30px; height: 30px; font-size: 12px; }
+.workspace-new { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 5px; padding: 9px; border: 1px dashed #394e6b; border-radius: 7px; background: none; color: #7996b7; font-size: 12px; }
+.workspace-new:hover { color: #d1dae6; border-color: #8b5cf6; }
+.workspace-create { display: flex; gap: 7px; margin-top: 5px; padding: 5px 0 2px; border-top: 1px solid #394e6b; }
+.workspace-create input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #394e6b; border-radius: 7px; background: #101823; color: #dbe7f5; font-size: 12px; }
 .user-menu { display: flex; align-items: center; gap: 10px; }
 .user-menu > div { display: flex; flex-direction: column; min-width: 130px; }
 .user-menu strong { font-size: 12px; }

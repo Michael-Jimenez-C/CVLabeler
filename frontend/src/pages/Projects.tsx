@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2, Users } from "lucide-react";
+import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2, Users, ChevronsUpDown, Check } from "lucide-react";
 import { api } from "../api";
-import type { Project, User } from "../types";
+import type { Project, User, Workspace } from "../types";
 import { Brand } from "../components/Layout";
 
 interface Props {
@@ -16,12 +16,17 @@ export default function Projects({ user, navigate, onLogout }: Props) {
   const [query, setQuery] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [menuProject, setMenuProject] = useState<number>();
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
 
   const load = () => api<Project[]>("/api/projects").then(setProjects).catch((reason) => setError(reason.message));
   useEffect(() => { void load(); }, []);
+  useEffect(() => { api<Workspace[]>("/api/workspaces").then(setWorkspaces).catch(() => undefined); }, []);
   useEffect(() => {
-    const close = () => setMenuProject(undefined);
+    const close = () => { setMenuProject(undefined); setSwitcherOpen(false); };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, []);
@@ -35,14 +40,54 @@ export default function Projects({ user, navigate, onLogout }: Props) {
     } catch (reason) { setError((reason as Error).message); }
   };
 
+  const switchWorkspace = async (workspaceId: string) => {
+    setSwitcherOpen(false);
+    if (workspaceId === user.workspace_id) return;
+    try {
+      await api("/api/workspaces/switch", { method: "POST", body: JSON.stringify({ workspace_id: workspaceId }) });
+      window.location.assign("/");
+    } catch (reason) { setError((reason as Error).message); }
+  };
+
+  const currentWorkspace = workspaces.find((workspace) => workspace.id === user.workspace_id);
+
+  const createWorkspace = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    try {
+      await api<Workspace>("/api/workspaces", { method: "POST", body: JSON.stringify({ name }) });
+      window.location.assign("/");
+    } catch (reason) { setError((reason as Error).message); }
+  };
+
   return (
     <div className="projects-page">
       <header className="projects-topbar">
-        <Brand />
+        <div className="topbar-left"><Brand />
+        {currentWorkspace && <div className="workspace-switch-wrap">
+          <button className="workspace-switch" aria-expanded={switcherOpen} onClick={(event) => { event.stopPropagation(); setSwitcherOpen(!switcherOpen); setCreating(false); }}>
+            <span className="avatar">{currentWorkspace.name[0].toUpperCase()}</span>
+            <span className="workspace-switch-name"><strong>{currentWorkspace.name}</strong><small>{currentWorkspace.role === "admin" ? "Admin" : "Miembro"}</small></span>
+            <ChevronsUpDown size={15} />
+          </button>
+          {switcherOpen && <div className="workspace-menu" onClick={(event) => event.stopPropagation()}>
+            <span className="nav-label">WORKSPACES · {workspaces.length}</span>
+            {workspaces.map((workspace) => <button key={workspace.id} className={workspace.id === user.workspace_id ? "active" : ""} onClick={() => void switchWorkspace(workspace.id)}>
+              <span className="avatar">{workspace.name[0].toUpperCase()}</span>
+              <span className="workspace-switch-name"><strong>{workspace.name}</strong><small>{workspace.role === "admin" ? "Admin" : "Miembro"}</small></span>
+              {workspace.id === user.workspace_id && <Check size={15} />}
+            </button>)}
+            {creating ? <form className="workspace-create" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}>
+              <input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} />
+              <button className="primary" disabled={!newName.trim()}>Crear</button>
+            </form> : <button className="workspace-new" onClick={() => setCreating(true)}><Plus size={15} /> Crear workspace</button>}
+          </div>}
+        </div>}
+        </div>
         <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
       </header>
       <main className="projects-content">
-        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>Mi espacio</h1><p>Convierte tus imágenes en conocimiento.</p></div><div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Imágenes del espacio</button><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button></div></div>
+        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || "Mi espacio"}</h1><p>Convierte tus imágenes en conocimiento.</p></div><div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Imágenes del espacio</button><button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button></div></div>
         <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
         {error && <div className="error-message">{error}</div>}
         <div className="project-grid">

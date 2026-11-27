@@ -16,6 +16,8 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 
 Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
 
+El topbar de `Projects` muestra siempre un botón con el workspace activo; su menú lista los workspaces del usuario (`GET /api/workspaces`, check en el activo, `POST /api/workspaces/switch` y recarga) y una fila "Crear workspace" (`POST /api/workspaces`, queda activo al crearse). El título usa el workspace activo que devuelve `GET /api/auth/me`.
+
 ## Editor de bounding boxes y polígonos
 
 `Annotator.tsx` concentra el estado y las interacciones del editor:
