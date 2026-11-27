@@ -1,0 +1,90 @@
+# Arquitectura y estructura del repositorio
+
+## Distribución del repositorio
+
+```text
+cvlabeler/
+├── src/
+│   ├── main.py                         # Aplicación FastAPI, lifespan, sesiones y SPA
+│   └── cvlabeler/
+│       ├── config.py                   # Configuración tipada y variables de entorno
+│       ├── domain.py                   # Enums y catálogos de nombres del dominio
+│       ├── security.py                 # Hash y verificación de contraseñas con scrypt
+│       ├── application/
+│       │   ├── service.py              # Inicialización, seed y operaciones de negocio
+│       │   └── exporters.py            # Exportación de datasets (COCO) y detección de tamaño de imagen
+│       ├── infrastructure/
+│       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
+│       │   └── storage.py              # Bucket y operaciones de imágenes S3
+│       └── presentation/
+│           ├── api.py                  # Endpoints, autorización y composición de respuestas
+│           └── schemas.py              # Contratos y validaciones Pydantic
+├── frontend/
+│   ├── src/
+│   │   ├── main.tsx                    # Bootstrap de React
+│   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
+│   │   ├── api.ts                      # Cliente fetch y manejo común de errores
+│   │   ├── types.ts                    # Tipos compartidos del frontend
+│   │   ├── styles.css                  # Estilos globales y tema visual
+│   │   ├── components/
+│   │   │   ├── Layout.tsx              # Marca, sidebar con navegación del proyecto y layout
+│   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
+│   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
+│   │   │   └── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
+│   │   └── pages/
+│   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
+│   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
+│   │       ├── Upload.tsx              # Subida de imágenes con drag & drop que crea un job nuevo
+│   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
+│   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
+│   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
+│   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
+│   │       ├── Resources.tsx           # Imágenes del workspace y borrado de huérfanas
+│   │       └── Organization.tsx        # Miembros e invitaciones temporales del workspace
+│   ├── index.html                      # Documento base de Vite
+│   ├── package.json                    # Scripts y dependencias del frontend
+│   ├── package-lock.json               # Resolución bloqueada de npm
+│   ├── tsconfig.json                   # TypeScript estricto
+│   └── vite.config.ts                  # Vite, React y proxy de /api
+├── compose.yaml                        # app, PostgreSQL y SILO con healthchecks
+├── Dockerfile                          # Build del frontend e imagen final de FastAPI
+├── start.sh                            # Build/arranque con Podman y espera de disponibilidad
+├── pyproject.toml                      # Paquete Python y dependencias del backend
+├── uv.lock                             # Resolución bloqueada de dependencias Python
+├── database.sql                        # Referencia del esquema PostgreSQL y sus catálogos
+├── .env.example                        # Variables requeridas con valores de ejemplo
+├── .gitignore / .dockerignore          # Exclusiones de Git y del contexto de imagen
+├── README.md                           # Guía pública de instalación y ejecución
+├── RULES.md                            # Notas locales ignoradas por Git; no es fuente ejecutable
+├── docs/                               # Documentación detallada referenciada por AGENTS.md
+└── AGENTS.md                           # Guía operativa e índice de documentación
+```
+
+### Archivos y carpetas generados que no definen la arquitectura
+
+- `.venv/`, `__pycache__/`, `*.pyc` y `src/cvlabeler.egg-info/` son resultados del entorno o del empaquetado Python.
+- `frontend/node_modules/`, `frontend/dist/`, `frontend/tsconfig.tsbuildinfo` y `dist/` son artefactos de instalación o compilación.
+- `cvlabeler.db` es una base SQLite local y no debe versionarse.
+- Los logs, capturas temporales y archivos de QA no forman parte del código fuente.
+
+No edites manualmente artefactos generados para implementar una funcionalidad. Modifica su fuente y vuelve a generarlos con el comando correspondiente cuando sea necesario.
+
+## Capas del backend
+
+El backend sigue una separación inspirada en Clean Architecture:
+
+1. **Dominio (`domain.py`)**: valores estables y catálogos. No debe depender de FastAPI, SQLAlchemy ni boto3.
+2. **Aplicación (`application/service.py`)**: inicialización, seed, creación de proyectos, guardado de anotaciones y transformaciones de salida. Coordina reglas de negocio y modelos persistentes.
+3. **Infraestructura (`infrastructure/`)**: detalles de PostgreSQL/SQLite y S3. Las demás capas no deben construir clientes ni engines duplicados.
+4. **Presentación (`presentation/`)**: HTTP, autenticación de sesión, validación de entrada, traducción de errores y respuestas. No traslades reglas de negocio a componentes React.
+5. **Arranque (`src/main.py`)**: crea la app, registra middleware y router, inicializa la base en `lifespan`, monta assets y resuelve el fallback de la SPA.
+
+Al agregar una operación, ubica primero la regla en la capa que ya tenga responsabilidades equivalentes. Evita introducir abstracciones nuevas si una función o módulo existente resuelve el caso.
+
+## Arranque y entrega del frontend
+
+- `initialize_database()` ejecuta `Base.metadata.create_all`, aplica la adición idempotente de `tasks.split` en bases anteriores, inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
+- `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
+- En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
+- En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.
+- Si el frontend no está compilado, la ruta de la SPA responde 503. Compilar el frontend es requisito del modo integrado y de la imagen Docker.

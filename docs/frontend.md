@@ -1,0 +1,33 @@
+# Frontend
+
+No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estado, usa `history.pushState`, escucha `popstate` y selecciona páginas mediante estas rutas:
+
+| Ruta de UI | Componente |
+| --- | --- |
+| `/` | Login o `Projects` según la sesión |
+| `/register?token=...` | Registro mediante invitación; sin token aparece si el registro abierto está activo |
+| `/organization` | `Organization` |
+| `/resources` | `Resources` |
+| `/projects/{id}` | `ProjectBoard` |
+| `/projects/{id}/versions` | `Versions` |
+| `/projects/{id}/upload` | `Upload` |
+| `/jobs/{id}` | `JobGrid` |
+| `/tasks/{uuid}` | `Annotator` |
+
+Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
+
+## Editor de bounding boxes y polígonos
+
+`Annotator.tsx` concentra el estado y las interacciones del editor:
+
+- Dibujo de cajas mediante pointer events y captura del puntero; dibujo de polígonos agregando vértices con clics y cierre sobre el primer vértice.
+- Selección y movimiento de ambas formas; redimensionado de cajas por esquinas y bordes y edición de vértices individuales en polígonos.
+- Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
+- Zoom entre 50 % y 300 %.
+- Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
+- Confirmación antes de navegar con cambios sin guardar o con un polígono incompleto.
+- Guardado con `Ctrl+S` o `Cmd+S`; caja con `B`, polígono con `P`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
+- Marcado de imagen nula (sin detecciones relevantes) con `N` o el botón del rail: guarda la lista de anotaciones vacía con `done=true`, por lo que cuenta como etiquetada en los contadores. Si la imagen ya tiene anotaciones, un modal confirma que se borrarán antes de marcarla.
+- Durante el dibujo de un polígono, `Backspace` elimina el último vértice y `Escape` cancela el borrador; no se puede guardar hasta cerrarlo o cancelarlo.
+
+Al modificar el editor, verifica tanto las coordenadas guardadas como las interacciones con ratón/puntero, atajos, cambio de imagen y estados sucio/guardando/error. No conviertas coordenadas a píxeles en la API ni persistas borradores locales como si ya estuvieran guardados.

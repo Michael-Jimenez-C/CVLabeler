@@ -1,0 +1,70 @@
+# Modelo de datos y formato de anotaciones
+
+## Entidades principales
+
+- **User**: identidad con email único y contraseña almacenada como hash scrypt con salt.
+- **Workspace**: espacio de trabajo y frontera principal de autorización.
+- **UserWorkspace**: relación usuario-workspace con rol; el seed y el registro abierto usan `admin`, y las invitaciones agregan miembros con rol `member`.
+- **WorkspaceInvitation**: invitación de un solo uso para un workspace. Persiste únicamente el hash SHA-256 del token, su creador y `expires_at` (7 días); se elimina al completar el registro.
+- **Project**: pertenece a un workspace, tiene `project_type` y guarda clases/configuración en la columna física `metadata`, expuesta en SQLAlchemy como `project_metadata`.
+- **Resource**: imagen del workspace. `prefix` es la clave única del objeto en S3.
+- **LabelingJob**: lote de trabajo asociado a un proyecto, con estado y asignado opcional.
+- **Task**: relación entre recurso, job y proyecto. Guarda anotaciones en `data`, el indicador `done` y el split opcional `train`, `valid` o `test`. La combinación `(resource_id, project_id)` es única.
+- **ModelRecord / Prediction**: estructuras persistentes reservadas para modelos y predicciones; no tienen flujo de aplicación completo.
+- **DatasetVersion**: snapshot inmutable de un dataset. Congela las anotaciones y el split de las tasks de los jobs en estado `dataset`, guarda el formato/compresión elegidos y la clave S3 del archivo generado; `token` habilita la descarga sin sesión hasta `token_expires_at` (7 días, renovable con `POST /api/versions/{id}/token`; las versiones anteriores a esta columna tienen token sin fecha y deben rotarlo). Se numera secuencialmente por proyecto.
+- **VersionItem**: fila del snapshot: referencia a la task origen (pasa a `NULL` si se elimina), split congelado, `data` copiada y `thumb` (miniatura propia de la versión en S3, para que el preview no dependa de la task viva). Las imágenes no se copian; el archivo de la versión ya las contiene.
+- **ProjectTypeRecord / StatusRecord / ResourceTypeRecord**: catálogos relacionados con los enums del dominio.
+
+Los identificadores de usuarios, workspaces y tasks son UUID almacenados como strings en SQLAlchemy. Proyectos, recursos y jobs usan identificadores enteros autoincrementales. Respeta estas diferencias en esquemas, URLs y tipos TypeScript.
+
+## Enums y catálogos
+
+La fuente de valores es `src/cvlabeler/domain.py`:
+
+| Enum | Valores |
+| --- | --- |
+| `ProjectType` | `1 = BOUNDING_BOXES`, `2 = CLASSIFICATION` |
+| `JobStatus` | `0 = UNASSIGNED`, `1 = IN_PROGRESS`, `2 = REVIEW`, `3 = DATASET` |
+| `ResourceType` | `1 = IMAGE` |
+
+Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initialize_database()` inserta nombre y descripción en las tablas de catálogo. Al cambiar un enum, sincroniza como mínimo el enum, nombres, descripciones de seed, tipos TypeScript, lógica de transiciones y comentarios de `database.sql`. No reutilices IDs numéricos ya publicados.
+
+`ProjectType.CLASSIFICATION` existe como valor de dominio, pero no implica que haya un editor de clasificación completo. `models` y `predictions` existen en el modelo relacional, pero no tienen un flujo HTTP completo. No documentes esas capacidades como terminadas.
+
+## Formato de anotaciones
+
+`Task.data` admite cajas y polígonos en la misma lista:
+
+```json
+{
+  "annotations": [
+    {
+      "id": "uuid",
+      "class_id": 0,
+      "type": "box",
+      "x": 0.1,
+      "y": 0.2,
+      "width": 0.3,
+      "height": 0.4
+    },
+    {
+      "id": "uuid",
+      "class_id": 0,
+      "type": "polygon",
+      "points": [
+        { "x": 0.1, "y": 0.2 },
+        { "x": 0.3, "y": 0.2 },
+        { "x": 0.2, "y": 0.4 }
+      ]
+    }
+  ]
+}
+```
+
+- Todas las coordenadas y dimensiones están normalizadas respecto al ancho/alto de la imagen, no en píxeles.
+- En las cajas, `x` e `y` representan la esquina superior izquierda. Las cajas guardadas antes de incorporar polígonos no tienen `type` y se siguen interpretando como `box`.
+- El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.
+- Cada polígono tiene entre 3 y 1000 vértices `{x, y}` normalizados y no incluye dimensiones de caja.
+- `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente.
+- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. Una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
+- El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
