@@ -8,7 +8,7 @@ import secrets
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
@@ -40,6 +40,7 @@ from cvlabeler.presentation.schemas import (
     MemberRoleInput,
     ProjectInput,
     RegisterInput,
+    ResourceDeleteInput,
     TaskReviewInput,
     VersionInput,
     WorkspaceCreateInput,
@@ -596,27 +597,69 @@ async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db)
 
 
 @router.get("/resources")
-async def list_resources(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def list_resources(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=100),
+    resource_type: ResourceType | None = None,
+    project_id: int | None = Query(default=None, ge=1),
+    orphans_only: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
     def work():
-        resources = db.scalars(
-            select(Resource)
+        if project_id is not None and orphans_only:
+            raise HTTPException(status_code=400, detail="Los filtros de proyecto son incompatibles")
+        filters = [UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id]
+        task_query = select(Task.id).where(Task.resource_id == Resource.id)
+        if resource_type is not None:
+            filters.append(Resource.type == int(resource_type))
+        if project_id is not None:
+            filters.append(task_query.where(Task.project_id == project_id).exists())
+        if orphans_only:
+            filters.append(~task_query.exists())
+        total = db.scalar(
+            select(func.count(Resource.id))
             .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
-            .where(UserWorkspace.user_id == user.id)
+            .where(*filters)
+        ) or 0
+        orphan_total = db.scalar(
+            select(func.count(Resource.id))
+            .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+            .where(UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id, ~task_query.exists())
+        ) or 0
+        resource_project_id = (
+            select(Task.project_id)
+            .where(Task.resource_id == Resource.id)
+            .order_by(Task.project_id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        rows = db.execute(
+            select(Resource, resource_project_id.label("project_id"), Project.name.label("project_name"))
+            .outerjoin(Project, Project.id == resource_project_id)
+            .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+            .where(*filters)
             .order_by(Resource.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         ).all()
-        result = []
-        for resource in resources:
-            task = db.scalar(select(Task).where(Task.resource_id == resource.id))
-            project_name = db.scalar(select(Project.name).where(Project.id == task.project_id)) if task else None
-            result.append({
-                "id": resource.id,
-                "name": resource.name,
-                "created_at": resource.created_at.isoformat(),
-                "project_id": task.project_id if task else None,
-                "project_name": project_name,
-                "image_url": f"/api/resources/{resource.id}/image",
-            })
-        return result
+        items = [{
+            "id": resource.id,
+            "name": resource.name,
+            "created_at": resource.created_at.isoformat(),
+            "project_id": resource_project,
+            "project_name": project_name,
+            "image_url": f"/api/resources/{resource.id}/image",
+        } for resource, resource_project, project_name in rows]
+        return {
+            "items": items,
+            "total": total,
+            "orphan_total": orphan_total,
+            "page": page,
+            "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size),
+        }
     return await to_thread(work)
 
 
@@ -625,6 +668,27 @@ async def get_resource_image(resource_id: int, db: Session = Depends(get_db), us
     def work():
         resource = user_resource(db, user, resource_id, workspace_id)
         return stream_s3_image(resource.prefix)
+    return await to_thread(work)
+
+
+@router.delete("/resources")
+async def delete_resources(data: ResourceDeleteInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        resource_ids = list(set(data.resource_ids))
+        resources = list(db.scalars(
+            select(Resource)
+            .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
+            .where(Resource.id.in_(resource_ids), UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
+        ).all())
+        if len(resources) != len(resource_ids):
+            raise HTTPException(status_code=404, detail="Uno o más recursos no existen en este workspace")
+        attached = set(db.scalars(select(Task.resource_id).where(Task.resource_id.in_(resource_ids))).all())
+        deletable = [resource for resource in resources if resource.id not in attached]
+        for resource in deletable:
+            db.delete(resource)
+        db.commit()
+        storage.delete_images([resource.prefix for resource in deletable])
+        return {"deleted": len(deletable), "skipped": len(resources) - len(deletable)}
     return await to_thread(work)
 
 

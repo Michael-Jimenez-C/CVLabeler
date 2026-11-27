@@ -154,3 +154,12 @@ export interface WorkspaceResource {
   project_name: string | null;
   image_url: string;
 }
+
+export interface WorkspaceResourcePage {
+  items: WorkspaceResource[];
+  total: number;
+  orphan_total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}

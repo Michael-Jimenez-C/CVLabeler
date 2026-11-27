@@ -1,47 +1,130 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Images, LogOut, ShieldAlert, Trash2, Users } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Images, LogOut, ShieldAlert, Trash2, Users, X } from "lucide-react";
 import { api } from "../api";
-import type { User, WorkspaceResource } from "../types";
+import type { Project, User, WorkspaceResource, WorkspaceResourcePage } from "../types";
 import { Brand } from "../components/Layout";
 
 interface Props { user: User; navigate: (path: string) => void; onLogout: () => void }
 
+const PAGE_SIZE = 100;
+const EMPTY_PAGE: WorkspaceResourcePage = { items: [], total: 0, orphan_total: 0, page: 1, page_size: PAGE_SIZE, pages: 1 };
+
 export default function Resources({ user, navigate, onLogout }: Props) {
-  const [resources, setResources] = useState<WorkspaceResource[]>([]);
-  const [selected, setSelected] = useState<WorkspaceResource>();
+  const [result, setResult] = useState<WorkspaceResourcePage>(EMPTY_PAGE);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selected, setSelected] = useState<Map<number, WorkspaceResource>>(new Map());
+  const [toDelete, setToDelete] = useState<WorkspaceResource[]>();
+  const [page, setPage] = useState(1);
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [reload, setReload] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const load = () => api<WorkspaceResource[]>("/api/resources").then(setResources).catch((reason) => setError(reason.message));
-  useEffect(() => { void load(); }, []);
-  const orphans = resources.filter((resource) => !resource.project_id).length;
+
+  useEffect(() => {
+    if (user.workspace_id) api<Project[]>("/api/projects").then(setProjects).catch((reason) => setError(reason.message));
+  }, [user.workspace_id]);
+
+  useEffect(() => {
+    if (!user.workspace_id) {
+      setResult(EMPTY_PAGE);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
+    if (typeFilter !== "all") params.set("resource_type", typeFilter);
+    if (projectFilter === "orphans") params.set("orphans_only", "true");
+    else if (projectFilter !== "all") params.set("project_id", projectFilter);
+    api<WorkspaceResourcePage>(`/api/resources?${params}`).then((data) => {
+      if (!active) return;
+      if (page > data.pages) setPage(data.pages);
+      else setResult(data);
+    }).catch((reason) => { if (active) setError(reason.message); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user.workspace_id, page, typeFilter, projectFilter, reload]);
+
+  const resources = result.items;
+  const selectedResources = [...selected.values()];
+  const deletableSelected = selectedResources.filter((resource) => !resource.project_id);
+  const allPageSelected = resources.length > 0 && resources.every((resource) => selected.has(resource.id));
+  const hasFilters = typeFilter !== "all" || projectFilter !== "all";
+
+  const toggleResource = (resource: WorkspaceResource) => {
+    setSelected((current) => {
+      const next = new Map(current);
+      if (next.has(resource.id)) next.delete(resource.id);
+      else next.set(resource.id, resource);
+      return next;
+    });
+  };
+  const togglePage = () => {
+    setSelected((current) => {
+      const next = new Map(current);
+      resources.forEach((resource) => {
+        if (allPageSelected) next.delete(resource.id);
+        else next.set(resource.id, resource);
+      });
+      return next;
+    });
+  };
 
   return <div className="projects-page">
     <header className="projects-topbar"><Brand /><div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div></header>
     <main className="projects-content">
       <button className="back-link resources-back" onClick={() => navigate("/")}><ArrowLeft size={16} /> Volver a proyectos</button>
-      <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Imágenes</h1><p>{resources.length} en total · {orphans} sin proyecto</p></div></div>
-      <div className="resource-notice"><ShieldAlert size={18} /><p>Eliminar un proyecto conserva sus imágenes aquí. Solo puedes borrar imágenes que no pertenezcan a ningún proyecto.</p></div>
+      <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Recursos</h1><p>{result.total} recursos{hasFilters ? " en este filtro" : ""} · {result.orphan_total} sin proyecto en el workspace</p></div></div>
+      <div className="resource-notice"><ShieldAlert size={18} /><p>Eliminar un proyecto conserva sus imágenes aquí. Solo puedes borrar recursos que no pertenezcan a ningún proyecto.</p></div>
       {error && <div className="error-message">{error}</div>}
-      {resources.length ? <div className="resource-grid">{resources.map((resource) => <article className="resource-card" key={resource.id}>
-        <div className="resource-image"><img src={resource.image_url} alt={resource.name} loading="lazy" /></div>
-        <div className="resource-info"><div><strong title={resource.name}>{resource.name}</strong><small>{new Date(resource.created_at).toLocaleDateString("es")}</small></div>{!resource.project_id && <button className="icon-button resource-delete" aria-label={`Eliminar ${resource.name}`} onClick={() => setSelected(resource)}><Trash2 size={17} /></button>}</div>
-        <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}</span>
-      </article>)}</div> : <div className="empty-projects"><Images size={34} /><h2>No hay imágenes</h2><p>Las imágenes subidas a tus proyectos aparecerán aquí.</p></div>}
+      {selected.size > 0 && <div className="resource-selection">
+        <button className="icon-button" aria-label="Limpiar selección" title="Limpiar selección" onClick={() => setSelected(new Map())}><X size={17} /></button>
+        <strong>{selected.size} {selected.size === 1 ? "seleccionado" : "seleccionados"}</strong>
+        <button className="link-button" onClick={togglePage} disabled={loading || !resources.length}>{allPageSelected ? "Deseleccionar esta página" : "Seleccionar todo en esta página"}</button>
+        <span className="resource-selection-spacer" />
+        <button className="danger-button" disabled={!deletableSelected.length} title={deletableSelected.length ? undefined : "La selección no contiene recursos sin proyecto"} onClick={() => setToDelete(selectedResources)}><Trash2 size={16} /> Eliminar</button>
+      </div>}
+      <div className="resource-filters">
+        <label>Tipo<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="all">Todos</option><option value="1">Imágenes</option></select></label>
+        <label>Proyecto<select value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); setPage(1); }}><option value="all">Todos</option><option value="orphans">Sin proyecto</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+      </div>
+      {loading ? <div className="empty-projects"><h2>Cargando recursos…</h2></div> : resources.length ? <div className="resource-grid">{resources.map((resource) => {
+        const isSelected = selected.has(resource.id);
+        return <article className={`resource-card ${isSelected ? "selected" : ""}`} key={resource.id}>
+          <div className="resource-image"><img src={resource.image_url} alt={resource.name} loading="lazy" /><button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
+          <div className="resource-info"><div><strong title={resource.name}>{resource.name}</strong><small>{new Date(resource.created_at).toLocaleDateString("es")}</small></div>{!resource.project_id && <button className="icon-button resource-delete" aria-label={`Eliminar ${resource.name}`} onClick={() => setToDelete([resource])}><Trash2 size={17} /></button>}</div>
+          <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}</span>
+        </article>;
+      })}</div> : <div className="empty-projects"><Images size={34} /><h2>No hay recursos</h2><p>{hasFilters ? "Prueba con otros filtros." : "Las imágenes subidas a tus proyectos aparecerán aquí."}</p></div>}
+      {!loading && result.total > 0 && <nav className="resource-pagination" aria-label="Paginación de recursos">
+        <button className="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /> Anterior</button>
+        <span>Página {page} de {result.pages} · {PAGE_SIZE} por página</span>
+        <button className="secondary" disabled={page >= result.pages} onClick={() => setPage((current) => current + 1)}>Siguiente <ChevronRight size={16} /></button>
+      </nav>}
     </main>
-    {selected && <DeleteResource resource={selected} onClose={() => setSelected(undefined)} onDeleted={async () => { setSelected(undefined); await load(); }} />}
+    {toDelete && <DeleteResources resources={toDelete} onClose={() => setToDelete(undefined)} onDeleted={async () => { setToDelete(undefined); setSelected(new Map()); setReload((current) => current + 1); }} />}
   </div>;
 }
 
-function DeleteResource({ resource, onClose, onDeleted }: { resource: WorkspaceResource; onClose: () => void; onDeleted: () => Promise<void> }) {
+function DeleteResources({ resources, onClose, onDeleted }: { resources: WorkspaceResource[]; onClose: () => void; onDeleted: () => Promise<void> }) {
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const deletable = resources.filter((resource) => !resource.project_id);
+  const attached = resources.length - deletable.length;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (confirmation !== "delete") return;
+    if (confirmation !== "delete" || !deletable.length) return;
     setBusy(true);
-    try { await api(`/api/resources/${resource.id}`, { method: "DELETE" }); await onDeleted(); }
-    catch (reason) { setError((reason as Error).message); setBusy(false); }
+    try {
+      const ids = deletable.map((resource) => resource.id);
+      for (let index = 0; index < ids.length; index += 1000) {
+        await api(`/api/resources`, { method: "DELETE", body: JSON.stringify({ resource_ids: ids.slice(index, index + 1000) }) });
+      }
+      await onDeleted();
+    } catch (reason) { setError((reason as Error).message); setBusy(false); }
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><form className="modal delete-resource-modal" onSubmit={submit}><span className="danger-icon"><Trash2 size={22} /></span><h2>Eliminar imagen permanentemente</h2><p>Se eliminarán <strong>{resource.name}</strong> y su archivo de almacenamiento. Esta acción no se puede deshacer.</p><label>Escribe <code>delete</code> para confirmar<input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="danger-button" disabled={busy || confirmation !== "delete"}>{busy ? "Eliminando…" : "Eliminar imagen"}</button></div></form></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><form className="modal delete-resource-modal" onSubmit={submit}><span className="danger-icon"><Trash2 size={22} /></span><h2>Eliminar {deletable.length === 1 ? "recurso" : "recursos"} permanentemente</h2><p>Se eliminarán <strong>{deletable.length} {deletable.length === 1 ? "recurso sin proyecto" : "recursos sin proyecto"}</strong> y sus archivos de almacenamiento. Esta acción no se puede deshacer.</p>{attached > 0 && <p>{attached} {attached === 1 ? "recurso anclado se conservará" : "recursos anclados se conservarán"}.</p>}<label>Escribe <code>delete</code> para confirmar<input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="danger-button" disabled={busy || confirmation !== "delete" || !deletable.length}>{busy ? "Eliminando…" : `Eliminar ${deletable.length}`}</button></div></form></div>;
 }

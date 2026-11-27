@@ -82,6 +82,10 @@ class WorkspaceSwitchInput(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=36)
 
 
+class ResourceDeleteInput(BaseModel):
+    resource_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
 class WorkspaceCreateInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 

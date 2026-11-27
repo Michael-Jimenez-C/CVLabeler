@@ -35,7 +35,8 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `GET /api/versions/{version_id}/download` | Transmite el archivo de la versión como adjunto; admite sesión o `?token=` vigente |
 | `POST /api/versions/{version_id}/token` | Rota el token de descarga y extiende su expiración 7 días |
 | `POST /api/projects/{project_id}/jobs` | Crea un job sin asignar |
-| `GET /api/resources` | Lista imágenes del workspace y su proyecto, si aplica |
+| `GET /api/resources` | Lista recursos del workspace activo con paginación (`page`, `page_size`, máximo 100) y filtros `resource_type`, `project_id` u `orphans_only`; devuelve `items`, totales y páginas |
+| `DELETE /api/resources` | Elimina en lote los recursos indicados que no tengan tasks; conserva los anclados y devuelve conteos `deleted`/`skipped` |
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
 | `DELETE /api/resources/{resource_id}` | Elimina recurso y objeto S3 solo si no pertenece a un proyecto |
 | `GET /api/jobs/{job_id}` | Detalle del job, proyecto y tareas |
@@ -72,5 +73,5 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - En un job en `review`, el editor entra en modo revisión: solo lectura con un panel flotante para aprobar o rechazar cada imagen (`POST /api/tasks/{id}/review` cambia `done` sin tocar las anotaciones). Desde `JobGrid`, "Finalizar revisión" (`POST /api/jobs/{id}/finish-review`) manda las aprobadas a `dataset` y las rechazadas a un job `· rechazadas` en `in_progress` con el mismo asignado; si todas se rechazan, el job entero vuelve a `in_progress`.
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.
-- Solo se pueden borrar desde Resources las imágenes que no estén asociadas a ninguna task.
+- Solo se pueden borrar desde Resources las imágenes que no estén asociadas a ninguna task. El borrado múltiple conserva las ancladas y devuelve cuántas se eliminaron y cuántas se omitieron.
 - Exportar un proyecto se hace mediante **versiones** (`POST /api/projects/{id}/versions`): toma únicamente las tasks de los jobs en estado `dataset`, congela sus anotaciones y un reparto train/valid/test (nuevo con el slider o `keep_splits=true`), genera un ZIP o TAR.GZ (COCO v1.0; el registro `EXPORTERS` en `application/exporters.py` es el punto de extensión para otros formatos como YOLO), lo sube a `exports/{project_id}/versions/v{n}` y crea las filas snapshot en `dataset_versions`/`version_items`. `GET /api/versions/{id}/download` retransmite el archivo desde S3 con sesión o con el `token` de la versión. Eliminar una versión borra también su objeto S3; los exports ya no se sobreescriben entre sí. Las imágenes cuyas dimensiones no se puedan leer se omiten y se reportan en `skipped`.
