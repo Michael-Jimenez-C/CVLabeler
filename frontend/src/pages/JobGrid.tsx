@@ -5,6 +5,7 @@ import type { JobDetail, JobStatus } from "../types";
 import { JOB_TRANSITIONS } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { jobId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -34,15 +35,17 @@ export default function JobGrid({ jobId, navigate }: Props) {
       await load();
     } catch (reason) { setError((reason as Error).message); }
   };
+  const [confirmFinish, setConfirmFinish] = useState(false);
+  const [busy, setBusy] = useState(false);
   const finishReview = async () => {
     if (!job) return;
-    const rejected = job.tasks.filter((task) => !task.done).length;
-    const approved = job.tasks.length - rejected;
-    if (!window.confirm(`Se aprobarán ${approved} imágenes al dataset y ${rejected} rechazadas volverán a etiquetado. ¿Finalizar revisión?`)) return;
+    setBusy(true);
     try {
       await api(`/api/jobs/${jobId}/finish-review`, { method: "POST" });
+      setConfirmFinish(false);
       await load();
     } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
   };
   const tasks = job?.tasks.filter((task) => filter === "all" || (filter === "done" ? task.done : !task.done)) || [];
   const progress = job?.image_count ? Math.round(job.annotated_count / job.image_count * 100) : 0;
@@ -50,7 +53,7 @@ export default function JobGrid({ jobId, navigate }: Props) {
   const canUpload = job ? job.status !== "review" && job.status !== "dataset" : false;
 
   return <ProjectLayout project={job?.project} navigate={navigate} active="annotate">
-    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => void finishReview()}><CheckCircle2 size={17} /> Finalizar revisión</button>}{canUpload && <button className="secondary" onClick={() => input.current?.click()}><Upload size={17} /> Subir imágenes</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
+    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => setConfirmFinish(true)}><CheckCircle2 size={17} /> Finalizar revisión</button>}{canUpload && <button className="secondary" onClick={() => input.current?.click()}><Upload size={17} /> Subir imágenes</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
@@ -60,5 +63,6 @@ export default function JobGrid({ jobId, navigate }: Props) {
     </div>
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
     {job && splitTarget && <SplitModal jobs={[job]} target={splitTarget} onClose={() => setSplitTarget(undefined)} onDone={load} />}
+    {job && confirmFinish && <ConfirmModal title="Finalizar revisión" message={`Se aprobarán ${job.tasks.filter((task) => task.done).length} imágenes al dataset y ${job.tasks.filter((task) => !task.done).length} rechazadas volverán a etiquetado.`} confirmLabel="Finalizar revisión" danger={false} busy={busy} onConfirm={() => void finishReview()} onClose={() => setConfirmFinish(false)} />}
   </ProjectLayout>;
 }

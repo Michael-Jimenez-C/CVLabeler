@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Copy, LogOut, Pencil, ShieldAlert, Trash2, UserMinus,
 import { api } from "../api";
 import type { Invitation, Organization as OrganizationDetail, User, WorkspaceRole } from "../types";
 import { Brand } from "../components/Layout";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { user: User; navigate: (path: string) => void; onLogout: () => void }
 
@@ -56,12 +57,14 @@ export default function Organization({ user, navigate, onLogout }: Props) {
     }
   };
 
-  const remove = async (member: User) => {
-    if (!window.confirm(`¿Eliminar a ${member.name} del workspace? Perderá acceso a sus proyectos.`)) return;
+  const [removing, setRemoving] = useState<User>();
+  const remove = async () => {
+    if (!removing) return;
     setBusy(true);
     setError("");
     try {
-      await api(`/api/organization/members/${member.id}`, { method: "DELETE" });
+      await api(`/api/organization/members/${removing.id}`, { method: "DELETE" });
+      setRemoving(undefined);
       await load();
     } catch (reason) {
       setError((reason as Error).message);
@@ -132,7 +135,7 @@ export default function Organization({ user, navigate, onLogout }: Props) {
         <section className="organization-card organization-wide">
           <div className="organization-card-heading"><Users size={18} /><h2>Miembros</h2><span>{organization?.members.length || 0}</span></div>
           <p>Todos ven los proyectos y pueden etiquetar. Solo los admins gestionan la organización y la creación o eliminación de proyectos.</p>
-          <div className="member-list">{organization?.members.map((member) => <div className="member-option" key={member.id}><span className="avatar">{member.name[0].toUpperCase()}</span><span><strong>{member.name}{member.id === user.id ? " (tú)" : ""}</strong><small>{member.email}</small></span>{organization.role === "admin" ? <select className="member-role" aria-label={`Rol de ${member.name}`} value={member.role} disabled={busy} onChange={(event) => void changeRole(member, event.target.value as WorkspaceRole)}><option value="admin">Admin</option><option value="member">Miembro</option></select> : <b>{member.role === "admin" ? "Admin" : "Miembro"}</b>}{organization.role === "admin" && member.id === user.id && <span className="member-action-spacer" aria-hidden="true" />}{organization.role === "admin" && member.id !== user.id && <button className="icon-button" title={`Eliminar a ${member.name}`} disabled={busy} onClick={() => void remove(member)}><UserMinus size={16} /></button>}</div>)}</div>
+          <div className="member-list">{organization?.members.map((member) => <div className="member-option" key={member.id}><span className="avatar">{member.name[0].toUpperCase()}</span><span><strong>{member.name}{member.id === user.id ? " (tú)" : ""}</strong><small>{member.email}</small></span>{organization.role === "admin" ? <select className="member-role" aria-label={`Rol de ${member.name}`} value={member.role} disabled={busy} onChange={(event) => void changeRole(member, event.target.value as WorkspaceRole)}><option value="admin">Admin</option><option value="member">Miembro</option></select> : <b>{member.role === "admin" ? "Admin" : "Miembro"}</b>}{organization.role === "admin" && member.id === user.id && <span className="member-action-spacer" aria-hidden="true" />}{organization.role === "admin" && member.id !== user.id && <button className="icon-button" title={`Eliminar a ${member.name}`} disabled={busy} onClick={() => setRemoving(member)}><UserMinus size={16} /></button>}</div>)}</div>
         </section>
         {organization?.role === "admin" && <section className="organization-card organization-wide danger-zone">
           <div className="organization-card-heading"><ShieldAlert size={18} /><h2>Danger zone</h2></div>
@@ -141,6 +144,7 @@ export default function Organization({ user, navigate, onLogout }: Props) {
         </section>}
       </div>
     </main>
+    {removing && <ConfirmModal title={`Eliminar a ${removing.name}`} message="Perderá acceso a sus proyectos del workspace." busy={busy} onConfirm={() => void remove()} onClose={() => setRemoving(undefined)} />}
     {deleteOpen && organization && <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) setDeleteOpen(false); }}><form className="modal delete-organization-modal" role="dialog" aria-modal="true" aria-labelledby="delete-organization-title" onSubmit={(event) => void destroy(event)}><div className="danger-icon"><ShieldAlert size={22} /></div><span className="eyebrow">ACCIÓN IRREVERSIBLE</span><h2 id="delete-organization-title">Eliminar {organization.name}</h2><p>Se borrarán todos los datos y archivos del workspace. Escribe <strong>ELIMINAR</strong> para confirmar.</p><label>Confirmación<input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder="ELIMINAR" autoComplete="off" disabled={busy} /></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={() => setDeleteOpen(false)} disabled={busy}>Cancelar</button><button className="danger-button" disabled={busy || confirmation !== "ELIMINAR"}>{busy ? "Eliminando…" : "Eliminar definitivamente"}</button></div></form></div>}
   </div>;
 }

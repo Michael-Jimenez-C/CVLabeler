@@ -4,6 +4,7 @@ import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2, 
 import { api } from "../api";
 import type { Project, User, Workspace } from "../types";
 import { Brand } from "../components/Layout";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface Props {
   user: User;
@@ -31,13 +32,17 @@ export default function Projects({ user, navigate, onLogout }: Props) {
     return () => window.removeEventListener("click", close);
   }, []);
   const filtered = projects.filter((project) => project.name.toLowerCase().includes(query.toLowerCase()));
-  const remove = async (project: Project) => {
-    setMenuProject(undefined);
-    if (!window.confirm(`Se eliminarán “${project.name}”, sus jobs, tareas y anotaciones. Las imágenes se conservarán en el workspace. Esta acción no se puede deshacer.`)) return;
+  const [deleteProject, setDeleteProject] = useState<Project>();
+  const [deleting, setDeleting] = useState(false);
+  const remove = async () => {
+    if (!deleteProject) return;
+    setDeleting(true);
     try {
-      await api(`/api/projects/${project.id}`, { method: "DELETE" });
-      setProjects((items) => items.filter((item) => item.id !== project.id));
+      await api(`/api/projects/${deleteProject.id}`, { method: "DELETE" });
+      setProjects((items) => items.filter((item) => item.id !== deleteProject.id));
+      setDeleteProject(undefined);
     } catch (reason) { setError((reason as Error).message); }
+    finally { setDeleting(false); }
   };
 
   const switchWorkspace = async (workspaceId: string) => {
@@ -93,12 +98,13 @@ export default function Projects({ user, navigate, onLogout }: Props) {
         {!user.workspace_id ? <div className="empty-projects workspace-empty"><FolderPlus size={34} /><h2>Empieza con un workspace</h2><p>Tu cuenta se conserva. Crea un espacio para organizar proyectos y equipo.</p><form className="workspace-bootstrap" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} required /><button className="primary" disabled={!newName.trim()}>Crear workspace</button></form></div> : <>
           <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
           <div className="project-grid">
-            {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => void remove(project) : undefined} />)}
+            {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => { setMenuProject(undefined); setDeleteProject(project); } : undefined} />)}
             {!filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : isAdmin ? "Crea tu primer proyecto" : "Aún no hay proyectos"}</h2><p>{query ? "Prueba con otro nombre." : isAdmin ? "Define las clases y empieza a etiquetar." : "Un admin puede crear el primer proyecto."}</p>{!query && isAdmin && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
           </div>
         </>}
       </main>
       {showCreate && <CreateProject onClose={() => setShowCreate(false)} onCreated={(project) => navigate(`/projects/${project.id}`)} />}
+      {deleteProject && <ConfirmModal title={`Eliminar “${deleteProject.name}”`} message="Se eliminarán sus jobs, tareas y anotaciones. Las imágenes se conservarán en el workspace. Esta acción no se puede deshacer." busy={deleting} onConfirm={() => void remove()} onClose={() => setDeleteProject(undefined)} />}
     </div>
   );
 }

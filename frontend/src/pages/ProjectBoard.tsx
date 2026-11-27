@@ -6,6 +6,8 @@ import { JOB_TRANSITIONS } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
 import MergeModal from "../components/MergeModal";
+import PromptModal from "../components/PromptModal";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 type JobAction = Job["status"] | "assign" | "delete" | "rename" | "merge";
@@ -24,6 +26,10 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   const [assignmentTarget, setAssignmentTarget] = useState<number>();
   const [splitRequest, setSplitRequest] = useState<{ jobs: Job[]; target: "review" | "dataset" }>();
   const [mergeJob, setMergeJob] = useState<Job>();
+  const [newJobOpen, setNewJobOpen] = useState(false);
+  const [renameJob, setRenameJob] = useState<Job>();
+  const [deleteJob, setDeleteJob] = useState<Job>();
+  const [busy, setBusy] = useState(false);
   const [dropColumn, setDropColumn] = useState<Job["status"]>();
   const [invalidColumn, setInvalidColumn] = useState<Job["status"]>();
   const [dragJob, setDragJob] = useState<Job>();
@@ -39,11 +45,15 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", escape); };
   }, []);
 
-  const addJob = async () => {
-    const tag = window.prompt("Nombre del nuevo lote", `Lote ${(project?.jobs.length || 0) + 1}`);
-    if (!tag?.trim()) return;
-    await api(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
-    await load();
+  const addJob = async (tag: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
+      setNewJobOpen(false);
+      await load();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
   };
   const upload = async (files: FileList | null) => {
     if (!files?.length || !uploadJob) return;
@@ -58,26 +68,42 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     setMenuJob(undefined);
     if (action === "assign") { setAssignJob(job); return; }
     if (action === "merge") { setMergeJob(job); return; }
+    if (action === "rename") { setRenameJob(job); return; }
+    if (action === "delete") { setDeleteJob(job); return; }
     setError("");
     try {
-      if (action === "rename") {
-        const tag = window.prompt("Nuevo nombre del lote", job.tag);
-        if (!tag?.trim() || tag.trim() === job.tag) return;
-        await api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ tag: tag.trim() }) });
-      } else if (action === "delete") {
-        if (!window.confirm(`Se eliminarán “${job.tag}”, sus ${job.image_count} imágenes y sus anotaciones. Esta acción no se puede deshacer.`)) return;
-        await api(`/api/jobs/${job.id}`, { method: "DELETE" });
-      } else {
-        const status = { unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[action];
-        if (job.status_id === status) return;
-        if (action === "review" || action === "dataset") {
-          setSplitRequest({ jobs: [job], target: action });
-          return;
-        }
-        await api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      const status = { unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[action];
+      if (job.status_id === status) return;
+      if (action === "review" || action === "dataset") {
+        setSplitRequest({ jobs: [job], target: action });
+        return;
       }
+      await api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       await load();
     } catch (reason) { setError((reason as Error).message); }
+  };
+  const rename = async (tag: string) => {
+    if (!renameJob) return;
+    if (tag === renameJob.tag) { setRenameJob(undefined); return; }
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/jobs/${renameJob.id}`, { method: "PATCH", body: JSON.stringify({ tag }) });
+      setRenameJob(undefined);
+      await load();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  };
+  const removeJob = async () => {
+    if (!deleteJob) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/jobs/${deleteJob.id}`, { method: "DELETE" });
+      setDeleteJob(undefined);
+      await load();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
   };
   const dropJob = (job: Job, target: Job["status"]) => {
     if (job.status === target || !JOB_TRANSITIONS[job.status].includes(target)) return;
@@ -90,14 +116,14 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   };
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
-    <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={addJob}><Plus size={17} /> Nuevo job</button></header>
+    <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
     <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-board">
       {columns.map((column) => {
         const jobs = project?.jobs.filter((job) => job.status === column.key) || [];
         const canDrop = !dragJob || dragJob.status === column.key || JOB_TRANSITIONS[dragJob.status].includes(column.key);
-        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""} ${invalidColumn === column.key ? "drop-invalid" : ""}`} key={column.key} onDragOver={(event) => { if (!canDrop) { setInvalidColumn(column.key); return; } event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => { setDropColumn(undefined); setInvalidColumn(undefined); }} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); setInvalidColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) dropJob(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={addJob}><Plus size={17} /></button></div><div className="column-content">
+        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""} ${invalidColumn === column.key ? "drop-invalid" : ""}`} key={column.key} onDragOver={(event) => { if (!canDrop) { setInvalidColumn(column.key); return; } event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => { setDropColumn(undefined); setInvalidColumn(undefined); }} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); setInvalidColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) dropJob(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={() => setNewJobOpen(true)}><Plus size={17} /></button></div><div className="column-content">
           {jobs.map((job) => <JobCard key={job.id} job={job} menuOpen={menuJob === job.id} onMenu={() => setMenuJob(menuJob === job.id ? undefined : job.id)} onAction={(action) => void jobAction(job, action)} onOpen={() => navigate(`/jobs/${job.id}`)} onUpload={() => { setUploadJob(job.id); fileInput.current?.click(); }} onDragStart={() => setDragJob(job)} onDragEnd={() => { setDragJob(undefined); setDropColumn(undefined); setInvalidColumn(undefined); }} />)}
           {!jobs.length && <div className="empty-column"><FolderOpen size={24} /><p>No hay jobs aquí</p></div>}
         </div></section>;
@@ -116,6 +142,9 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     }} />}
     {splitRequest && <SplitModal jobs={splitRequest.jobs} target={splitRequest.target} onClose={() => setSplitRequest(undefined)} onDone={load} />}
     {mergeJob && <MergeModal job={mergeJob} jobs={project?.jobs.filter((job) => job.status === mergeJob.status) || []} onClose={() => setMergeJob(undefined)} onDone={load} />}
+    {newJobOpen && <PromptModal title="Nuevo lote" label="Nombre del lote" defaultValue={`Lote ${(project?.jobs.length || 0) + 1}`} busy={busy} onSubmit={(tag) => void addJob(tag)} onClose={() => setNewJobOpen(false)} />}
+    {renameJob && <PromptModal title="Renombrar lote" label="Nuevo nombre del lote" defaultValue={renameJob.tag} busy={busy} onSubmit={(tag) => void rename(tag)} onClose={() => setRenameJob(undefined)} />}
+    {deleteJob && <ConfirmModal title={`Eliminar “${deleteJob.tag}”`} message={`Se eliminarán sus ${deleteJob.image_count} imágenes y sus anotaciones. Esta acción no se puede deshacer.`} busy={busy} onConfirm={() => void removeJob()} onClose={() => setDeleteJob(undefined)} />}
   </ProjectLayout>;
 }
 

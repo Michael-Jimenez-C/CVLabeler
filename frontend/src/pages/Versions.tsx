@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels } from "../components/SplitSlider";
+import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -28,14 +29,19 @@ export default function Versions({ projectId, navigate }: Props) {
   const datasetImages = datasetJobs.reduce((sum, job) => sum + job.image_count, 0);
   const unannotated = datasetJobs.reduce((sum, job) => sum + (job.image_count - job.annotated_count), 0);
 
-  const remove = async (version: DatasetVersion) => {
-    if (!window.confirm(`Se eliminará la versión v${version.number} “${version.name}” y su archivo de descarga. Esta acción no se puede deshacer.`)) return;
+  const [deleting, setDeleting] = useState<DatasetVersion>();
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    if (!deleting) return;
+    setBusy(true);
     setError("");
     try {
-      await api(`/api/versions/${version.id}`, { method: "DELETE" });
-      if (selectedId === version.id) setSelectedId(undefined);
+      await api(`/api/versions/${deleting.id}`, { method: "DELETE" });
+      if (selectedId === deleting.id) setSelectedId(undefined);
+      setDeleting(undefined);
       await loadVersions();
     } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
   };
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
@@ -54,7 +60,7 @@ export default function Versions({ projectId, navigate }: Props) {
       {detail && <section className="version-detail">
         <div className="version-detail-head">
           <div><span className="eyebrow">DATASET VERSION · {detail.export_format.toUpperCase()}</span><h2><span className="version-badge">v{detail.number}</span> {detail.name}</h2><p>Por {detail.created_by} · {new Date(detail.created_at).toLocaleString("es-CO")}</p></div>
-          <div className="header-actions"><button className="secondary" onClick={() => setDownloading(detail)}><Download size={16} /> Descargar dataset</button><button className="secondary danger-button" onClick={() => void remove(detail)}><Trash2 size={16} /> Eliminar</button></div>
+          <div className="header-actions"><button className="secondary" onClick={() => setDownloading(detail)}><Download size={16} /> Descargar dataset</button><button className="secondary danger-button" onClick={() => setDeleting(detail)}><Trash2 size={16} /> Eliminar</button></div>
         </div>
         <h3 className="version-section-title">{detail.image_count} imágenes en total</h3>
         {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item) => item.thumb_url ? <img key={item.task_id || item.thumb_url} src={item.thumb_url} alt="" loading="lazy" /> : <span key={item.task_id} className="version-thumb-placeholder"><Images size={20} /></span>)}</div>}
@@ -74,6 +80,7 @@ export default function Versions({ projectId, navigate }: Props) {
       onDone={async (id) => { setCreating(false); await loadVersions(); setSelectedId(id); }}
     />}
     {downloading && <DownloadModal version={downloading} onClose={() => setDownloading(undefined)} />}
+    {deleting && <ConfirmModal title={`Eliminar v${deleting.number} “${deleting.name}”`} message="Se eliminará la versión y su archivo de descarga. Esta acción no se puede deshacer." busy={busy} onConfirm={() => void remove()} onClose={() => setDeleting(undefined)} />}
   </ProjectLayout>;
 }
 
