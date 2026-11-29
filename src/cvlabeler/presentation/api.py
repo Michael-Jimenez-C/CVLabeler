@@ -15,8 +15,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import (
     assign_task_splits,
+    close_account,
     create_project,
     create_version,
+    delete_workspace,
     get_valid_invitation,
     job_dict,
     project_dict,
@@ -29,8 +31,10 @@ from cvlabeler.application.service import (
 from cvlabeler.config import ALLOW_NEW_USERS
 from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, ModelRecord, Prediction, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
+from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
+    AccountDeleteInput,
+    AccountUpdateInput,
     AnnotationsInput,
     AssignmentInput,
     JobInput,
@@ -38,6 +42,7 @@ from cvlabeler.presentation.schemas import (
     JobStatusInput,
     LoginInput,
     MemberRoleInput,
+    PasswordUpdateInput,
     ProjectInput,
     RegisterInput,
     ResourceDeleteInput,
@@ -48,7 +53,7 @@ from cvlabeler.presentation.schemas import (
     WorkspaceInviteAcceptInput,
     WorkspaceSwitchInput,
 )
-from cvlabeler.security import hash_token, verify_password
+from cvlabeler.security import hash_password, hash_token, verify_password
 
 router = APIRouter(prefix="/api")
 
@@ -104,7 +109,7 @@ def stream_s3_image(key: str) -> StreamingResponse:
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user_id = request.session.get("user_id")
     user = db.get(User, user_id) if user_id else None
-    if not user:
+    if not user or not user.password_hash:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesión no válida")
     return user
 
@@ -234,28 +239,7 @@ async def delete_organization(data: WorkspaceDeleteInput, request: Request, db: 
         require_admin(db, user, workspace_id)
         if data.confirmation != "ELIMINAR":
             raise HTTPException(status_code=400, detail="Escribe ELIMINAR para confirmar el borrado")
-        workspace = db.get(Workspace, workspace_id)
-        project_ids = list(db.scalars(select(Project.id).where(Project.workspace_id == workspace_id)))
-        version_ids = list(db.scalars(select(DatasetVersion.id).where(DatasetVersion.project_id.in_(project_ids))))
-        task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
-        keys = list(db.scalars(select(Resource.prefix).where(Resource.workspace_id == workspace_id)))
-        keys.extend(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
-        keys.extend(db.scalars(
-            select(VersionItem.thumb)
-            .join(DatasetVersion, DatasetVersion.id == VersionItem.version_id)
-            .where(DatasetVersion.project_id.in_(project_ids), VersionItem.thumb.is_not(None))
-        ))
-        db.execute(delete(VersionItem).where(VersionItem.version_id.in_(version_ids)))
-        db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
-        db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
-        db.execute(delete(DatasetVersion).where(DatasetVersion.project_id.in_(project_ids)))
-        db.execute(delete(LabelingJob).where(LabelingJob.project_id.in_(project_ids)))
-        db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
-        db.execute(delete(Project).where(Project.workspace_id == workspace_id))
-        db.execute(delete(Resource).where(Resource.workspace_id == workspace_id))
-        db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.workspace_id == workspace_id))
-        db.execute(delete(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id))
-        db.delete(workspace)
+        keys = delete_workspace(db, workspace_id)
         db.commit()
         membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
         if membership:
@@ -405,6 +389,46 @@ async def me(request: Request, db: Session = Depends(get_db), user: User = Depen
             else:
                 request.session.pop("workspace_id", None)
         return {"id": user.id, "email": user.email, "name": user.name, "workspace_id": workspace_id}
+    return await to_thread(work)
+
+
+@router.patch("/account")
+async def update_account(data: AccountUpdateInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        if db.scalar(select(User.id).where(User.email == data.email, User.id != user.id)):
+            raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo")
+        user.name = data.name
+        user.email = data.email
+        db.commit()
+        return {"id": user.id, "email": user.email, "name": user.name}
+    return await to_thread(work)
+
+
+@router.patch("/account/password", status_code=204)
+async def update_password(data: PasswordUpdateInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        if not verify_password(data.current_password, user.password_hash):
+            raise HTTPException(status_code=401, detail="La contraseña actual es incorrecta")
+        user.password_hash = hash_password(data.new_password)
+        db.commit()
+        request.session.clear()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
+@router.delete("/account", status_code=204)
+async def delete_account(data: AccountDeleteInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        if data.confirmation != "ELIMINAR":
+            raise HTTPException(status_code=400, detail="Escribe ELIMINAR para confirmar el borrado")
+        try:
+            keys = close_account(db, user)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        request.session.clear()
+        if keys:
+            storage.delete_images(keys)
+        return Response(status_code=204)
     return await to_thread(work)
 
 

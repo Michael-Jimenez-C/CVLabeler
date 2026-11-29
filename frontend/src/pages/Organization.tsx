@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Check, Copy, LogOut, Pencil, ShieldAlert, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, Pencil, ShieldAlert, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
 import { api } from "../api";
 import type { Invitation, Organization as OrganizationDetail, User, WorkspaceRole } from "../types";
-import { Brand } from "../components/Layout";
+import { AccountMenu, Brand } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { user: User; navigate: (path: string) => void; onLogout: () => void }
@@ -112,7 +112,7 @@ export default function Organization({ user, navigate, onLogout }: Props) {
   };
 
   return <div className="projects-page">
-    <header className="projects-topbar"><Brand /><div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div></header>
+    <header className="projects-topbar"><Brand /><AccountMenu user={user} navigate={navigate} onLogout={onLogout} /></header>
     <main className="projects-content organization-content">
       <button className="back-link resources-back" onClick={() => navigate("/")}><ArrowLeft size={16} /> Volver a proyectos</button>
       <div className="page-heading"><div><span className="eyebrow">ORGANIZACIÓN</span><h1>{organization?.name || "Organización"}</h1><p>Gestiona el workspace, sus personas y sus permisos.</p></div></div>

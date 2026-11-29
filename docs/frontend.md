@@ -7,6 +7,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/` | Login o `Projects` según la sesión |
 | `/invite?token=...` | Enlace de invitación: sin sesión lleva al registro; con sesión, la SPA consume el token y agrega el workspace (`/register?token=...` sigue aceptándose por compatibilidad) |
 | `/organization` | `Organization` |
+| `/account` | `Account` |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/versions` | `Versions` |
@@ -17,6 +18,8 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
 
 El topbar de `Projects` muestra un botón con el workspace activo; su menú lista los workspaces del usuario (`GET /api/workspaces`, check en el activo, `POST /api/workspaces/switch` y recarga) y una fila "Crear workspace" (`POST /api/workspaces`, queda activo al crearse). El título usa el workspace activo que devuelve `GET /api/auth/me`. Si el usuario elimina su último workspace, `workspace_id` llega nulo y `Projects` muestra un formulario para crear uno nuevo sin volver a registrar la cuenta.
+
+`AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces y Danger zone. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
 
 `Organization` concentra la administración del workspace activo: edición de nombre, lista de miembros con selector de rol, eliminación de miembros, invitaciones y **Danger zone**. Los miembros sin rol admin solo consultan la lista. El borrado exige escribir exactamente `ELIMINAR`, advierte que se borran proyectos y archivos y recarga la SPA para adoptar otro workspace disponible o el estado sin workspace. En `Projects`, solo los admins ven las acciones para crear o eliminar proyectos; todos los miembros pueden abrirlos y etiquetar.
 

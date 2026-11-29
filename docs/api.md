@@ -13,6 +13,9 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `GET /api/auth/me` | Devuelve el usuario autenticado y el workspace activo (`null` si ya no tiene ninguno) |
 | `GET /api/auth/registration` | Indica públicamente si el registro abierto está habilitado |
 | `POST /api/auth/register` | Crea una cuenta (siempre con workspace propio) e inicia sesión; con invitación también la agrega como `member` del workspace invitante |
+| `PATCH /api/account` | Actualiza nombre y correo normalizado de la cuenta; 409 si el correo ya existe |
+| `PATCH /api/account/password` | Verifica la contraseña actual, guarda el nuevo hash y cierra la sesión actual |
+| `DELETE /api/account` | Cierra y anonimiza la cuenta con cuerpo `{"confirmation":"ELIMINAR"}`; elimina sus workspaces personales y exige transferir el rol si es la única admin de uno compartido |
 | `GET /api/workspaces` | Lista los workspaces del usuario con su rol |
 | `POST /api/workspaces` | Crea un workspace propio (rol `admin`) y lo deja activo; 409 si el nombre existe |
 | `POST /api/workspaces/invitations/accept` | Acepta una invitación con la sesión activa: agrega al usuario como `member` y activa ese workspace; consume el token |
@@ -59,6 +62,8 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - El menú Organización (`/organization`) permite a los admins renombrar el workspace, generar enlaces `/invite?token=...`, cambiar roles y eliminar miembros (no a sí mismos ni al último admin). Tampoco se puede degradar al último admin. Las invitaciones siempre agregan el rol `member`; no hay historial ni revocación de invitaciones.
 - Todos los miembros ven todos los proyectos del workspace y conservan el flujo de jobs, carga, anotación, revisión y versiones. Solo los admins pueden crear o eliminar proyectos. El rol no restringe proyectos individuales.
 - `DELETE /api/organization` exige el cuerpo `confirmation=ELIMINAR` y rol admin. Elimina membresías, invitaciones, proyectos, jobs, tasks, recursos, modelos/predicciones y versiones del workspace, junto con imágenes, exports y miniaturas de S3. No elimina usuarios ni sus otros workspaces. La confirmación es una protección adicional: la acción sigue siendo irreversible.
+- `PATCH /api/account` normaliza nombre/correo con las mismas validaciones del registro y rechaza correos duplicados. `PATCH /api/account/password` exige la contraseña actual y una nueva de 8 a 128 caracteres; limpia la sesión actual. Las demás sesiones firmadas existentes no se revocan centralmente porque la sesión se guarda en cookies sin estado en servidor.
+- `DELETE /api/account` exige `confirmation=ELIMINAR`. Borra por completo los workspaces donde el usuario es la única persona y sus archivos S3, reutilizando la misma operación del borrado de Organización. En workspaces compartidos elimina solo su membresía, quita sus asignaciones y elimina las invitaciones que creó; responde 409 si es la única admin de un workspace con otras personas. La fila de usuario se anonimiza y queda sin hash de contraseña válido para preservar referencias de versiones sin datos personales; `current_user` rechaza ese estado, por lo que ninguna sesión anterior conserva acceso. La sesión actual se limpia y el correo original vuelve a quedar disponible.
 - Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.

@@ -12,6 +12,7 @@ import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
 import Resources from "./pages/Resources";
 import Organization from "./pages/Organization";
+import Account from "./pages/Account";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -53,6 +54,7 @@ export default function App() {
 
   if (path === "/resources") return <Resources {...common} user={user} />;
   if (path === "/organization") return <Organization {...common} user={user} />;
+  if (path === "/account") return <Account {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (uploadMatch) return <Upload {...common} projectId={Number(uploadMatch[1])} />;

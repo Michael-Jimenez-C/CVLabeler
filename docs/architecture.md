@@ -27,7 +27,7 @@ cvlabeler/
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
-│   │   │   ├── Layout.tsx              # Marca, sidebar con navegación del proyecto y layout
+│   │   │   ├── Layout.tsx              # Marca, menú de cuenta, sidebar del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
 │   │   │   └── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
@@ -40,6 +40,7 @@ cvlabeler/
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
+│   │       ├── Account.tsx             # Perfil, contraseña, workspaces y cierre de cuenta
 │   │       └── Organization.tsx        # Ajustes, miembros, roles, invitaciones y borrado del workspace
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend

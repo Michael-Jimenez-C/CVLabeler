@@ -4,7 +4,7 @@ from random import shuffle
 from uuid import uuid4
 
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import exporters
@@ -23,8 +23,11 @@ from cvlabeler.infrastructure.database import (
     Base,
     DatasetVersion,
     LabelingJob,
+    ModelRecord,
+    Prediction,
     Project,
     ProjectTypeRecord,
+    Resource,
     ResourceTypeRecord,
     StatusRecord,
     Task,
@@ -157,6 +160,57 @@ def register_user(db: Session, data: RegisterInput) -> User:
         db.add(UserWorkspace(workspace_id=invitation.workspace_id, user_id=user.id, role="member"))
     db.commit()
     return user
+
+
+def delete_workspace(db: Session, workspace_id: str) -> list[str]:
+    workspace = db.get(Workspace, workspace_id)
+    project_ids = list(db.scalars(select(Project.id).where(Project.workspace_id == workspace_id)))
+    version_ids = list(db.scalars(select(DatasetVersion.id).where(DatasetVersion.project_id.in_(project_ids))))
+    task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
+    keys = list(db.scalars(select(Resource.prefix).where(Resource.workspace_id == workspace_id)))
+    keys.extend(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
+    keys.extend(db.scalars(
+        select(VersionItem.thumb)
+        .join(DatasetVersion, DatasetVersion.id == VersionItem.version_id)
+        .where(DatasetVersion.project_id.in_(project_ids), VersionItem.thumb.is_not(None))
+    ))
+    db.execute(delete(VersionItem).where(VersionItem.version_id.in_(version_ids)))
+    db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
+    db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
+    db.execute(delete(DatasetVersion).where(DatasetVersion.project_id.in_(project_ids)))
+    db.execute(delete(LabelingJob).where(LabelingJob.project_id.in_(project_ids)))
+    db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
+    db.execute(delete(Project).where(Project.workspace_id == workspace_id))
+    db.execute(delete(Resource).where(Resource.workspace_id == workspace_id))
+    db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.workspace_id == workspace_id))
+    db.execute(delete(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id))
+    db.delete(workspace)
+    db.flush()
+    return keys
+
+
+def close_account(db: Session, user: User) -> list[str]:
+    memberships = list(db.scalars(select(UserWorkspace).where(UserWorkspace.user_id == user.id)))
+    personal_workspace_ids = []
+    for membership in memberships:
+        members = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == membership.workspace_id))
+        admins = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == membership.workspace_id, UserWorkspace.role == "admin"))
+        if members == 1:
+            personal_workspace_ids.append(membership.workspace_id)
+        elif membership.role == "admin" and admins == 1:
+            raise ValueError("Transfiere el rol de admin o elimina los workspaces compartidos donde eres el único admin")
+
+    keys = []
+    for workspace_id in personal_workspace_ids:
+        keys.extend(delete_workspace(db, workspace_id))
+    db.execute(update(LabelingJob).where(LabelingJob.assigned_id == user.id).values(assigned_id=None))
+    db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.created_by == user.id))
+    db.execute(delete(UserWorkspace).where(UserWorkspace.user_id == user.id))
+    user.name = "Cuenta eliminada"
+    user.email = f"deleted-{user.id}@deleted.invalid"
+    user.password_hash = ""
+    db.commit()
+    return keys
 
 
 def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, LogOut, MoreVertical, Plus, Search, Trash2, Users, ChevronsUpDown, Check } from "lucide-react";
+import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check } from "lucide-react";
 import { api } from "../api";
 import type { Project, User, Workspace } from "../types";
-import { Brand } from "../components/Layout";
+import { AccountMenu, Brand } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props {
@@ -90,7 +90,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
           </div>}
         </div>}
         </div>
-        <div className="user-menu"><span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div>{user.workspace_id && <button className="icon-button" title="Organización" onClick={() => navigate("/organization")}><Users size={17} /></button>}<button className="icon-button" title="Cerrar sesión" onClick={onLogout}><LogOut size={17} /></button></div>
+        <AccountMenu user={user} navigate={navigate} onLogout={onLogout} />
       </header>
       <main className="projects-content">
         <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || (user.workspace_id ? "Workspace" : "Crea tu workspace")}</h1><p>Todos los miembros pueden ver los proyectos del workspace.</p></div>{user.workspace_id && <div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Recursos del espacio</button>{isAdmin && <button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button>}</div>}</div>

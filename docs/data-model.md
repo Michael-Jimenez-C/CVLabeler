@@ -2,8 +2,8 @@
 
 ## Entidades principales
 
-- **User**: identidad con email único y contraseña almacenada como hash scrypt con salt.
-- **Workspace**: espacio de trabajo y frontera principal de autorización. Su borrado elimina proyectos, jobs, tasks, recursos, versiones, invitaciones y membresías asociadas, además de sus objetos S3; conserva las cuentas de usuario y sus otros workspaces.
+- **User**: identidad con email único y contraseña almacenada como hash scrypt con salt. Al cerrar una cuenta se eliminan sus membresías, invitaciones creadas y asignaciones; la fila queda anonimizada como `Cuenta eliminada`, con correo reservado en `.invalid` y sin hash de contraseña válido, para conservar la autoría de versiones compartidas sin mantener datos personales ni permitir el acceso; las sesiones existentes se rechazan al comprobar ese estado.
+- **Workspace**: espacio de trabajo y frontera principal de autorización. Su borrado elimina proyectos, jobs, tasks, recursos, versiones, invitaciones y membresías asociadas, además de sus objetos S3; conserva las cuentas de usuario y sus otros workspaces. Al cerrar una cuenta se borran los workspaces donde es la única persona; no se puede cerrar si es la única admin de un workspace compartido.
 - **UserWorkspace**: relación usuario-workspace con rol; puede haber varias por usuario. Todo registro crea una membresía `admin` en un workspace personal, y las invitaciones agregan además una membresía `member` en el workspace invitante. El workspace activo se guarda en la sesión. `admin` gestiona organización, miembros y creación/eliminación de proyectos; `member` ve todos los proyectos y participa en el etiquetado. Todo workspace debe conservar al menos un admin al cambiar roles o quitar miembros.
 - **WorkspaceInvitation**: invitación de un solo uso para un workspace. Persiste únicamente el hash SHA-256 del token, su creador y `expires_at` (7 días); se elimina al completar el registro.
 - **Project**: pertenece a un workspace, tiene `project_type` y guarda clases/configuración en la columna física `metadata`, expuesta en SQLAlchemy como `project_metadata`.

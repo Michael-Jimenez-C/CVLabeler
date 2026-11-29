@@ -7,6 +7,20 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from cvlabeler.domain import JobStatus, ProjectType
 
 
+def normalize_email(value: str) -> str:
+    value = value.lower().strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+        raise ValueError("Correo electrónico no válido")
+    return value
+
+
+def normalize_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("El nombre no puede estar vacío")
+    return value
+
+
 class LoginInput(BaseModel):
     email: str = Field(max_length=100)
     password: str = Field(min_length=8, max_length=128)
@@ -19,18 +33,36 @@ class RegisterInput(LoginInput):
     @field_validator("email")
     @classmethod
     def valid_email(cls, value: str) -> str:
-        value = value.lower().strip()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
-            raise ValueError("Correo electrónico no válido")
-        return value
+        return normalize_email(value)
 
     @field_validator("name")
     @classmethod
     def valid_name(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("El nombre no puede estar vacío")
-        return value
+        return normalize_name(value)
+
+
+class AccountUpdateInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(max_length=100)
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        return normalize_name(value)
+
+
+class PasswordUpdateInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class AccountDeleteInput(BaseModel):
+    confirmation: str = Field(min_length=1, max_length=20)
 
 
 class ProjectInput(BaseModel):
@@ -92,10 +124,7 @@ class WorkspaceCreateInput(BaseModel):
     @field_validator("name")
     @classmethod
     def valid_name(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("El nombre no puede estar vacío")
-        return value
+        return normalize_name(value)
 
 
 class MemberRoleInput(BaseModel):

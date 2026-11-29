@@ -1,6 +1,7 @@
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Boxes, ChevronLeft, FolderKanban, Images, Upload } from "lucide-react";
-import type { Project } from "../types";
+import { Boxes, ChevronDown, ChevronLeft, FolderKanban, Images, LogOut, Upload, UserRound, Users } from "lucide-react";
+import type { Project, User } from "../types";
 
 export function Brand() {
   return (
@@ -34,4 +35,25 @@ export function ProjectSidebar({ project, navigate, active }: { project?: Projec
 
 export function ProjectLayout({ children, project, navigate, active }: { children: ReactNode; project?: Project; navigate: (path: string) => void; active?: ProjectSection }) {
   return <div className="app-shell"><ProjectSidebar project={project} navigate={navigate} active={active} /><main className="workspace">{children}</main></div>;
+}
+
+export function AccountMenu({ user, navigate, onLogout }: { user: User; navigate: (path: string) => void; onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [open]);
+  const go = (path: string) => { setOpen(false); navigate(path); };
+  return <div className="account-menu-wrap">
+    <button className="user-menu account-menu-trigger" aria-label="Menú de cuenta" aria-expanded={open} onClick={(event) => { event.stopPropagation(); setOpen(!open); }}>
+      <span className="avatar">{user.name[0].toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.email}</small></div><ChevronDown size={15} />
+    </button>
+    {open && <div className="account-dropdown" onClick={(event) => event.stopPropagation()}>
+      <button onClick={() => go("/account")}><UserRound size={16} /> Mi cuenta</button>
+      {user.workspace_id && <button onClick={() => go("/organization")}><Users size={16} /> Organización</button>}
+      <button onClick={() => { setOpen(false); void onLogout(); }}><LogOut size={16} /> Cerrar sesión</button>
+    </div>}
+  </div>;
 }

@@ -14,6 +14,12 @@ Desde **Organización**, los admins pueden editar el nombre del workspace, invit
 
 La **Danger zone** permite eliminar el workspace escribiendo `ELIMINAR`. La acción borra permanentemente sus proyectos, jobs, anotaciones, versiones, imágenes y archivos S3, pero conserva las cuentas de usuario y sus otros workspaces. Si era el único workspace de la cuenta, esta puede crear uno nuevo al volver a proyectos.
 
+## Cuenta y workspaces
+
+El menú de usuario abre **Mi cuenta**, donde cada persona puede actualizar su nombre y correo, cambiar su contraseña confirmando la actual y revisar todos sus workspaces con su rol. Desde la sección **Workspaces** puede cambiar el activo, crear uno nuevo o abrir sus ajustes de Organización. Al cambiar la contraseña se cierra la sesión actual.
+
+La **Danger zone** de la cuenta exige escribir `ELIMINAR`. El cierre elimina los workspaces donde la persona es la única miembro, con todos sus datos y archivos; en workspaces compartidos quita su membresía, revoca las invitaciones que creó y deja sus jobs sin asignar. Si es la única admin de un workspace compartido, primero debe transferir ese rol o eliminar el workspace. La identidad se anonimiza para conservar la autoría de versiones compartidas sin conservar sus datos personales ni permitir iniciar sesión.
+
 ## Arranque con Podman
 
 Copia el ejemplo de configuración y completa todos los placeholders en tu archivo local:
