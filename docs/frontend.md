@@ -36,7 +36,8 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 - Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
 - Zoom entre 50 % y 300 %.
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
-- Confirmación antes de navegar con cambios sin guardar o con un polígono incompleto.
+- Autoguardado: 2 s después del último cambio en las anotaciones, y también al navegar a otra imagen del job (si el guardado falla, la navegación se cancela y se muestra el error). Un polígono sin cerrar bloquea el guardado automático y la navegación.
+- Indicador de estado junto al nombre de la imagen ("Guardando…", "Guardado", "Cambios sin guardar").
 - Guardado con `Ctrl+S` o `Cmd+S`; caja con `B`, polígono con `P`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
 - Marcado de imagen nula (sin detecciones relevantes) con `N` o el botón del rail: guarda la lista de anotaciones vacía con `done=true`, por lo que cuenta como etiquetada en los contadores. Si la imagen ya tiene anotaciones, un modal confirma que se borrarán antes de marcarla.
 - Durante el dibujo de un polígono, `Backspace` elimina el último vértice y `Escape` cancela el borrador; no se puede guardar hasta cerrarlo o cancelarlo.

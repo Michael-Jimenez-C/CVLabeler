@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { ArrowLeft, Ban, Check, ChevronLeft, ChevronRight, Maximize, Minus, MousePointer2, Pentagon, Plus, Save, Square, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
-import ConfirmModal from "../components/ConfirmModal";
 import type { Annotation, BoxAnnotation, Point, PolygonAnnotation, TaskDetail } from "../types";
 
 interface Props { taskId: string; navigate: (path: string) => void }
@@ -43,7 +42,6 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nullConfirm, setNullConfirm] = useState(false);
-  const [pendingDirection, setPendingDirection] = useState<number>();
   const [error, setError] = useState("");
   const interaction = useRef<Interaction | undefined>(undefined);
   const draftRef = useRef<BoxAnnotation | undefined>(undefined);
@@ -64,19 +62,26 @@ export default function Annotator({ taskId, navigate }: Props) {
   }, [taskId]);
 
   const save = useCallback(async () => {
-    if (!task) return;
+    if (!task) return false;
     if (polygonDraft.length) {
       setError("Cierra o cancela el polígono antes de guardar");
-      return;
+      return false;
     }
     setSaving(true);
     setError("");
     try {
       await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, done: true }) });
       setDirty(false);
-    } catch (reason) { setError((reason as Error).message); }
+      return true;
+    } catch (reason) { setError((reason as Error).message); return false; }
     finally { setSaving(false); }
   }, [annotations, polygonDraft.length, task]);
+
+  useEffect(() => {
+    if (!dirty || reviewMode || polygonDraft.length) return;
+    const timer = setTimeout(() => { void save(); }, 2000);
+    return () => clearTimeout(timer);
+  }, [annotations, dirty, polygonDraft.length, reviewMode, save]);
 
   const reviewTask = useCallback(async (approved: boolean) => {
     if (!task) return;
@@ -307,18 +312,11 @@ export default function Annotator({ taskId, navigate }: Props) {
     draftRef.current = undefined;
     setDraft(undefined);
   };
-  const goToTask = (direction: number) => {
+  const goToTask = async (direction: number) => {
     if (!task) return;
-    if (dirty || polygonDraft.length) { setPendingDirection(direction); return; }
+    if ((dirty || polygonDraft.length) && !(await save())) return;
     const index = task.task_ids.indexOf(task.id);
     const next = task.task_ids[index + direction];
-    if (next) navigate(`/tasks/${next}`);
-  };
-  const discardAndGo = () => {
-    if (!task || pendingDirection === undefined) return;
-    const index = task.task_ids.indexOf(task.id);
-    const next = task.task_ids[index + pendingDirection];
-    setPendingDirection(undefined);
     if (next) navigate(`/tasks/${next}`);
   };
   const removeSelected = () => {
@@ -359,7 +357,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const editorAlignAbove = !!selectedBounds && selectedBounds.bottom > 0.7;
 
   return <div className={`annotator${reviewMode ? " review-mode" : ""}`}>
-    <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span>{reviewMode ? (task?.done ? "Aprobada" : "Rechazada") : polygonDraft.length ? "Polígono sin cerrar" : dirty ? "Cambios sin guardar" : isNull ? "Marcada como nula" : "Todos los cambios guardados"}</span></div></div><div className="task-pagination"><button className="icon-button" disabled={currentIndex <= 0} onClick={() => goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => goToTask(1)}><ChevronRight size={18} /></button></div>{reviewMode ? <span /> : <button className="primary save-button" disabled={saving || (!dirty && !polygonDraft.length)} onClick={() => void save()}>{saving ? "Guardando…" : <><Save size={16} /> Guardar <kbd>Ctrl S</kbd></>}</button>}</header>
+    <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span className={`save-status${saving ? " saving" : !dirty && !polygonDraft.length && !reviewMode ? " saved" : ""}`}>{reviewMode ? (task?.done ? "Aprobada" : "Rechazada") : saving ? "Guardando…" : polygonDraft.length ? "Polígono sin cerrar" : dirty ? "Cambios sin guardar" : isNull ? "Marcada como nula · Guardado" : "Guardado"}</span></div></div><div className="task-pagination"><button className="icon-button" disabled={currentIndex <= 0} onClick={() => void goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => void goToTask(1)}><ChevronRight size={18} /></button></div>{reviewMode ? <span /> : <button className="primary save-button" disabled={saving || (!dirty && !polygonDraft.length)} onClick={() => void save()}>{saving ? "Guardando…" : <><Save size={16} /> Guardar <kbd>Ctrl S</kbd></>}</button>}</header>
     {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { setSelectedClass(item.id); setLabelEditorId(undefined); setTool((current) => current === "polygon" ? "polygon" : "draw"); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedId === annotation.id ? "selected" : ""} onClick={() => { setSelectedId(annotation.id); setLabelEditorId(annotation.id); activateTool("select"); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>Dibuja una caja o agrega vértices para crear un polígono.</p>}</div><div className="shortcut-help"><span><kbd>B</kbd> Caja</span><span><kbd>P</kbd> Polígono</span><span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span></div></aside>}
     <main className={`annotation-stage tool-${selectionActive ? "select" : tool}`}>
       <div className="canvas-scroll"><div className="canvas-document" ref={canvas} style={{ width: `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (!interaction.current) setPolygonCursor(undefined); }}>
@@ -396,7 +394,6 @@ export default function Annotator({ taskId, navigate }: Props) {
       <div className="zoom-controls"><button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button onClick={() => setZoom(Math.min(3, zoom + 0.25))}><Plus size={16} /></button><button onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
     </main>
     {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl)" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button><button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button><button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button><button title="Eliminar selección" disabled={!selectedId} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span /><button title="Deshacer último vértice o anotación" disabled={!polygonDraft.length && !annotations.length} onClick={undo}><Undo2 size={20} /></button><button className="tool-confirm" title="Guardar" onClick={() => void save()}><Check size={20} /></button></aside>}
-    {pendingDirection !== undefined && <ConfirmModal title="Cambios sin guardar" message="Tienes cambios sin guardar en esta imagen. Si continúas se perderán." confirmLabel="Continuar sin guardar" danger={false} onConfirm={discardAndGo} onClose={() => setPendingDirection(undefined)} />}
     {nullConfirm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setNullConfirm(false); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="null-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={() => setNullConfirm(false)}><X size={18} /></button><span className="eyebrow">SIN DETECCIONES</span><h2 id="null-title">Marcar como nula</h2><p>Esta imagen tiene {annotations.length} {annotations.length === 1 ? "anotación" : "anotaciones"}. Marcarla como nula las borrará y la contará como etiquetada sin detecciones relevantes.</p><div className="modal-actions"><button className="secondary" onClick={() => setNullConfirm(false)}>Cancelar</button><button className="primary" disabled={saving} onClick={() => void markAsNull()}>{saving ? "Guardando…" : "Borrar y marcar nula"}</button></div></section></div>}
   </div>;
 }

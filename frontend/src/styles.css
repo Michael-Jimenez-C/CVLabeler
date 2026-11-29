@@ -262,6 +262,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .annotator-file > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .annotator-file strong { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .annotator-file span { color: #59799e; font-size: 8px; }
+.annotator-file .save-status { align-self: flex-start; padding: 2px 6px; border-radius: 8px; background: #2d3a4d; color: #7996b7; }
+.annotator-file .save-status.saving { background: #b4530922; color: #fbbf24; }
+.annotator-file .save-status.saved { background: #16a34a22; color: #4ade80; }
 .task-pagination { display: flex; align-items: center; gap: 8px; color: #a8bbd1; font-size: 10px; }
 .save-button { justify-self: end; padding: 8px 12px; font-size: 11px; }
 kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; background: #00000015; color: inherit; font: 8px ui-monospace, monospace; }
