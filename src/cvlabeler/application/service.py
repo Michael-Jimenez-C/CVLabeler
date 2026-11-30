@@ -39,7 +39,7 @@ from cvlabeler.infrastructure.database import (
     engine,
     ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, ClassesUpdateInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
+from cvlabeler.presentation.schemas import AnnotationsInput, AugmentationPreviewInput, ClassesUpdateInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
 from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -372,6 +372,27 @@ def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) ->
         task.split = mapping[task.id]
 
 
+def preview_augmentation(db: Session, project: Project, data: AugmentationPreviewInput) -> bytes:
+    task = db.scalar(
+        select(Task)
+        .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
+        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET))
+        .options(joinedload(Task.resource))
+        .order_by(Task.id)
+    )
+    if task is None:
+        raise ValueError("No hay imágenes en estado dataset para previsualizar")
+    image, _ = storage.download_image(task.resource.prefix)
+    if data.original:
+        with Image.open(BytesIO(image)) as source:
+            converted = source.convert("RGB")
+            output = BytesIO()
+            converted.save(output, "JPEG", quality=95)
+        return output.getvalue()
+    augmented, _, _, _ = exporters.augment_image(image, task.data, [step.model_dump() for step in data.augmentations], data.seed)
+    return augmented
+
+
 def create_version(db: Session, project: Project, user: User, data: VersionInput) -> tuple[DatasetVersion, list[str]]:
     tasks = list(db.scalars(
         select(Task)
@@ -390,7 +411,14 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data))
         for task in tasks
     ]
-    archive, skipped, thumbs = build_export(project, items, data.export_format, data.compression)
+    archive, skipped, thumbs = build_export(
+        project,
+        items,
+        data.export_format,
+        data.compression,
+        [step.model_dump() for step in data.augmentations],
+        data.augmentation_copies,
+    )
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
     prefix = f"exports/{project.id}/versions/v{number}/"
     key = f"{prefix}archive.{exporters.COMPRESSIONS[data.compression]}"

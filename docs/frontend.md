@@ -30,6 +30,8 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 
 Los repartos train/valid/test usan `SplitModeSelector` para alternar entre conservar los splits actuales y definir unos nuevos; solo esta segunda opción despliega `SplitSlider`, cuyos dos límites se pueden arrastrar o ajustar con las flechas del teclado. El mismo comportamiento aplica al modal de transición de jobs y al de creación de versiones.
 
+El modal de creación de versiones usa tarjetas para elegir **Sin augmentation** o **Con augmentation**. Esta segunda opción permite generar de 1 a 10 copias por imagen de entrenamiento y editar una secuencia de pasos Crop, Rotation, Shear, Hue, Horizontal/Vertical Flip, Brightness/Contrast, Gaussian Blur, Gaussian Noise y Grayscale, cada uno con sus parámetros y probabilidad. Cada paso tiene un botón de vista previa que abre un modal sobre el editor: muestra la imagen original junto a la transformada, permite editar una copia local de los parámetros, cambiar la muestra con `seed` y aplicar los cambios con **Apply** o descartarlos con **Cancel**. Envía únicamente ese paso a `POST /api/projects/{id}/augmentations/preview`; el parámetro `original=true` devuelve el JPEG original para la comparación. El envío usa `augmentations` y `augmentation_copies` en `POST /api/projects/{id}/versions`.
+
 ## Editor de anotaciones
 
 `Annotator.tsx` concentra el estado y las interacciones de los cuatro tipos de proyecto. El modal de creación en `Projects.tsx` permite elegir Bounding boxes, Clasificación, Keypoints o Image captioning; keypoints solicita una plantilla inicial común y captioning omite las clases.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Copy, Download, FolderKanban, History, Images, Plus, Tags, Terminal, Trash2, X } from "lucide-react";
-import { api } from "../api";
-import type { DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
+import { Copy, Download, Eye, FolderKanban, History, Images, Plus, RefreshCw, Tags, Terminal, Trash2, X } from "lucide-react";
+import { api, apiBlob } from "../api";
+import type { Augmentation, DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
@@ -84,21 +84,57 @@ export default function Versions({ projectId, navigate }: Props) {
   </ProjectLayout>;
 }
 
+const AUGMENTATION_LABELS: Record<Augmentation["type"], string> = {
+  crop: "Crop", rotate: "Rotation", shear: "Shear", hue: "Hue",
+  horizontal_flip: "Horizontal Flip", vertical_flip: "Vertical Flip",
+  brightness_contrast: "Brightness / Contrast", blur: "Gaussian Blur",
+  noise: "Gaussian Noise", grayscale: "Grayscale",
+};
+
+function defaultAugmentation(type: Augmentation["type"]): Augmentation {
+  if (type === "crop") return { type, min_zoom: 0, max_zoom: 25, probability: 1 };
+  if (type === "rotate") return { type, limit: 14, probability: 1 };
+  if (type === "shear") return { type, horizontal: 12, vertical: 13, probability: 1 };
+  if (type === "hue") return { type, limit: 35, probability: 1 };
+  if (type === "brightness_contrast") return { type, brightness: 0.2, contrast: 0.2, probability: 1 };
+  if (type === "blur") return { type, limit: 5, probability: 1 };
+  if (type === "noise") return { type, std: 0.05, probability: 1 };
+  return { type, probability: 1 };
+}
+
+function AugmentationFields({ step, disabled, onChange }: { step: Augmentation; disabled: boolean; onChange: (step: Augmentation) => void }) {
+  const setFields = (values: Record<string, number>) => onChange({ ...step, ...values } as Augmentation);
+  return <div className="augmentation-params">
+    {step.type === "crop" && <><label><span>Zoom mínimo (%)</span><input type="number" min={0} max={90} value={step.min_zoom} onChange={(event) => setFields({ min_zoom: Number(event.target.value) })} disabled={disabled} /></label><label><span>Zoom máximo (%)</span><input type="number" min={0} max={90} value={step.max_zoom} onChange={(event) => setFields({ max_zoom: Number(event.target.value) })} disabled={disabled} /></label></>}
+    {(step.type === "rotate" || step.type === "hue") && <label><span>{step.type === "rotate" ? "Rotación máxima (°)" : "Cambio de tono máximo (°)"}</span><input type="number" min={1} max={step.type === "rotate" ? 180 : 179} value={step.limit} onChange={(event) => setFields({ limit: Number(event.target.value) })} disabled={disabled} /></label>}
+    {step.type === "shear" && <><label><span>Horizontal (°)</span><input type="number" min={0} max={80} value={step.horizontal} onChange={(event) => setFields({ horizontal: Number(event.target.value) })} disabled={disabled} /></label><label><span>Vertical (°)</span><input type="number" min={0} max={80} value={step.vertical} onChange={(event) => setFields({ vertical: Number(event.target.value) })} disabled={disabled} /></label></>}
+    {step.type === "brightness_contrast" && <><label><span>Brillo</span><input type="number" min={0} max={1} step={0.1} value={step.brightness} onChange={(event) => setFields({ brightness: Number(event.target.value) })} disabled={disabled} /></label><label><span>Contraste</span><input type="number" min={0} max={1} step={0.1} value={step.contrast} onChange={(event) => setFields({ contrast: Number(event.target.value) })} disabled={disabled} /></label></>}
+    {step.type === "blur" && <label><span>Intensidad (impar)</span><input type="number" min={3} max={21} step={2} value={step.limit} onChange={(event) => setFields({ limit: Number(event.target.value) })} disabled={disabled} /></label>}
+    {step.type === "noise" && <label><span>Ruido (0–0.5)</span><input type="number" min={0.01} max={0.5} step={0.01} value={step.std} onChange={(event) => setFields({ std: Number(event.target.value) })} disabled={disabled} /></label>}
+    <label><span>Probabilidad (0–1)</span><input type="number" min={0} max={1} step={0.1} value={step.probability} onChange={(event) => setFields({ probability: Number(event.target.value) })} disabled={disabled} /></label>
+  </div>;
+}
+
 function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, canKeep, onClose, onDone }: { projectId: number; imageCount: number; classesCount: number; unannotated: number; canKeep: boolean; onClose: () => void; onDone: (id: number) => Promise<void> }) {
   const [name, setName] = useState(() => new Date().toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" }));
   const [format, setFormat] = useState("coco");
   const [compression, setCompression] = useState("zip");
   const [keep, setKeep] = useState(canKeep);
   const [proportions, setProportions] = useState<SplitProportions>({ train: 70, valid: 20, test: 10 });
+  const [augment, setAugment] = useState(false);
+  const [copies, setCopies] = useState(1);
+  const [steps, setSteps] = useState<Augmentation[]>([]);
+  const [newStep, setNewStep] = useState<Augmentation["type"]>("rotate");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [previewStep, setPreviewStep] = useState<Augmentation>();
   const create = async () => {
     setBusy(true);
     setError("");
     try {
       const version = await api<DatasetVersion>(`/api/projects/${projectId}/versions`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim() || undefined, export_format: format, compression, split_proportions: proportions, keep_splits: keep }),
+        body: JSON.stringify({ name: name.trim() || undefined, export_format: format, compression, split_proportions: proportions, keep_splits: keep, augmentations: augment ? steps : [], augmentation_copies: copies }),
       });
       await onDone(version.id);
     } catch (reason) {
@@ -106,7 +142,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
       setBusy(false);
     }
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="create-version-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal version-modal" role="dialog" aria-modal="true" aria-labelledby="create-version-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     <span className="eyebrow">NUEVA VERSIÓN</span><h2 id="create-version-title">Crear versión</h2>
     <p>Congela las imágenes en estado dataset con sus anotaciones y un reparto train/valid/test en un archivo descargable.</p>
     <label className="version-name-field"><span>Nombre de la versión</span><input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} disabled={busy} /></label>
@@ -121,8 +157,59 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
       <label><span>Formato</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}><option value="coco">COCO (annotations.json)</option><option value="raw">Raw (annotations.json)</option></select></label>
       <label><span>Compresión</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (.zip)</option><option value="tgz">TAR.GZ (.tar.gz)</option></select></label>
     </div>
+    <h3 className="version-section-title">Augmentation</h3>
+    <div className="split-mode-selector"><button className={!augment ? "selected" : ""} onClick={() => setAugment(false)} disabled={busy}><strong>Sin augmentation</strong><small>Exportar únicamente las imágenes originales.</small></button><button className={augment ? "selected" : ""} onClick={() => setAugment(true)} disabled={busy}><strong>Con augmentation</strong><small>Generar copias de las imágenes de entrenamiento.</small></button></div>
+    {augment && <div className="augmentation-settings">
+      <label><span>Copias por imagen</span><input type="number" min={1} max={10} value={copies} onChange={(event) => setCopies(Number(event.target.value))} disabled={busy} /></label>
+      {steps.map((step, index) => <div className="augmentation-step" key={index}>
+        <div className="augmentation-step-title"><strong>{AUGMENTATION_LABELS[step.type]}</strong><span><button className="icon-button" aria-label="Previsualizar augmentation" title="Previsualizar" onClick={() => setPreviewStep(step)} disabled={busy}><Eye size={15} /></button><button className="icon-button" aria-label="Eliminar augmentation" onClick={() => setSteps((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={busy}><X size={15} /></button></span></div>
+        <AugmentationFields step={step} disabled={busy} onChange={(next) => setSteps((current) => current.map((item, itemIndex) => itemIndex === index ? next : item))} />
+      </div>)}
+      <div className="augmentation-add"><select value={newStep} onChange={(event) => setNewStep(event.target.value as Augmentation["type"])} disabled={busy}>{Object.entries(AUGMENTATION_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}</select><button className="secondary" onClick={() => setSteps((current) => [...current, defaultAugmentation(newStep)])} disabled={busy || steps.length >= 20}><Plus size={15} /> Agregar paso</button></div>
+      <div className="distribution-note"><span>Se conservan las imágenes originales. Las anotaciones espaciales se transforman junto con cada copia.</span></div>
+    </div>}
     {error && <div className="error-message">{error}</div>}
-    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
+  </section>{previewStep && <AugmentationPreviewModal projectId={projectId} step={previewStep} onApply={(next) => { setSteps((current) => current.map((item) => item === previewStep ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
+}
+
+function AugmentationPreviewModal({ projectId, step, onApply, onClose }: { projectId: number; step: Augmentation; onApply: (step: Augmentation) => void; onClose: () => void }) {
+  const [edited, setEdited] = useState(() => ({ ...step }));
+  const [originalUrl, setOriginalUrl] = useState<string>();
+  const [augmentedUrl, setAugmentedUrl] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [seed, setSeed] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      setBusy(true);
+      setError("");
+      const request = (original: boolean) => apiBlob(`/api/projects/${projectId}/augmentations/preview`, {
+        method: "POST", body: JSON.stringify({ augmentations: [edited], seed, original }), signal: controller.signal,
+      });
+      Promise.all([request(true), request(false)]).then(([originalBlob, augmentedBlob]) => {
+        setOriginalUrl(URL.createObjectURL(originalBlob));
+        setAugmentedUrl(URL.createObjectURL(augmentedBlob));
+      }).catch((reason) => {
+        if (!controller.signal.aborted) setError((reason as Error).message);
+      }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    }, 300);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [projectId, edited, seed]);
+  useEffect(() => () => { if (originalUrl) URL.revokeObjectURL(originalUrl); }, [originalUrl]);
+  useEffect(() => () => { if (augmentedUrl) URL.revokeObjectURL(augmentedUrl); }, [augmentedUrl]);
+  return <div className="modal-backdrop augmentation-preview-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal augmentation-preview-modal" role="dialog" aria-modal="true" aria-labelledby="augmentation-preview-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
+    <div className="augmentation-preview-heading"><div><span className="eyebrow">AUGMENTATION</span><h2 id="augmentation-preview-title">{AUGMENTATION_LABELS[step.type]}</h2></div><button className="icon-button" aria-label="Generar otra muestra" title="Generar otra muestra" onClick={() => setSeed((current) => current + 1)} disabled={busy}><RefreshCw size={16} /></button></div>
+    <div className="augmentation-preview-body">
+      <div className="augmentation-compare">
+        <figure>{originalUrl ? <img src={originalUrl} alt="Imagen original" className={busy ? "loading" : ""} /> : <div className="augmentation-loading">Cargando original…</div>}<figcaption>Original</figcaption></figure>
+        <figure>{augmentedUrl ? <img src={augmentedUrl} alt={`Resultado de ${AUGMENTATION_LABELS[edited.type]}`} className={busy ? "loading" : ""} /> : <div className="augmentation-loading">Generando preview…</div>}<figcaption>Aumentada</figcaption></figure>
+      </div>
+      <div><AugmentationFields step={edited} disabled={busy} onChange={setEdited} /></div>
+    </div>
+    {error && <div className="error-message">{error}</div>}
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="primary" onClick={() => { onApply(edited); onClose(); }} disabled={busy}>Apply</button></div>
   </section></div>;
 }
 

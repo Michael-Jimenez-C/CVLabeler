@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 import re
 
@@ -116,12 +116,101 @@ class TaskReviewInput(BaseModel):
     approved: bool
 
 
+class CropAugmentationInput(BaseModel):
+    type: Literal["crop"]
+    min_zoom: float = Field(default=0, ge=0, le=90)
+    max_zoom: float = Field(default=25, ge=0, le=90)
+    probability: float = Field(default=1, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def valid_zoom(self):
+        if self.max_zoom < self.min_zoom:
+            raise ValueError("El zoom máximo debe ser mayor o igual al mínimo")
+        return self
+
+
+class RotationAugmentationInput(BaseModel):
+    type: Literal["rotate"]
+    limit: float = Field(default=14, gt=0, le=180)
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class ShearAugmentationInput(BaseModel):
+    type: Literal["shear"]
+    horizontal: float = Field(default=12, ge=0, le=80)
+    vertical: float = Field(default=13, ge=0, le=80)
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class HueAugmentationInput(BaseModel):
+    type: Literal["hue"]
+    limit: float = Field(default=35, gt=0, le=179)
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class HorizontalFlipAugmentationInput(BaseModel):
+    type: Literal["horizontal_flip"]
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class VerticalFlipAugmentationInput(BaseModel):
+    type: Literal["vertical_flip"]
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class BrightnessContrastAugmentationInput(BaseModel):
+    type: Literal["brightness_contrast"]
+    brightness: float = Field(default=0.2, ge=0, le=1)
+    contrast: float = Field(default=0.2, ge=0, le=1)
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class BlurAugmentationInput(BaseModel):
+    type: Literal["blur"]
+    limit: int = Field(default=5, ge=3, le=21)
+    probability: float = Field(default=1, ge=0, le=1)
+
+    @field_validator("limit")
+    @classmethod
+    def odd_limit(cls, value: int) -> int:
+        if value % 2 == 0:
+            raise ValueError("El tamaño del desenfoque debe ser impar")
+        return value
+
+
+class NoiseAugmentationInput(BaseModel):
+    type: Literal["noise"]
+    std: float = Field(default=0.05, gt=0, le=0.5)
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+class GrayscaleAugmentationInput(BaseModel):
+    type: Literal["grayscale"]
+    probability: float = Field(default=1, ge=0, le=1)
+
+
+AugmentationInput = Annotated[
+    CropAugmentationInput | RotationAugmentationInput | ShearAugmentationInput | HueAugmentationInput
+    | HorizontalFlipAugmentationInput | VerticalFlipAugmentationInput | BrightnessContrastAugmentationInput
+    | BlurAugmentationInput | NoiseAugmentationInput | GrayscaleAugmentationInput,
+    Field(discriminator="type"),
+]
+
+
 class VersionInput(BaseModel):
     name: str | None = Field(default=None, max_length=100)
     export_format: str = Field(default="coco", min_length=1, max_length=20)
     compression: str = Field(default="zip", min_length=1, max_length=10)
     split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
     keep_splits: bool = False
+    augmentations: list[AugmentationInput] = Field(default_factory=list, max_length=20)
+    augmentation_copies: int = Field(default=1, ge=1, le=10)
+
+
+class AugmentationPreviewInput(BaseModel):
+    augmentations: list[AugmentationInput] = Field(min_length=1, max_length=20)
+    seed: int = Field(default=0, ge=0, le=2_147_483_647)
+    original: bool = False
 
 
 class WorkspaceSwitchInput(BaseModel):

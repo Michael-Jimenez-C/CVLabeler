@@ -18,6 +18,17 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
   return response.json();
 }
 
+export async function apiBlob(url: string, options: RequestInit = {}): Promise<Blob> {
+  const headers = new Headers(options.headers);
+  headers.set("Content-Type", "application/json");
+  const response = await fetch(url, { ...options, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => undefined);
+    throw new Error(typeof body?.detail === "string" ? body.detail : "No se pudo generar la preview");
+  }
+  return response.blob();
+}
+
 export async function createJobWithImages(projectId: number, tag: string, files: File[]): Promise<{ job: Job; tasks: Task[] }> {
   const job = await api<Job>(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
   const tasks: Task[] = [];

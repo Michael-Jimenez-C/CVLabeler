@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TypedDict
 
+import albumentations as A
+import numpy as np
 from PIL import Image
 
 from cvlabeler.domain import ProjectType
@@ -167,7 +169,102 @@ def make_thumbnail(data: bytes) -> bytes | None:
         return None
 
 
-def build_export(project: Project, items: list[ExportItem], export_format: str, compression: str) -> tuple[Path, list[str], list[tuple[str, bytes]]]:
+def augmentation_pipeline(steps: list[dict], width: int, height: int, seed: int | None = None) -> A.Compose:
+    transforms = []
+    for step in steps:
+        probability = step["probability"]
+        if step["type"] == "crop":
+            transforms.append(A.RandomResizedCrop(
+                size=(height, width),
+                scale=((1 - step["max_zoom"] / 100) ** 2, (1 - step["min_zoom"] / 100) ** 2),
+                ratio=(1, 1),
+                p=probability,
+            ))
+        elif step["type"] == "rotate":
+            transforms.append(A.Rotate(limit=step["limit"], p=probability))
+        elif step["type"] == "shear":
+            transforms.append(A.Affine(shear={"x": (-step["horizontal"], step["horizontal"]), "y": (-step["vertical"], step["vertical"])}, p=probability))
+        elif step["type"] == "hue":
+            transforms.append(A.HueSaturationValue(hue_shift_limit=step["limit"], sat_shift_limit=0, val_shift_limit=0, p=probability))
+        elif step["type"] == "horizontal_flip":
+            transforms.append(A.HorizontalFlip(p=probability))
+        elif step["type"] == "vertical_flip":
+            transforms.append(A.VerticalFlip(p=probability))
+        elif step["type"] == "brightness_contrast":
+            transforms.append(A.RandomBrightnessContrast(brightness_limit=step["brightness"], contrast_limit=step["contrast"], p=probability))
+        elif step["type"] == "blur":
+            transforms.append(A.GaussianBlur(blur_limit=step["limit"], p=probability))
+        elif step["type"] == "noise":
+            transforms.append(A.GaussNoise(std_range=(step["std"], step["std"]), p=probability))
+        elif step["type"] == "grayscale":
+            transforms.append(A.ToGray(p=probability))
+    return A.Compose(
+        transforms,
+        seed=seed,
+        bbox_params=A.BboxParams(format="pascal_voc", label_fields=["annotation_ids"], clip=True),
+        keypoint_params=A.KeypointParams(format="xy", remove_invisible=False),
+    )
+
+
+def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int | None = None) -> tuple[bytes, dict, int, int]:
+    with Image.open(io.BytesIO(data)) as source:
+        image = source.convert("RGB")
+    width, height = image.size
+    boxes, annotation_ids, points = [], [], []
+    for index, annotation in enumerate(annotations.get("annotations", [])):
+        shape_type = annotation.get("type", "box")
+        if shape_type in ("box", "keypoints"):
+            boxes.append([annotation["x"] * width, annotation["y"] * height, (annotation["x"] + annotation["width"]) * width, (annotation["y"] + annotation["height"]) * height])
+            annotation_ids.append(index)
+        elif shape_type == "polygon":
+            points.extend((point["x"] * width, point["y"] * height) for point in annotation["points"])
+    transformed = augmentation_pipeline(steps, width, height, seed)(
+        image=np.asarray(image), bboxes=boxes, annotation_ids=annotation_ids, keypoints=points,
+    )
+    output_annotations = []
+    transformed_boxes = dict(zip(transformed["annotation_ids"], transformed["bboxes"], strict=True))
+    point_offset = 0
+    for index, annotation in enumerate(annotations.get("annotations", [])):
+        shape_type = annotation.get("type", "box")
+        if shape_type in ("box", "keypoints"):
+            if index not in transformed_boxes:
+                continue
+            box = transformed_boxes[index]
+            item = {**annotation, "x": box[0] / width, "y": box[1] / height, "width": (box[2] - box[0]) / width, "height": (box[3] - box[1]) / height}
+            if shape_type == "keypoints":
+                transformed_points = transformed["keypoints"][point_offset:point_offset + len(annotation["keypoints"])]
+                point_offset += len(annotation["keypoints"])
+                if not all(0 <= x < width and 0 <= y < height for x, y in transformed_points):
+                    continue
+                item["keypoints"] = [{"x": x / width, "y": y / height} for x, y in transformed_points]
+            output_annotations.append(item)
+        elif shape_type == "polygon":
+            transformed_points = transformed["keypoints"][point_offset:point_offset + len(annotation["points"])]
+            point_offset += len(annotation["points"])
+            normalized = []
+            for x, y in transformed_points:
+                point = {"x": min(max(x / width, 0), 1), "y": min(max(y / height, 0), 1)}
+                if not normalized or point != normalized[-1]:
+                    normalized.append(point)
+            if len(normalized) >= 3:
+                output_annotations.append({**annotation, "points": normalized})
+        else:
+            output_annotations.append(dict(annotation))
+    output = io.BytesIO()
+    Image.fromarray(transformed["image"]).save(output, "JPEG", quality=95)
+    augmented = {key: value for key, value in annotations.items() if key != "annotations"}
+    augmented["annotations"] = output_annotations
+    return output.getvalue(), augmented, width, height
+
+
+def build_export(
+    project: Project,
+    items: list[ExportItem],
+    export_format: str,
+    compression: str,
+    augmentations: list[dict] | None = None,
+    augmentation_copies: int = 1,
+) -> tuple[Path, list[str], list[tuple[str, bytes]]]:
     exporter = EXPORTERS.get(export_format)
     if exporter is None:
         raise ValueError(f"Formato '{export_format}' no soportado. Disponibles: {', '.join(EXPORTERS)}")
@@ -204,6 +301,16 @@ def build_export(project: Project, items: list[ExportItem], export_format: str, 
                 thumbnail = make_thumbnail(data)
                 if thumbnail:
                     thumbs.append((item.task_id, thumbnail))
+            if augmentations and item.split == "train":
+                for copy_index in range(1, augmentation_copies + 1):
+                    augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(data, item.data, augmentations)
+                    task_id = f"{item.task_id}:augmented:{copy_index}"
+                    augmented_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).stem}_aug_{copy_index:02d}.jpg"
+                    write(augmented_name, augmented_data)
+                    data_by_task[task_id] = augmented_annotations
+                    entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
+        if augmentations:
+            write("augmentations.json", json.dumps({"copies_per_training_image": augmentation_copies, "steps": augmentations}, indent=2))
         for name, content in exporter(project, entries, data_by_task).items():
             write(name, content)
     return Path(tmp.name), skipped, thumbs

@@ -112,6 +112,16 @@ export interface SplitProportions {
   test: number;
 }
 
+export type Augmentation =
+  | { type: "crop"; min_zoom: number; max_zoom: number; probability: number }
+  | { type: "rotate"; limit: number; probability: number }
+  | { type: "shear"; horizontal: number; vertical: number; probability: number }
+  | { type: "hue"; limit: number; probability: number }
+  | { type: "horizontal_flip" | "vertical_flip" | "grayscale"; probability: number }
+  | { type: "brightness_contrast"; brightness: number; contrast: number; probability: number }
+  | { type: "blur"; limit: number; probability: number }
+  | { type: "noise"; std: number; probability: number };
+
 export interface DatasetVersion {
   id: number;
   number: number;

@@ -18,6 +18,7 @@ from cvlabeler.application.service import (
     close_account,
     create_project,
     create_version,
+    preview_augmentation,
     delete_workspace,
     get_valid_invitation,
     job_dict,
@@ -37,6 +38,7 @@ from cvlabeler.presentation.schemas import (
     AccountDeleteInput,
     AccountUpdateInput,
     AnnotationsInput,
+    AugmentationPreviewInput,
     AssignmentInput,
     ClassesUpdateInput,
     JobInput,
@@ -516,6 +518,20 @@ async def list_versions(project_id: int, db: Session = Depends(get_db), user: Us
         project = user_project(db, user, project_id, workspace_id)
         versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
         return [version_dict(version) for version in versions]
+    return await to_thread(work)
+
+
+@router.post("/projects/{project_id}/augmentations/preview")
+async def augmentation_preview(project_id: int, data: AugmentationPreviewInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        try:
+            image = preview_augmentation(db, project, data)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except ClientError as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
     return await to_thread(work)
 
 
