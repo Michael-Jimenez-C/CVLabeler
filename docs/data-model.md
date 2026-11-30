@@ -68,3 +68,9 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
 - `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente. Las clases se gestionan como mapeo del proyecto (nombre y color editables sin tocar anotaciones); los ids de clase eliminados no se reutilizan y una clase con anotaciones no se puede eliminar.
 - `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. Una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
 - El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
+
+## Exportación JSON del timeline de video
+
+El botón "Exportar timeline" del etiquetador de video descarga localmente un JSON (`version: 1`) sin llamar al backend. Incluye `video` (nombre, duración y fps), `coordinate_system: "normalized_0_1"`, `sampling` (modo, intervalo y tiempos), `classes`, `tracks` y `frames`.
+
+Cada track guarda `id`, `class_id`, `shape` y sus `keyframes` con `time`, `visible`, caja `x`/`y`/`width`/`height` y, para polígonos, `points`. Cada entrada de `frames` contiene `index`, `time` y las `annotations` interpoladas en ese instante, usando el mismo formato de cajas y polígonos de `Task.data`. Las coordenadas permanecen normalizadas entre 0 y 1.

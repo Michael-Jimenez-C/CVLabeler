@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, MousePointer2, Pause, Pentagon, Play, Scissors, Square, Tags, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Download, MoreVertical, MousePointer2, Pause, Pentagon, Play, Scissors, Square, Tags, Trash2, X } from "lucide-react";
 import { api, createJobWithImages } from "../api";
 import type { Annotation, LabelClass, Point } from "../types";
 
@@ -11,6 +11,7 @@ interface Keyframe { t: number; x: number; y: number; w: number; h: number; poin
 interface Track { id: string; classId: number; shape: "box" | "polygon"; keyframes: Keyframe[] }
 interface Rect { x: number; y: number; w: number; h: number }
 type Shape = Rect & { points?: Point[] };
+interface KeyframeMenu { trackId: string; t: number; x: number; y: number; time: string; error: string }
 
 const MIN_BOX = 0.005;
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
@@ -56,6 +57,15 @@ function shapeAt(track: Track, t: number): Shape | null {
   return { x: a.x, y: a.y, w: a.w, h: a.h, points: a.points };
 }
 
+function annotationsAt(tracks: Track[], t: number): Annotation[] {
+  return tracks.flatMap((track): Annotation[] => {
+    const shape = shapeAt(track, t);
+    if (!shape) return [];
+    if (shape.points) return [{ id: crypto.randomUUID(), class_id: track.classId, type: "polygon" as const, points: shape.points }];
+    return [{ id: crypto.randomUUID(), class_id: track.classId, type: "box" as const, x: shape.x, y: shape.y, width: Math.min(shape.w, 1 - shape.x), height: Math.min(shape.h, 1 - shape.y) }];
+  });
+}
+
 interface Props {
   file: File;
   classes: LabelClass[];
@@ -85,6 +95,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
   const [draft, setDraft] = useState<Rect>();
   const [polyDraft, setPolyDraft] = useState<Point[]>([]);
   const [polyCursor, setPolyCursor] = useState<Point>();
+  const [keyframeMenu, setKeyframeMenu] = useState<KeyframeMenu>();
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -121,7 +132,8 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
   const times = useMemo(() => sampleTimes(duration, mode, amount, fps), [duration, mode, amount, fps]);
   const selected = tracks.find((track) => track.id === selectedId);
   const selectedShape = selected ? shapeAt(selected, t) : null;
-  const editingKeyframe = selected?.keyframes.some((kf) => Math.abs(kf.t - t) <= 0.05) ?? false;
+  const currentKeyframe = selected?.keyframes.find((kf) => Math.abs(kf.t - t) <= 0.05);
+  const editingKeyframe = Boolean(currentKeyframe);
   const keyframeCount = tracks.reduce((sum, track) => sum + track.keyframes.filter((kf) => !kf.off).length, 0);
   const classFor = (id: number) => classes.find((item) => item.id === id);
 
@@ -162,20 +174,35 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     setProgress("Creando job…");
     const { job, tasks } = await createJobWithImages(projectId, jobName, frames);
     for (let i = 0; i < times.length; i++) {
-      const annotations = tracks.flatMap((track): Annotation[] => {
-        const shape = shapeAt(track, times[i]);
-        if (!shape) return [];
-        if (shape.points) return [{ id: crypto.randomUUID(), class_id: track.classId, type: "polygon" as const, points: shape.points }];
-        const w = Math.min(shape.w, 1 - shape.x);
-        const h = Math.min(shape.h, 1 - shape.y);
-        return [{ id: crypto.randomUUID(), class_id: track.classId, type: "box" as const, x: shape.x, y: shape.y, width: w, height: h }];
-      });
+      const annotations = annotationsAt(tracks, times[i]);
       if (!annotations.length) continue;
       setProgress(`Guardando anotaciones ${i + 1}/${times.length}…`);
       await api(`/api/tasks/${tasks[i].id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, done: true }) });
     }
     onJobCreated(job.id);
   });
+  const exportTimeline = () => {
+    const content = {
+      version: 1,
+      video: { name: file.name, duration, fps },
+      coordinate_system: "normalized_0_1",
+      sampling: { mode, interval: amount, times },
+      classes,
+      tracks: tracks.map((track) => ({
+        id: track.id,
+        class_id: track.classId,
+        shape: track.shape,
+        keyframes: track.keyframes.map((kf) => ({ time: kf.t, visible: !kf.off, x: kf.x, y: kf.y, width: kf.w, height: kf.h, points: kf.points })),
+      })),
+      frames: times.map((time, index) => ({ index, time, annotations: annotationsAt(tracks, time) })),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${file.name.replace(/\.[^.]+$/, "")}-timeline.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -185,9 +212,14 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
   const seek = (value: number) => { if (videoRef.current) videoRef.current.currentTime = value; setT(value); };
   const selectKeyframe = (track: Track, keyframe: Keyframe) => {
     videoRef.current?.pause();
+    setKeyframeMenu(undefined);
     setSelectedId(track.id);
     switchTool("select");
     seek(keyframe.t);
+  };
+  const openKeyframeMenu = (track: Track, keyframe: Keyframe, x: number, y: number) => {
+    selectKeyframe(track, keyframe);
+    setKeyframeMenu({ trackId: track.id, t: keyframe.t, x: Math.min(Math.max(x, 120), window.innerWidth - 120), y, time: keyframe.t.toFixed(2), error: "" });
   };
   const assignClass = (classId: number) => {
     setDefaultClassId(classId);
@@ -215,6 +247,28 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     setTracks(tracks.filter((track) => track.id !== id));
     if (selectedId === id) setSelectedId(undefined);
   };
+  const retimeKeyframe = () => {
+    if (!keyframeMenu) return;
+    const track = tracks.find((item) => item.id === keyframeMenu.trackId);
+    const source = track?.keyframes.find((item) => item.t === keyframeMenu.t);
+    const value = Number(keyframeMenu.time);
+    if (!track || !source) { setKeyframeMenu(undefined); return; }
+    if (!keyframeMenu.time.trim() || !Number.isFinite(value)) { setKeyframeMenu({ ...keyframeMenu, error: "Escribe un tiempo válido" }); return; }
+    const nextTime = Math.min(Math.max(value, 0), duration);
+    if (track.keyframes.some((item) => item !== source && Math.abs(item.t - nextTime) <= 0.05)) { setKeyframeMenu({ ...keyframeMenu, error: "Ya existe otro keyframe en ese instante" }); return; }
+    setTracks(tracks.map((item) => item.id === track.id ? { ...item, keyframes: [...item.keyframes.filter((kf) => kf !== source), { ...source, t: nextTime }].sort((a, b) => a.t - b.t) } : item));
+    seek(nextTime);
+    setKeyframeMenu(undefined);
+  };
+  const deleteKeyframe = () => {
+    if (!keyframeMenu) return;
+    const track = tracks.find((item) => item.id === keyframeMenu.trackId);
+    if (!track) { setKeyframeMenu(undefined); return; }
+    const remaining = track.keyframes.filter((item) => item.t !== keyframeMenu.t);
+    if (!remaining.some((item) => !item.off)) removeTrack(track.id);
+    else setTracks(tracks.map((item) => item.id === track.id ? { ...item, keyframes: remaining } : item));
+    setKeyframeMenu(undefined);
+  };
 
   // Atajos al estilo del etiquetador; se resuscribe en cada render para tener closures frescos.
   useEffect(() => {
@@ -222,7 +276,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     const onKey = (event: KeyboardEvent) => {
       if (busy || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.code === "Space") { event.preventDefault(); togglePlay(); }
-      else if (event.key === "Escape") { setPolyDraft([]); setPolyCursor(undefined); }
+      else if (event.key === "Escape") { setPolyDraft([]); setPolyCursor(undefined); setKeyframeMenu(undefined); }
       else if (event.key === "b" || event.key === "B") switchTool("draw");
       else if (event.key === "p" || event.key === "P") switchTool("polygon");
       else if (event.key === "v" || event.key === "V") switchTool("select");
@@ -233,6 +287,13 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  useEffect(() => {
+    if (!keyframeMenu) return;
+    const close = () => setKeyframeMenu(undefined);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [keyframeMenu]);
 
   const norm = (clientX: number, clientY: number): Point => {
     const rect = stageRef.current!.getBoundingClientRect();
@@ -367,7 +428,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     <header className="annotator-header">
       <div className="annotator-file"><button className="icon-button" onClick={() => setStep("choose")} disabled={busy}><ArrowLeft size={19} /></button><div><strong>{file.name}</strong><span>{busy && progress ? progress : `${tracks.length} objetos · ${keyframeCount} keyframes`}</span></div></div>
       <span />
-      <button className="primary save-button" disabled={busy || !times.length} onClick={() => void finishLabeling()}>{busy ? "Procesando…" : <><Check size={16} /> Finalizar y crear job</>}</button>
+      <div className="video-export-actions"><button className="secondary" disabled={busy || !tracks.length} onClick={exportTimeline}><Download size={15} /> Exportar timeline</button><button className="primary save-button" disabled={busy || !times.length} onClick={() => void finishLabeling()}>{busy ? "Procesando…" : <><Check size={16} /> Finalizar y crear job</>}</button></div>
     </header>
     <aside className="annotation-panel">
       <div className="panel-heading"><span>Objetos</span><span className="count-badge">{tracks.length}</span></div>
@@ -396,6 +457,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
           {draft && <rect x={draft.x} y={draft.y} width={draft.w} height={draft.h} style={{ stroke: classFor(selected?.shape === "box" ? selected.classId : defaultClassId)?.color || "#a78bfa" }} />}
           {polyDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttr([...polyDraft, ...(polyCursor ? [polyCursor] : [])])} style={{ stroke: classFor(selected?.shape === "polygon" ? selected.classId : defaultClassId)?.color || "#a78bfa" }} />}
         </svg>
+        {selected && selectedShape && <span className="selection-tag" style={{ left: `${selectedShape.x * 100}%`, top: `${selectedShape.y * 100}%`, borderColor: classFor(selected.classId)?.color }}>{classFor(selected.classId)?.name || "Objeto"} · seleccionado</span>}
         {tool === "polygon" && polyDraft.map((point, index) => index === 0
           ? <button key={index} type="button" className="polygon-vertex first-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title={polyDraft.length >= 3 ? "Cerrar polígono" : "Primer vértice"} aria-label="Cerrar polígono" onPointerDown={(event) => { event.stopPropagation(); closePolygon(); }} />
           : <span key={index} className="polygon-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />)}
@@ -413,6 +475,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
           <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)" aria-label={playing ? "Pausar" : "Reproducir"}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
           <span className="sampling-count">{t.toFixed(2)}s / {duration.toFixed(2)}s</span>
           {selected && <span className={`keyframe-mode ${editingKeyframe ? "editing" : ""}`}>{editingKeyframe ? "Editando keyframe" : "Al editar se creará un keyframe"}</span>}
+          {selected && currentKeyframe && <button type="button" className="icon-button" title="Gestionar keyframe" aria-label="Gestionar keyframe" disabled={busy} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openKeyframeMenu(selected, currentKeyframe, rect.left + rect.width / 2, rect.top - 8); }}><MoreVertical size={16} /></button>}
           {sampling(true)}
         </div>
         <div className="timeline-editor">
@@ -421,7 +484,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
             {tracks.map((track, index) => <div className={`timeline-track ${selectedId === track.id ? "selected" : ""}`} key={track.id}>
               <button type="button" className="timeline-track-name" onClick={() => { setSelectedId(track.id); switchTool("select"); }}><i style={{ background: classFor(track.classId)?.color }} /><span>{classFor(track.classId)?.name || "Objeto"} {index + 1}</span></button>
               <div className="timeline-lane">
-                {track.keyframes.map((kf) => <button type="button" key={kf.t} className={`timeline-keyframe ${kf.off ? "off" : ""} ${Math.abs(kf.t - t) <= 0.05 && selectedId === track.id ? "active" : ""}`} style={{ left: `${kf.t / (duration || 1) * 100}%` }} title={`${kf.off ? "Fin de visibilidad" : "Editar keyframe"} · ${kf.t.toFixed(2)} s`} aria-label={`${kf.off ? "Seleccionar fin de visibilidad" : "Editar keyframe"} de ${classFor(track.classId)?.name || "objeto"} en ${kf.t.toFixed(2)} segundos`} onClick={() => selectKeyframe(track, kf)} disabled={busy} />)}
+                {track.keyframes.map((kf) => <button type="button" key={kf.t} className={`timeline-keyframe ${kf.off ? "off" : ""} ${Math.abs(kf.t - t) <= 0.05 && selectedId === track.id ? "active" : ""}`} style={{ left: `${kf.t / (duration || 1) * 100}%` }} title={`${kf.off ? "Fin de visibilidad" : "Editar keyframe"} · ${kf.t.toFixed(2)} s`} aria-label={`${kf.off ? "Seleccionar fin de visibilidad" : "Editar keyframe"} de ${classFor(track.classId)?.name || "objeto"} en ${kf.t.toFixed(2)} segundos`} onClick={() => selectKeyframe(track, kf)} onContextMenu={(event) => { event.preventDefault(); openKeyframeMenu(track, kf, event.clientX, event.clientY - 8); }} disabled={busy} />)}
               </div>
             </div>)}
             {!tracks.length && <p className="timeline-empty">Dibuja sobre el video para crear la primera pista.</p>}
@@ -437,6 +500,13 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
       <span />
       <button className="tool-confirm" title="Finalizar y crear job" disabled={busy || !times.length} onClick={() => void finishLabeling()}><Check size={20} /></button>
     </aside>
+    {keyframeMenu && <section className="keyframe-menu" role="dialog" aria-label="Gestionar keyframe" style={{ left: keyframeMenu.x, top: keyframeMenu.y }} onClick={(event) => event.stopPropagation()}>
+      <button type="button" className="icon-button keyframe-menu-close" aria-label="Cerrar" onClick={() => setKeyframeMenu(undefined)}><X size={14} /></button>
+      <strong>Gestionar keyframe</strong>
+      <label>Tiempo en segundos<input autoFocus type="number" min={0} max={duration} step={0.01} value={keyframeMenu.time} onChange={(event) => setKeyframeMenu({ ...keyframeMenu, time: event.target.value, error: "" })} onKeyDown={(event) => { if (event.key === "Enter") retimeKeyframe(); if (event.key === "Escape") setKeyframeMenu(undefined); }} /></label>
+      {keyframeMenu.error && <p className="keyframe-menu-error">{keyframeMenu.error}</p>}
+      <div><button type="button" className="primary" onClick={retimeKeyframe}>Guardar tiempo</button><button type="button" className="danger-button" onClick={deleteKeyframe}><Trash2 size={14} /> Eliminar</button></div>
+    </section>}
     <canvas ref={canvasRef} hidden />
   </div>;
 
