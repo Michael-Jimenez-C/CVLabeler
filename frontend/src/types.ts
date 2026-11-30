@@ -61,6 +61,7 @@ export interface Project {
   name: string;
   project_type: string;
   classes: LabelClass[];
+  class_counts: Record<string, number>;
   image_count: number;
   annotated_count: number;
   thumbnail_task_id: string | null;

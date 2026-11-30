@@ -71,6 +71,16 @@ class ProjectInput(BaseModel):
     classes: list[str] = Field(min_length=1, max_length=30)
 
 
+class ClassInput(BaseModel):
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=50)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class ClassesUpdateInput(BaseModel):
+    classes: list[ClassInput] = Field(min_length=1, max_length=30)
+
+
 class JobInput(BaseModel):
     tag: str = Field(min_length=1, max_length=100)
 

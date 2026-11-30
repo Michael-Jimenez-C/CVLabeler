@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Download, FolderKanban, History, Images, Plus, Terminal, Trash2, X } from "lucide-react";
+import { Copy, Download, FolderKanban, History, Images, Plus, Tags, Terminal, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
@@ -46,7 +46,7 @@ export default function Versions({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Versions</h1></div><button className="primary" onClick={() => setCreating(true)} disabled={!datasetImages}><Plus size={17} /> Crear versión</button></header>
-    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button className="active"><History size={16} /> Versiones</button></div>
+    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button><button className="active"><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
     {!versions.length && <div className="empty-column versions-empty"><History size={28} /><p>No hay versiones todavía. Crea una con las imágenes en estado dataset.</p></div>}
     {!!versions.length && <div className="versions-layout">

@@ -8,6 +8,7 @@ import Projects from "./pages/Projects";
 import ProjectBoard from "./pages/ProjectBoard";
 import Upload from "./pages/Upload";
 import Versions from "./pages/Versions";
+import Classes from "./pages/Classes";
 import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
 import Resources from "./pages/Resources";
@@ -47,6 +48,7 @@ export default function App() {
 
   const projectMatch = path.match(/^\/projects\/(\d+)$/);
   const versionsMatch = path.match(/^\/projects\/(\d+)\/versions$/);
+  const classesMatch = path.match(/^\/projects\/(\d+)\/classes$/);
   const uploadMatch = path.match(/^\/projects\/(\d+)\/upload$/);
   const jobMatch = path.match(/^\/jobs\/(\d+)$/);
   const taskMatch = path.match(/^\/tasks\/([\w-]+)$/);
@@ -57,6 +59,7 @@ export default function App() {
   if (path === "/account") return <Account {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
+  if (classesMatch) return <Classes {...common} projectId={Number(classesMatch[1])} />;
   if (uploadMatch) return <Upload {...common} projectId={Number(uploadMatch[1])} />;
   if (jobMatch) return <JobGrid {...common} jobId={Number(jobMatch[1])} />;
   if (taskMatch) return <Annotator taskId={taskMatch[1]} navigate={navigate} />;

@@ -30,6 +30,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `GET /api/projects` | Lista proyectos visibles con progreso |
 | `POST /api/projects` | Crea proyecto, clases y job inicial; solo admins |
 | `GET /api/projects/{project_id}` | Detalle del proyecto y sus jobs |
+| `PATCH /api/projects/{project_id}/classes` | Edita las clases del proyecto (renombrar, recolorear, añadir, eliminar); solo admins |
 | `DELETE /api/projects/{project_id}` | Elimina proyecto, jobs y tareas; conserva recursos/imágenes; solo admins |
 | `POST /api/projects/{project_id}/versions` | Crea una versión: congela anotaciones y splits de las tasks en dataset, genera el archivo y lo sube a S3 |
 | `GET /api/projects/{project_id}/versions` | Lista las versiones del proyecto con conteos por split |
@@ -66,6 +67,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - `DELETE /api/account` exige `confirmation=ELIMINAR`. Borra por completo los workspaces donde el usuario es la única persona y sus archivos S3, reutilizando la misma operación del borrado de Organización. En workspaces compartidos elimina solo su membresía, quita sus asignaciones y elimina las invitaciones que creó; responde 409 si es la única admin de un workspace con otras personas. La fila de usuario se anonimiza y queda sin hash de contraseña válido para preservar referencias de versiones sin datos personales; `current_user` rechaza ese estado, por lo que ninguna sesión anterior conserva acceso. La sesión actual se limpia y el correo original vuelve a quedar disponible.
 - Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige al menos una clase y crea el job `Lote inicial` sin asignar.
+- Las clases se editan en la vista "Clases" del proyecto (`/projects/{id}/classes`, `PATCH /api/projects/{id}/classes`, solo admins) con la lista completa deseada: las entradas con `id` existente se renombran/recolorean sin tocar las anotaciones (que solo guardan `class_id`); las entradas sin `id` reciben el siguiente id libre y los ids eliminados nunca se reutilizan, para no remapear anotaciones ni versiones ya congeladas. No se puede eliminar una clase con anotaciones en el proyecto (422), ni repetir nombres. `project_dict` incluye `class_counts` con el número de anotaciones por clase.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
 - Solo se pueden subir imágenes a jobs `unassigned` o `in_progress`: el backend rechaza la subida con 409 si el job está en `review` o `dataset`, y el frontend oculta los botones de subida en esos estados.
 - El menú "Subir datos" del sidebar (`/projects/{id}/upload`, página `Upload.tsx`) crea un job nuevo con nombre e imágenes (`createJobWithImages` en `api.ts`, que sube en lotes de 100 por el límite del endpoint) y navega al job creado; admite arrastrar y soltar.

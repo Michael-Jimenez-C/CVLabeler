@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Clock3, FolderOpen, History, MoreHorizontal, Pencil, Plus, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
+import { Check, ChevronDown, Clock3, FolderOpen, History, MoreHorizontal, Pencil, Plus, Tags, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
 import { api } from "../api";
 import type { Job, JobStatus, ProjectDetail, User } from "../types";
 import { JOB_TRANSITIONS } from "../types";
@@ -117,7 +117,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
-    <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
+    <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-board">
       {columns.map((column) => {

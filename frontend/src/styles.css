@@ -392,6 +392,22 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .menu-separator { height: 1px; margin: 5px; background: #394e6b; }
 .job-upload { border-radius: 0 0 8px 8px; overflow: hidden; }
 .assignment-modal { position: relative; }
+.classes-content { padding: 4px 28px 28px; }
+.classes-note { margin: 15px 0 0; color: #7996b7; font-size: 11px; }
+.classes-table { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.classes-head, .classes-row { display: grid; grid-template-columns: 32px 1fr 80px 28px; gap: 10px; align-items: center; }
+.classes-head { padding: 0 6px; color: #59799e; font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; }
+.classes-row { padding: 5px 6px; border: 1px solid transparent; border-radius: 8px; }
+.classes-row:hover { border-color: #2d3a4d; background: #1b2531; }
+.classes-row input[type="color"] { width: 24px; height: 24px; padding: 0; border: 1px solid #394e6b; border-radius: 6px; background: none; cursor: pointer; justify-self: center; }
+.classes-row input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+.classes-row input[type="color"]::-webkit-color-swatch { border: none; border-radius: 4px; }
+.classes-row input:not([type="color"]) { height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #dce7f3; font-size: 12px; }
+.classes-row:hover input:not([type="color"]), .classes-row input:not([type="color"]):focus { border-color: #394e6b; background: #101823; }
+.classes-row input:not([type="color"]):focus { outline: none; border-color: #a78bfa; }
+.classes-row .count-badge { justify-self: start; padding: 3px 8px; font-size: 9px; }
+.classes-row .icon-button { justify-self: center; }
+.classes-add { align-self: flex-start; margin-top: 6px; display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .modal-close { position: absolute; top: 16px; right: 16px; }
 .assignment-options { display: grid; gap: 10px; margin: 24px 0 8px; }
 .assignment-options > button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 15px; border: 1px solid #394e6b; border-radius: 9px; background: #1e2633; text-align: left; }

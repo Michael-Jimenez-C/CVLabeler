@@ -39,7 +39,7 @@ from cvlabeler.infrastructure.database import (
     engine,
     ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
+from cvlabeler.presentation.schemas import AnnotationsInput, ClassesUpdateInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
 from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -237,6 +237,40 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
     return project
 
 
+def update_project_classes(db: Session, project: Project, data: ClassesUpdateInput) -> list[dict]:
+    existing = {item["id"]: item for item in project.project_metadata.get("classes", [])}
+    used: dict[int, int] = {}
+    for task in db.scalars(select(Task).where(Task.project_id == project.id)):
+        for annotation in (task.data or {}).get("annotations", []):
+            class_id = annotation.get("class_id")
+            used[class_id] = used.get(class_id, 0) + 1
+    classes = []
+    next_id = max(existing, default=-1) + 1
+    names = set()
+    for item in data.classes:
+        name = item.name.strip()
+        if not name:
+            raise ValueError("El nombre de la clase no puede estar vacío")
+        if name.lower() in names:
+            raise ValueError(f"La clase «{name}» está duplicada")
+        names.add(name.lower())
+        if item.id is not None:
+            current = existing.get(item.id)
+            if current is None:
+                raise ValueError("La clase no pertenece al proyecto")
+            classes.append({**current, "name": name, "color": item.color or current["color"]})
+        else:
+            classes.append({"id": next_id, "name": name, "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)]})
+            next_id += 1
+    removed = set(existing) - {item["id"] for item in classes}
+    blocking = [existing[class_id]["name"] for class_id in sorted(removed) if used.get(class_id)]
+    if blocking:
+        raise ValueError(f"No puedes eliminar clases con anotaciones: {', '.join(blocking)}")
+    project.project_metadata = {**project.project_metadata, "classes": classes}
+    db.commit()
+    return classes
+
+
 def planned_splits(tasks: list[Task], proportions: SplitProportionsInput) -> dict[str, str]:
     shuffled = list(tasks)
     shuffle(shuffled)
@@ -320,11 +354,17 @@ def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
 
 def project_dict(db: Session, project: Project) -> dict:
     tasks = list(db.scalars(select(Task).where(Task.project_id == project.id)))
+    class_counts: dict[int, int] = {}
+    for task in tasks:
+        for annotation in (task.data or {}).get("annotations", []):
+            class_id = annotation.get("class_id")
+            class_counts[class_id] = class_counts.get(class_id, 0) + 1
     return {
         "id": project.id,
         "name": project.name,
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "classes": project.project_metadata.get("classes", []),
+        "class_counts": class_counts,
         "image_count": len(tasks),
         "annotated_count": sum(task.done for task in tasks),
         "thumbnail_task_id": tasks[0].id if tasks else None,

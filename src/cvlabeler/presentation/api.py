@@ -26,6 +26,7 @@ from cvlabeler.application.service import (
     sanitize_image,
     save_annotations,
     task_dict,
+    update_project_classes,
     version_dict,
 )
 from cvlabeler.config import ALLOW_NEW_USERS
@@ -37,6 +38,7 @@ from cvlabeler.presentation.schemas import (
     AccountUpdateInput,
     AnnotationsInput,
     AssignmentInput,
+    ClassesUpdateInput,
     JobInput,
     JobMergeInput,
     JobStatusInput,
@@ -475,6 +477,18 @@ async def get_project(project_id: int, db: Session = Depends(get_db), user: User
     def work():
         project = user_project(db, user, project_id, workspace_id)
         return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
+    return await to_thread(work)
+
+
+@router.patch("/projects/{project_id}/classes")
+async def update_classes(project_id: int, data: ClassesUpdateInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        try:
+            return {"classes": update_project_classes(db, project, data)}
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
     return await to_thread(work)
 
 
