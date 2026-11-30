@@ -118,7 +118,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
       <SplitSlider proportions={proportions} disabled={busy} onBoundary={(handle, value) => setProportions((current) => applyBoundary(current, handle, value))} />
     </>}
     <div className="export-fields">
-      <label><span>Formato</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}><option value="coco">COCO (annotations.json)</option></select></label>
+      <label><span>Formato</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}><option value="coco">COCO (annotations.json)</option><option value="raw">Raw (annotations.json)</option></select></label>
       <label><span>Compresión</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (.zip)</option><option value="tgz">TAR.GZ (.tar.gz)</option></select></label>
     </div>
     {error && <div className="error-message">{error}</div>}
@@ -159,7 +159,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="download-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     {!showCode ? <>
       <span className="eyebrow">v{version.number} · {version.export_format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
-      <p>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</p>
+      <p>{version.export_format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones tal como se guardaron (coordenadas normalizadas), sin conversión a píxeles.</> : <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</>}</p>
       <div className="download-options">
         <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
         <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>

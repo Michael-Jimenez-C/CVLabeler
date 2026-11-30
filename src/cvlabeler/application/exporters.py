@@ -139,10 +139,18 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     return {"annotations.json": json.dumps({"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
 
 
+def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
+    images = [{"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)]
+    annotations = [{"id": index, "image_id": index, "data": data_by_task.get(entry["task_id"], {})} for index, entry in enumerate(entries, start=1)]
+    categories = [{"id": klass["id"], "name": klass["name"]} for klass in project.project_metadata.get("classes", [])]
+    return {"annotations.json": json.dumps({"info": {"description": project.name, "format": "raw"}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
+
+
 # Para agregar un formato nuevo (p. ej. YOLO): escribir una función que reciba
 # (project, entries, data_by_task) y devuelva {ruta_en_el_archivo: contenido}.
 EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], dict[str, str]]] = {
     "coco": coco_files,
+    "raw": raw_files,
 }
 COMPRESSIONS = {"zip": "zip", "tgz": "tar.gz"}
 
