@@ -121,6 +121,7 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
   const times = useMemo(() => sampleTimes(duration, mode, amount, fps), [duration, mode, amount, fps]);
   const selected = tracks.find((track) => track.id === selectedId);
   const selectedShape = selected ? shapeAt(selected, t) : null;
+  const editingKeyframe = selected?.keyframes.some((kf) => Math.abs(kf.t - t) <= 0.05) ?? false;
   const keyframeCount = tracks.reduce((sum, track) => sum + track.keyframes.filter((kf) => !kf.off).length, 0);
   const classFor = (id: number) => classes.find((item) => item.id === id);
 
@@ -182,6 +183,12 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
     if (video.paused) void video.play(); else video.pause();
   };
   const seek = (value: number) => { if (videoRef.current) videoRef.current.currentTime = value; setT(value); };
+  const selectKeyframe = (track: Track, keyframe: Keyframe) => {
+    videoRef.current?.pause();
+    setSelectedId(track.id);
+    switchTool("select");
+    seek(keyframe.t);
+  };
   const assignClass = (classId: number) => {
     setDefaultClassId(classId);
     if (selected) setTracks(tracks.map((track) => track.id === selected.id ? { ...track, classId } : track));
@@ -369,12 +376,12 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
       </div>
       <div className="annotation-list"><span className="eyebrow">OBJETOS</span>
         {tracks.map((track, index) => { const cls = classFor(track.classId); const alive = track.keyframes.filter((kf) => !kf.off).length; return <button key={track.id} className={selectedId === track.id ? "selected" : ""} onClick={() => { setSelectedId(track.id); switchTool("select"); }}>{track.shape === "polygon" ? <Pentagon size={14} style={{ color: cls?.color }} /> : <Square size={14} style={{ color: cls?.color }} />}<span>{cls?.name || "Objeto"} {index + 1} · {alive} kf</span>{selectedId === track.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeTrack(track.id); }} />}</button>; })}
-        {!tracks.length && <p>Dibuja una caja o un polígono sobre el video para crear un objeto; mueve la línea de tiempo y corrige con nuevos keyframes.</p>}
+        {!tracks.length && <p>Dibuja una caja o un polígono sobre el video para crear un objeto; selecciona sus keyframes en la pista para corregirlos.</p>}
       </div>
       <div className="shortcut-help"><span><kbd>B</kbd> Caja</span><span><kbd>P</kbd> Polígono</span><span><kbd>V</kbd> Seleccionar</span><span><kbd>Espacio</kbd> Play/Pausa</span><span><kbd>Supr</kbd> Eliminar desde aquí</span></div>
     </aside>
     <main className={`annotation-stage tool-${tool}`}>
-      <div className="canvas-scroll"><div className="canvas-document video-document" ref={stageRef} style={{ width: `min(100%, calc((100vh - 200px) * ${aspect}))` }} onPointerDown={onStageDown} onPointerMove={onStageMove} onPointerUp={onStageUp} onPointerCancel={onStageUp} onPointerLeave={() => { if (!moving.current && !resizing.current && !vertexEdit.current) setPolyCursor(undefined); }}>
+      <div className="canvas-scroll"><div className="canvas-document video-document" ref={stageRef} style={{ width: `min(100%, calc((100vh - 280px) * ${aspect}))` }} onPointerDown={onStageDown} onPointerMove={onStageMove} onPointerUp={onStageUp} onPointerCancel={onStageUp} onPointerLeave={() => { if (!moving.current && !resizing.current && !vertexEdit.current) setPolyCursor(undefined); }}>
         <video {...videoProps} />
         <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
           {tracks.map((track) => {
@@ -402,13 +409,24 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
       {tool === "polygon" && <div className="polygon-hint">{polyDraft.length >= 3 ? "Pulsa el primer vértice para cerrar el polígono" : "Haz clic en el video para agregar vértices"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       <div className="video-timeline">
-        <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)">{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-        <div className="timeline-wrap">
-          <input type="range" min={0} max={duration} step={0.01} value={t} onChange={(event) => seek(Number(event.target.value))} disabled={busy} />
-          <div className="timeline-ticks">{selected?.keyframes.map((kf) => <i key={kf.t} className={kf.off ? "off" : ""} style={{ left: `${kf.t / duration * 100}%` }} />)}</div>
+        <div className="timeline-toolbar">
+          <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)" aria-label={playing ? "Pausar" : "Reproducir"}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
+          <span className="sampling-count">{t.toFixed(2)}s / {duration.toFixed(2)}s</span>
+          {selected && <span className={`keyframe-mode ${editingKeyframe ? "editing" : ""}`}>{editingKeyframe ? "Editando keyframe" : "Al editar se creará un keyframe"}</span>}
+          {sampling(true)}
         </div>
-        <span className="sampling-count">{t.toFixed(1)}s / {duration.toFixed(1)}s</span>
-        {sampling(true)}
+        <div className="timeline-editor">
+          <div className="timeline-scrubber"><span>Keyframes</span><div className="timeline-wrap"><input aria-label="Posición del video" type="range" min={0} max={duration} step={0.01} value={t} onChange={(event) => seek(Number(event.target.value))} disabled={busy} /></div></div>
+          <div className="timeline-tracks">
+            {tracks.map((track, index) => <div className={`timeline-track ${selectedId === track.id ? "selected" : ""}`} key={track.id}>
+              <button type="button" className="timeline-track-name" onClick={() => { setSelectedId(track.id); switchTool("select"); }}><i style={{ background: classFor(track.classId)?.color }} /><span>{classFor(track.classId)?.name || "Objeto"} {index + 1}</span></button>
+              <div className="timeline-lane">
+                {track.keyframes.map((kf) => <button type="button" key={kf.t} className={`timeline-keyframe ${kf.off ? "off" : ""} ${Math.abs(kf.t - t) <= 0.05 && selectedId === track.id ? "active" : ""}`} style={{ left: `${kf.t / (duration || 1) * 100}%` }} title={`${kf.off ? "Fin de visibilidad" : "Editar keyframe"} · ${kf.t.toFixed(2)} s`} aria-label={`${kf.off ? "Seleccionar fin de visibilidad" : "Editar keyframe"} de ${classFor(track.classId)?.name || "objeto"} en ${kf.t.toFixed(2)} segundos`} onClick={() => selectKeyframe(track, kf)} disabled={busy} />)}
+              </div>
+            </div>)}
+            {!tracks.length && <p className="timeline-empty">Dibuja sobre el video para crear la primera pista.</p>}
+          </div>
+        </div>
       </div>
     </main>
     <aside className="tool-rail">
