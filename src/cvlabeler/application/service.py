@@ -239,8 +239,9 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
 
 def update_project_classes(db: Session, project: Project, data: ClassesUpdateInput) -> list[dict]:
     existing = {item["id"]: item for item in project.project_metadata.get("classes", [])}
+    tasks = list(db.scalars(select(Task).where(Task.project_id == project.id)))
     used: dict[int, int] = {}
-    for task in db.scalars(select(Task).where(Task.project_id == project.id)):
+    for task in tasks:
         for annotation in (task.data or {}).get("annotations", []):
             class_id = annotation.get("class_id")
             used[class_id] = used.get(class_id, 0) + 1
@@ -262,10 +263,36 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
         else:
             classes.append({"id": next_id, "name": name, "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)]})
             next_id += 1
-    removed = set(existing) - {item["id"] for item in classes}
-    blocking = [existing[class_id]["name"] for class_id in sorted(removed) if used.get(class_id)]
+    retained = {item["id"] for item in classes}
+    removed = set(existing) - retained
+    merge_sources = set(data.merges)
+    delete_sources = set(data.delete_annotations)
+    if not merge_sources.issubset(removed) or not delete_sources.issubset(removed):
+        raise ValueError("Solo puedes fusionar o borrar anotaciones de clases eliminadas")
+    if merge_sources & delete_sources:
+        raise ValueError("Una clase no se puede fusionar y borrar al mismo tiempo")
+    if any(target not in retained for target in data.merges.values()):
+        raise ValueError("La clase destino debe permanecer en el proyecto")
+    blocking = [existing[class_id]["name"] for class_id in sorted(removed) if used.get(class_id) and class_id not in merge_sources | delete_sources]
     if blocking:
         raise ValueError(f"No puedes eliminar clases con anotaciones: {', '.join(blocking)}")
+    for task in tasks:
+        annotations = (task.data or {}).get("annotations", [])
+        updated = []
+        changed = False
+        for annotation in annotations:
+            class_id = annotation.get("class_id")
+            if class_id in delete_sources:
+                changed = True
+                continue
+            if class_id in data.merges:
+                annotation = {**annotation, "class_id": data.merges[class_id]}
+                changed = True
+            updated.append(annotation)
+        if changed:
+            task.data = {**(task.data or {}), "annotations": updated}
+            if not updated:
+                task.done = False
     project.project_metadata = {**project.project_metadata, "classes": classes}
     db.commit()
     return classes

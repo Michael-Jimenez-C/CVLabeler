@@ -130,9 +130,10 @@ COMPRESSIONS = {"zip": "zip", "tgz": "tar.gz"}
 def make_thumbnail(data: bytes) -> bytes | None:
     try:
         with Image.open(io.BytesIO(data)) as image:
-            image.convert("RGB").thumbnail((THUMB_SIZE, THUMB_SIZE))
+            converted = image.convert("RGB")
+            converted.thumbnail((THUMB_SIZE, THUMB_SIZE))
             output = io.BytesIO()
-            image.save(output, "JPEG", quality=80)
+            converted.save(output, "JPEG", quality=80)
             return output.getvalue()
     except Exception:
         return None

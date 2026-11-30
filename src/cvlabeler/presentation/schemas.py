@@ -79,6 +79,8 @@ class ClassInput(BaseModel):
 
 class ClassesUpdateInput(BaseModel):
     classes: list[ClassInput] = Field(min_length=1, max_length=30)
+    merges: dict[int, int] = Field(default_factory=dict, max_length=29)
+    delete_annotations: list[int] = Field(default_factory=list, max_length=29)
 
 
 class JobInput(BaseModel):

@@ -10,7 +10,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/account` | `Account` |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
-| `/projects/{id}/classes` | `Classes` (edición de las clases del proyecto) |
+| `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
 | `/projects/{id}/upload` | `Upload` |
 | `/jobs/{id}` | `JobGrid` |
