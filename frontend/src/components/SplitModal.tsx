@@ -2,7 +2,7 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { api } from "../api";
 import type { Job, SplitProportions } from "../types";
-import SplitSlider, { applyBoundary, SplitLabels } from "./SplitSlider";
+import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "./SplitSlider";
 
 interface Props {
   jobs: Job[];
@@ -39,7 +39,7 @@ export default function SplitModal({ jobs, target, onClose, onDone }: Props) {
   };
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="split-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button><span className="eyebrow">DISTRIBUCIÓN · {imageCount} IMÁGENES</span><h2 id="split-title">Divide el dataset</h2><p>{keep ? "Se conservará el reparto train/valid/test actual de estas imágenes." : <>{target === "review" ? "Al enviar a revisión" : "Al aprobar para dataset"}, arrastra los controles para ajustar el reparto entre train, valid y test.{jobs.length > 1 ? ` Se aplicará la misma proporción a los ${jobs.length} jobs.` : ""}</>}</p>
-    {canKeep && <label className="keep-splits-option"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} disabled={busy} /><span><strong>Dejar splits actuales</strong><small>Conserva el reparto train/valid/test ya asignado a estas imágenes.</small></span></label>}
+    {canKeep && <SplitModeSelector keep={keep} disabled={busy} onChange={setKeep} />}
     {!keep && <>
       <SplitLabels proportions={proportions} imageCount={imageCount} />
       <SplitSlider proportions={proportions} disabled={busy} onBoundary={(handle, value) => setProportions((current) => applyBoundary(current, handle, value))} />

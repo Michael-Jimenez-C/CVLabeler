@@ -28,6 +28,8 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 
 `Resources` muestra únicamente los recursos del workspace activo, en páginas de 100 obtenidas del backend. Permite filtrar por tipo de recurso, proyecto o recursos sin proyecto. La selección conserva los recursos elegidos al cambiar de página; “Seleccionar todo en esta página” agrega o quita solo los visibles y el contador incluye todas las páginas. El borrado individual o múltiple exige confirmación y solo elimina recursos sin tasks: si la selección incluye recursos anclados, el diálogo indica cuántos se conservarán.
 
+Los repartos train/valid/test usan `SplitModeSelector` para alternar entre conservar los splits actuales y definir unos nuevos; solo esta segunda opción despliega `SplitSlider`, cuyos dos límites se pueden arrastrar o ajustar con las flechas del teclado. El mismo comportamiento aplica al modal de transición de jobs y al de creación de versiones.
+
 ## Editor de bounding boxes y polígonos
 
 `Annotator.tsx` concentra el estado y las interacciones del editor:

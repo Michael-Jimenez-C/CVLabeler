@@ -494,11 +494,13 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .split-slider-handle { position: absolute; top: 50%; width: 16px; height: 16px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: #0d1420; transform: translate(-50%, -50%); cursor: ew-resize; touch-action: none; }
 .split-slider-handle:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
 .split-modal .distribution-note { align-items: flex-start; }
-.keep-splits-option { display: flex; align-items: center; gap: 10px; padding: 10px; margin: 20px 0; border: 1px solid #32435a; border-radius: 8px; cursor: pointer; }
-.keep-splits-option input { width: 15px; height: 15px; margin: 0; accent-color: #8b5cf6; }
-.keep-splits-option strong, .keep-splits-option small { display: block; }
-.keep-splits-option strong { font-size: 11px; }
-.keep-splits-option small { margin-top: 3px; color: #7996b7; font-size: 9px; }
+.split-mode-selector { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 20px 0; }
+.split-mode-selector button { padding: 12px; border: 1px solid #32435a; border-radius: 8px; background: #1e2633; color: #a8bbd1; text-align: left; }
+.split-mode-selector button:hover:not(:disabled) { border-color: #8b5cf6; }
+.split-mode-selector button.selected { border-color: #8b5cf6; background: #8b5cf612; color: #c4b5fd; }
+.split-mode-selector strong, .split-mode-selector small { display: block; }
+.split-mode-selector strong { font-size: 11px; }
+.split-mode-selector small { margin-top: 5px; color: #7996b7; font-size: 9px; }
 .split-modal .error-message { margin-top: 12px; }
 .export-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 20px 0 13px; }
 .export-fields label { margin: 0; }

@@ -3,7 +3,7 @@ import { Copy, Download, FolderKanban, History, Images, Plus, Tags, Terminal, Tr
 import { api } from "../api";
 import type { DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
-import SplitSlider, { applyBoundary, SplitLabels } from "../components/SplitSlider";
+import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
@@ -111,7 +111,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     <p>Congela las imágenes en estado dataset con sus anotaciones y un reparto train/valid/test en un archivo descargable.</p>
     <label className="version-name-field"><span>Nombre de la versión</span><input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} disabled={busy} /></label>
     <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{classesCount}</strong> · Sin anotar: <strong>{unannotated}</strong></span></div>
-    {canKeep && <label className="keep-splits-option"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} disabled={busy} /><span><strong>Dejar splits actuales</strong><small>Usa el reparto ya asignado a estas imágenes.</small></span></label>}
+    {canKeep && <SplitModeSelector keep={keep} disabled={busy} onChange={setKeep} />}
     {!keep && <>
       <h3 className="version-section-title">Train/Test split</h3>
       <SplitLabels proportions={proportions} imageCount={imageCount} />
