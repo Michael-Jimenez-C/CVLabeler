@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ImagePlus, Upload } from "lucide-react";
 import { api } from "../api";
-import type { JobDetail, JobStatus } from "../types";
+import type { Annotation, JobDetail, JobStatus } from "../types";
 import { JOB_TRANSITIONS } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { jobId: number; navigate: (path: string) => void; onLogout: () => void }
+
+function AnnotationOverlay({ annotations }: { annotations: Annotation[] }) {
+  return <svg viewBox="0 0 1 1" preserveAspectRatio="none">{annotations.filter((annotation) => annotation.type !== "classification").map((annotation) => annotation.type === "polygon"
+    ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} />
+    : <g key={annotation.id}><rect x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />{annotation.type === "keypoints" && <><polyline points={annotation.keypoints.map((point) => `${point.x},${point.y}`).join(" ")} />{annotation.keypoints.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={0.008} />)}</>}</g>)}
+  </svg>;
+}
 
 export default function JobGrid({ jobId, navigate }: Props) {
   const [job, setJob] = useState<JobDetail>();
@@ -58,7 +65,7 @@ export default function JobGrid({ jobId, navigate }: Props) {
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
       <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Sin etiquetar</button><button className={filter === "done" ? "active" : ""} onClick={() => setFilter("done")}>Etiquetadas</button></div>
-        {tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><svg viewBox="0 0 1 1" preserveAspectRatio="none">{task.annotations.map((annotation) => annotation.type === "polygon" ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} /> : <rect key={annotation.id} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />)}</svg>{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
+        {tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{job?.project.project_type_id === 4 ? task.caption || "Sin descripción" : job?.project.project_type_id === 2 ? job.project.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
       </section>
     </div>
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />

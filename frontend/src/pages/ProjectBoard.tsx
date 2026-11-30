@@ -117,7 +117,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
-    <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
+    <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-board">
       {columns.map((column) => {

@@ -29,6 +29,7 @@ export interface LabelClass {
   id: number;
   name: string;
   color: string;
+  keypoints?: string[];
 }
 
 export interface Point {
@@ -54,12 +55,24 @@ export interface PolygonAnnotation extends AnnotationBase {
   points: Point[];
 }
 
-export type Annotation = BoxAnnotation | PolygonAnnotation;
+export interface KeypointAnnotation extends Omit<BoxAnnotation, "type"> {
+  type: "keypoints";
+  keypoints: Point[];
+}
+
+export interface ClassificationAnnotation extends AnnotationBase {
+  type: "classification";
+}
+
+export type Annotation = BoxAnnotation | PolygonAnnotation | KeypointAnnotation | ClassificationAnnotation;
+
+export type ProjectTypeId = 1 | 2 | 3 | 4;
 
 export interface Project {
   id: number;
   name: string;
   project_type: string;
+  project_type_id: ProjectTypeId;
   classes: LabelClass[];
   class_counts: Record<string, number>;
   image_count: number;
@@ -130,6 +143,7 @@ export interface Task {
   done: boolean;
   split: DatasetSplit | null;
   annotations: Annotation[];
+  caption: string;
   image_url: string;
 }
 
@@ -143,6 +157,7 @@ export interface TaskDetail extends Task {
   job_id: number;
   job_status: JobStatus;
   project_id: number;
+  project_type_id: ProjectTypeId;
   classes: LabelClass[];
   task_ids: string[];
 }

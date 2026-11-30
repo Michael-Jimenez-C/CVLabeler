@@ -68,17 +68,19 @@ class AccountDeleteInput(BaseModel):
 class ProjectInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     project_type: ProjectType = ProjectType.BOUNDING_BOXES
-    classes: list[str] = Field(min_length=1, max_length=30)
+    classes: list[str] = Field(default_factory=list, max_length=30)
+    keypoints: list[str] | None = Field(default=None, max_length=50)
 
 
 class ClassInput(BaseModel):
     id: int | None = None
     name: str = Field(min_length=1, max_length=50)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    keypoints: list[str] | None = Field(default=None, max_length=50)
 
 
 class ClassesUpdateInput(BaseModel):
-    classes: list[ClassInput] = Field(min_length=1, max_length=30)
+    classes: list[ClassInput] = Field(max_length=30)
     merges: dict[int, int] = Field(default_factory=dict, max_length=29)
     delete_annotations: list[int] = Field(default_factory=list, max_length=29)
 
@@ -164,30 +166,44 @@ class PointInput(BaseModel):
 class AnnotationInput(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     class_id: int = Field(ge=0)
-    type: Literal["box", "polygon"] = "box"
+    type: Literal["box", "polygon", "keypoints", "classification"] = "box"
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
     width: float | None = Field(default=None, gt=0, le=1)
     height: float | None = Field(default=None, gt=0, le=1)
     points: list[PointInput] | None = Field(default=None, min_length=3, max_length=1000)
+    keypoints: list[PointInput] | None = Field(default=None, max_length=50)
 
     @model_validator(mode="after")
     def valid_shape(self):
+        dimensions = (self.x, self.y, self.width, self.height)
         if self.type == "polygon":
             if self.points is None:
                 raise ValueError("El polígono necesita al menos tres vértices")
-            if any(value is not None for value in (self.x, self.y, self.width, self.height)):
-                raise ValueError("El polígono no admite dimensiones de caja")
+            if any(value is not None for value in dimensions) or self.keypoints is not None:
+                raise ValueError("El polígono no admite dimensiones de caja ni keypoints")
+            return self
+        if self.type == "classification":
+            if any(value is not None for value in dimensions) or self.points is not None or self.keypoints is not None:
+                raise ValueError("La clasificación no admite coordenadas")
             return self
         if self.points is not None:
             raise ValueError("La caja no admite vértices de polígono")
-        if any(value is None for value in (self.x, self.y, self.width, self.height)):
+        if any(value is None for value in dimensions):
             raise ValueError("La caja necesita posición y dimensiones")
         if self.x + self.width > 1 or self.y + self.height > 1:
             raise ValueError("La anotación excede los límites de la imagen")
+        if self.type == "keypoints":
+            if self.keypoints is None:
+                raise ValueError("La anotación necesita una lista de keypoints")
+            if any(not (self.x <= point.x <= self.x + self.width and self.y <= point.y <= self.y + self.height) for point in self.keypoints):
+                raise ValueError("Los keypoints deben permanecer dentro de su caja")
+        elif self.keypoints is not None:
+            raise ValueError("La caja no admite keypoints")
         return self
 
 
 class AnnotationsInput(BaseModel):
     annotations: list[AnnotationInput] = Field(max_length=2000)
+    caption: str | None = Field(default=None, max_length=2000)
     done: bool

@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { LabelClass, ProjectDetail } from "../types";
 import { ProjectLayout } from "../components/Layout";
 
-interface Row { id?: number; name: string; color: string; count: number }
+interface Row { id?: number; name: string; color: string; keypoints: string; count: number }
 interface Removal { index: number; mode: "delete" | "merge" }
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -19,12 +19,12 @@ export default function Classes({ projectId, navigate }: Props) {
   const [targetId, setTargetId] = useState<number>();
   const load = () => api<ProjectDetail>(`/api/projects/${projectId}`).then((data) => {
     setProject(data);
-    setRows(data.classes.map((item: LabelClass) => ({ ...item, count: data.class_counts[item.id] || 0 })));
+    setRows(data.classes.map((item: LabelClass) => ({ ...item, keypoints: (item.keypoints || []).join(", "), count: data.class_counts[item.id] || 0 })));
   }).catch((reason) => setError(reason.message));
   useEffect(() => { void load(); }, [projectId]);
 
   const update = (index: number, patch: Partial<Row>) => setRows((items) => items?.map((item, i) => i === index ? { ...item, ...patch } : item));
-  const add = () => setRows((items) => items && [...items, { name: "", color: PALETTE[items.length % PALETTE.length], count: 0 }]);
+  const add = () => setRows((items) => items && [...items, { name: "", color: PALETTE[items.length % PALETTE.length], keypoints: items[0]?.keypoints || "lt, rt, rb, lb", count: 0 }]);
   const openRemoval = (index: number, mode: Removal["mode"]) => {
     const row = rows?.[index];
     if (!row) return;
@@ -44,7 +44,7 @@ export default function Classes({ projectId, navigate }: Props) {
       await api(`/api/projects/${projectId}/classes`, {
         method: "PATCH",
         body: JSON.stringify({
-          classes: keptRows.map(({ id, name, color }) => ({ id, name, color })),
+          classes: keptRows.map(({ id, name, color, keypoints }) => ({ id, name, color, keypoints: project?.project_type_id === 3 ? keypoints.split(",").map((item) => item.trim()).filter(Boolean) : undefined })),
           merges: source && action?.mode === "merge" ? { [source.id!]: targetId } : {},
           delete_annotations: source && action?.mode === "delete" ? [source.id] : [],
         }),
@@ -57,17 +57,19 @@ export default function Classes({ projectId, navigate }: Props) {
 
   const source = removal ? rows?.[removal.index] : undefined;
   const targets = rows?.filter((item) => item.id !== undefined && item.id !== source?.id) || [];
+  const isKeypoints = project?.project_type_id === 3;
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
-    <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Classes</h1></div><button className="primary" disabled={busy || !rows || !rows.length || rows.some((row) => !row.name.trim())} onClick={() => void save()}>{busy && !removal ? "Guardando…" : "Guardar clases"}</button></header>
+    <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Classes</h1></div><button className="primary" disabled={busy || !rows || !rows.length || rows.some((row) => !row.name.trim() || (isKeypoints && !row.keypoints.trim()))} onClick={() => void save()}>{busy && !removal ? "Guardando…" : "Guardar clases"}</button></header>
     <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button className="active"><Tags size={16} /> Clases</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button></div>
     <div className="classes-content">
       {error && !removal && <div className="error-message board-error">{error}</div>}
-      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
-      <div className="classes-table">
-        <div className="classes-head"><span>Color</span><span>Nombre</span><span>Anotaciones</span><span /><span /></div>
+      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints separados por comas; se conectan en ese orden. En clases con anotaciones solo puedes renombrarlos o reordenarlos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
+      <div className={`classes-table${isKeypoints ? " keypoint-classes" : ""}`}>
+        <div className="classes-head"><span>Color</span><span>Nombre</span>{isKeypoints && <span>Keypoints</span>}<span>Anotaciones</span><span /><span /></div>
         {(rows || []).map((row, index) => <div className="classes-row" key={row.id ?? `new-${index}`}>
           <input type="color" value={row.color} aria-label="Color de la clase" onChange={(event) => update(index, { color: event.target.value })} />
           <input value={row.name} placeholder="Nombre de la clase" maxLength={50} onChange={(event) => update(index, { name: event.target.value })} />
+          {isKeypoints && <input value={row.keypoints} aria-label={`Keypoints de ${row.name || "clase"}`} placeholder="lt, rt, rb, lb" onChange={(event) => update(index, { keypoints: event.target.value })} />}
           <span className="count-badge">{row.count}</span>
           <button type="button" className="icon-button" aria-label={`Fusionar ${row.name || "clase"}`} title="Fusionar con otra clase" disabled={busy || row.id === undefined || targets.length === 0} onClick={() => openRemoval(index, "merge")}><GitMerge size={15} /></button>
           <button type="button" className="icon-button" aria-label={`Eliminar ${row.name || "clase"}`} title="Eliminar clase" disabled={busy || (rows?.length === 1 && row.id !== undefined)} onClick={() => openRemoval(index, "delete")}><Trash2 size={15} /></button>

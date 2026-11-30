@@ -10,6 +10,7 @@ from typing import Callable, TypedDict
 
 from PIL import Image
 
+from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project
 
@@ -90,13 +91,26 @@ def image_dimensions(data: bytes) -> tuple[int, int]:
     raise ValueError("Formato de imagen no soportado")
 
 
-def coco_files(project: Project, entries: list[ImageEntry], annotations_by_task: dict[str, list[dict]]) -> dict[str, str]:
+def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
     images, annotations = [], []
     next_id = 1
+    project_type = ProjectType(project.project_type)
+    categories = [{"id": klass["id"], "name": klass["name"], "supercategory": "none"} for klass in project.project_metadata.get("classes", [])]
+    if project_type == ProjectType.KEYPOINTS:
+        for category, klass in zip(categories, project.project_metadata.get("classes", []), strict=True):
+            keypoint_names = klass.get("keypoints", [])
+            category["keypoints"] = keypoint_names
+            category["skeleton"] = [[index, index + 1] for index in range(1, len(keypoint_names))]
     for index, entry in enumerate(entries, start=1):
         images.append({"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]})
         width, height = entry["width"], entry["height"]
-        for annotation in annotations_by_task.get(entry["task_id"], []):
+        data = data_by_task.get(entry["task_id"], {})
+        if project_type == ProjectType.IMAGE_CAPTIONING:
+            if data.get("caption"):
+                annotations.append({"id": next_id, "image_id": index, "caption": data["caption"]})
+                next_id += 1
+            continue
+        for annotation in data.get("annotations", []):
             item = {
                 "id": next_id,
                 "image_id": index,
@@ -104,7 +118,11 @@ def coco_files(project: Project, entries: list[ImageEntry], annotations_by_task:
                 "iscrowd": 0,
             }
             next_id += 1
-            if annotation.get("type", "box") == "polygon":
+            shape_type = annotation.get("type", "box")
+            if shape_type == "classification":
+                annotations.append(item)
+                continue
+            if shape_type == "polygon":
                 flat = [coordinate for point in annotation["points"] for coordinate in (point["x"] * width, point["y"] * height)]
                 xs, ys = flat[0::2], flat[1::2]
                 item["segmentation"] = [flat]
@@ -114,14 +132,16 @@ def coco_files(project: Project, entries: list[ImageEntry], annotations_by_task:
                 box_width, box_height = annotation["width"] * width, annotation["height"] * height
                 item["bbox"] = [annotation["x"] * width, annotation["y"] * height, box_width, box_height]
                 item["area"] = box_width * box_height
+                if shape_type == "keypoints":
+                    item["keypoints"] = [coordinate for point in annotation["keypoints"] for coordinate in (point["x"] * width, point["y"] * height, 2)]
+                    item["num_keypoints"] = len(annotation["keypoints"])
             annotations.append(item)
-    categories = [{"id": klass["id"], "name": klass["name"], "supercategory": "none"} for klass in project.project_metadata.get("classes", [])]
     return {"annotations.json": json.dumps({"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
 
 
 # Para agregar un formato nuevo (p. ej. YOLO): escribir una función que reciba
-# (project, entries, annotations_by_task) y devuelva {ruta_en_el_archivo: contenido}.
-EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, list[dict]]], dict[str, str]]] = {
+# (project, entries, data_by_task) y devuelva {ruta_en_el_archivo: contenido}.
+EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], dict[str, str]]] = {
     "coco": coco_files,
 }
 COMPRESSIONS = {"zip": "zip", "tgz": "tar.gz"}
@@ -151,7 +171,7 @@ def build_export(project: Project, items: list[ExportItem], export_format: str, 
     entries: list[ImageEntry] = []
     skipped: list[str] = []
     thumbs: list[tuple[str, bytes]] = []
-    annotations_by_task = {item.task_id: item.data.get("annotations", []) for item in items}
+    data_by_task = {item.task_id: item.data for item in items}
     with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) if compression == "zip" else tarfile.open(tmp.name, "w:gz") as archive:
         def write(name: str, content: bytes | str) -> None:
             data = content.encode() if isinstance(content, str) else content
@@ -176,6 +196,6 @@ def build_export(project: Project, items: list[ExportItem], export_format: str, 
                 thumbnail = make_thumbnail(data)
                 if thumbnail:
                     thumbs.append((item.task_id, thumbnail))
-        for name, content in exporter(project, entries, annotations_by_task).items():
+        for name, content in exporter(project, entries, data_by_task).items():
             write(name, content)
     return Path(tmp.name), skipped, thumbs

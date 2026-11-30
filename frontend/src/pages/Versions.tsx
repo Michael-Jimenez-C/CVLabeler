@@ -46,7 +46,7 @@ export default function Versions({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Versions</h1></div><button className="primary" onClick={() => setCreating(true)} disabled={!datasetImages}><Plus size={17} /> Crear versión</button></header>
-    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button><button className="active"><History size={16} /> Versiones</button></div>
+    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button className="active"><History size={16} /> Versiones</button></div>
     {error && <div className="error-message board-error">{error}</div>}
     {!versions.length && <div className="empty-column versions-empty"><History size={28} /><p>No hay versiones todavía. Crea una con las imágenes en estado dataset.</p></div>}
     {!!versions.length && <div className="versions-layout">
@@ -159,7 +159,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="download-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     {!showCode ? <>
       <span className="eyebrow">v{version.number} · {version.export_format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
-      <p>Formato de imagen y anotaciones: <strong>COCO</strong> (annotations.json con cajas y polígonos en coordenadas absolutas).</p>
+      <p>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</p>
       <div className="download-options">
         <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
         <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>

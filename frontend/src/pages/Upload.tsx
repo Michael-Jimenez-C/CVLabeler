@@ -45,7 +45,7 @@ export default function Upload({ projectId, navigate }: Props) {
     }
   };
 
-  if (videoFile) return <VideoStep file={videoFile} classes={project?.classes || []} projectId={projectId} jobName={name.trim() || defaultName}
+  if (videoFile) return <VideoStep file={videoFile} classes={project?.classes || []} projectId={projectId} allowLabeling={project?.project_type_id === 1} jobName={name.trim() || defaultName}
     onFrames={(frames) => { setFiles([...files, ...frames]); setVideoFile(undefined); }}
     onJobCreated={(id) => navigate(`/jobs/${id}`)}
     onCancel={() => setVideoFile(undefined)} />;

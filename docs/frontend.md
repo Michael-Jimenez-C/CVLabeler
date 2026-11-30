@@ -30,12 +30,14 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 
 Los repartos train/valid/test usan `SplitModeSelector` para alternar entre conservar los splits actuales y definir unos nuevos; solo esta segunda opción despliega `SplitSlider`, cuyos dos límites se pueden arrastrar o ajustar con las flechas del teclado. El mismo comportamiento aplica al modal de transición de jobs y al de creación de versiones.
 
-## Editor de bounding boxes y polígonos
+## Editor de anotaciones
 
-`Annotator.tsx` concentra el estado y las interacciones del editor:
+`Annotator.tsx` concentra el estado y las interacciones de los cuatro tipos de proyecto. El modal de creación en `Projects.tsx` permite elegir Bounding boxes, Clasificación, Keypoints o Image captioning; keypoints solicita una plantilla inicial común y captioning omite las clases.
 
 - Dibujo de cajas mediante pointer events y captura del puntero; dibujo de polígonos agregando vértices con clics y cierre sobre el primer vértice.
-- Selección y movimiento de ambas formas; redimensionado de cajas por esquinas y bordes y edición de vértices individuales en polígonos.
+- En proyectos keypoints, cada clase define una plantilla de nombres desde la vista Clases. Dibujar la caja activa la colocación secuencial de puntos dentro de ella; se conectan en el orden de la plantilla, se pueden arrastrar individualmente y acompañan los movimientos/redimensionados de la caja. No se puede guardar ni cambiar de imagen con una plantilla incompleta. `K` activa los puntos.
+- Clasificación presenta las clases como opciones de selección única para toda la imagen; image captioning presenta un textarea de hasta 2000 caracteres. Ambos conservan autoguardado, navegación, atajo `Ctrl+S` y el flujo de revisión.
+- Selección y movimiento de formas espaciales; redimensionado de cajas por esquinas y bordes y edición de vértices individuales en polígonos.
 - Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
 - Zoom entre 50 % y 300 %.
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.

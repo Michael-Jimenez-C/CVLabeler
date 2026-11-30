@@ -70,13 +70,14 @@ interface Props {
   file: File;
   classes: LabelClass[];
   projectId: number;
+  allowLabeling: boolean;
   jobName: string;
   onFrames: (frames: File[]) => void;
   onJobCreated: (jobId: number) => void;
   onCancel: () => void;
 }
 
-export default function VideoStep({ file, classes, projectId, jobName, onFrames, onJobCreated, onCancel }: Props) {
+export default function VideoStep({ file, classes, projectId, allowLabeling, jobName, onFrames, onJobCreated, onCancel }: Props) {
   const [step, setStep] = useState<Step>("choose");
   const [tool, setTool] = useState<Tool>("draw");
   const [duration, setDuration] = useState(0);
@@ -520,10 +521,10 @@ export default function VideoStep({ file, classes, projectId, jobName, onFrames,
         <Scissors size={22} /><strong>Dividir en frames</strong>
         <small>Extrae imágenes cada N segundos o frames; pasan a la lista y se etiquetan como siempre.</small>
       </button>
-      <button className="video-option" onClick={() => setStep("label")}>
+      {allowLabeling && <button className="video-option" onClick={() => setStep("label")}>
         <Tags size={22} /><strong>Etiquetar video y dividir</strong>
         <small>Dibuja cajas o polígonos sobre el video con keyframes interpolados; cada frame queda anotado al crear el job.</small>
-      </button>
+      </button>}
     </div>}
     {step === "sample" && <>
       <video {...videoProps} controls className="video-preview" />

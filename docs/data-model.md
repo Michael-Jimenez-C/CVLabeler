@@ -23,17 +23,17 @@ La fuente de valores es `src/cvlabeler/domain.py`:
 
 | Enum | Valores |
 | --- | --- |
-| `ProjectType` | `1 = BOUNDING_BOXES`, `2 = CLASSIFICATION` |
+| `ProjectType` | `1 = BOUNDING_BOXES`, `2 = CLASSIFICATION`, `3 = KEYPOINTS`, `4 = IMAGE_CAPTIONING` |
 | `JobStatus` | `0 = UNASSIGNED`, `1 = IN_PROGRESS`, `2 = REVIEW`, `3 = DATASET` |
 | `ResourceType` | `1 = IMAGE` |
 
 Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initialize_database()` inserta nombre y descripción en las tablas de catálogo. Al cambiar un enum, sincroniza como mínimo el enum, nombres, descripciones de seed, tipos TypeScript, lógica de transiciones y comentarios de `database.sql`. No reutilices IDs numéricos ya publicados.
 
-`ProjectType.CLASSIFICATION` existe como valor de dominio, pero no implica que haya un editor de clasificación completo. `models` y `predictions` existen en el modelo relacional, pero no tienen un flujo HTTP completo. No documentes esas capacidades como terminadas.
+Los cuatro tipos de proyecto tienen editor. `CLASSIFICATION` asigna una clase por imagen, `KEYPOINTS` combina una caja con puntos definidos por clase e `IMAGE_CAPTIONING` guarda texto sin clases. `models` y `predictions` existen en el modelo relacional, pero no tienen un flujo HTTP completo. No documentes esas capacidades como terminadas.
 
 ## Formato de anotaciones
 
-`Task.data` admite cajas y polígonos en la misma lista:
+`Task.data` guarda una lista `annotations` para cajas, polígonos, keypoints y clasificación; image captioning añade `caption` y deja la lista vacía:
 
 ```json
 {
@@ -61,12 +61,15 @@ Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initia
 }
 ```
 
+- En keypoints, cada anotación usa `type: "keypoints"`, las mismas dimensiones de una caja y `keypoints: [{x, y}]`. La cantidad y el orden deben coincidir con `classes[].keypoints`; cada punto debe quedar dentro de la caja. Los puntos se conectan visualmente y en el skeleton COCO en el orden de la plantilla.
+- En clasificación, la lista contiene exactamente una anotación `{id, class_id, type: "classification"}` al marcar la imagen como terminada; no tiene coordenadas.
+- En image captioning no hay clases ni anotaciones espaciales: `Task.data` contiene `annotations: []` y `caption` (texto no vacío, hasta 2000 caracteres, cuando `done=true`).
 - Todas las coordenadas y dimensiones están normalizadas respecto al ancho/alto de la imagen, no en píxeles.
 - En las cajas, `x` e `y` representan la esquina superior izquierda. Las cajas guardadas antes de incorporar polígonos no tienen `type` y se siguen interpretando como `box`.
 - El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.
 - Cada polígono tiene entre 3 y 1000 vértices `{x, y}` normalizados y no incluye dimensiones de caja.
 - `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente. Las clases se gestionan como mapeo del proyecto (nombre y color editables sin tocar anotaciones); los ids de clase eliminados no se reutilizan. Una clase usada solo puede eliminarse fusionándola explícitamente con otra o autorizando el borrado de sus anotaciones; las versiones conservan sus propios datos.
-- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. Una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
+- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. En bounding boxes y keypoints, una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
 - El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
 
 ## Exportación JSON del timeline de video

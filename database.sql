@@ -116,11 +116,11 @@ CREATE TABLE IF NOT EXISTS version_items (
 );
 
 COMMENT ON TABLE workspace_invitations IS 'Invitaciones de un solo uso; solo se guarda el hash SHA-256 del token y caduca a los 7 días.';
-COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification. Valores definidos en cvlabeler.domain.ProjectType.';
+COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Image captioning. Valores definidos en cvlabeler.domain.ProjectType.';
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
-COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; las cajas usan x, y, width, height y los polígonos type=polygon con points, todo normalizado.';
+COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
 COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones, splits y el archivo generado en S3 (key) de las tasks en estado dataset.';
 COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';

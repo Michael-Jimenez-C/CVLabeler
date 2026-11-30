@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check } from "lucide-react";
+import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText } from "lucide-react";
 import { api } from "../api";
-import type { Project, User, Workspace } from "../types";
+import type { Project, ProjectTypeId, User, Workspace } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
 
@@ -119,21 +119,35 @@ function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete }: { project:
   </article>;
 }
 
+const PROJECT_TYPES: { id: ProjectTypeId; name: string; description: string; icon: typeof Square }[] = [
+  { id: 1, name: "Bounding boxes", description: "Cajas y polígonos", icon: Square },
+  { id: 2, name: "Clasificación", description: "Una clase por imagen", icon: Tags },
+  { id: 3, name: "Keypoints", description: "Cajas con puntos clave", icon: Crosshair },
+  { id: 4, name: "Image captioning", description: "Descripción de la imagen", icon: FileText },
+];
+
 function CreateProject({ onClose, onCreated }: { onClose: () => void; onCreated: (project: Project) => void }) {
   const [name, setName] = useState("");
+  const [projectType, setProjectType] = useState<ProjectTypeId>(1);
   const [classes, setClasses] = useState("");
+  const [keypoints, setKeypoints] = useState("lt, rt, rb, lb");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     try {
-      const project = await api<Project>("/api/projects", { method: "POST", body: JSON.stringify({ name, project_type: 1, classes: classes.split(",").map((item) => item.trim()).filter(Boolean) }) });
+      const project = await api<Project>("/api/projects", { method: "POST", body: JSON.stringify({
+        name,
+        project_type: projectType,
+        classes: projectType === 4 ? [] : classes.split(",").map((item) => item.trim()).filter(Boolean),
+        keypoints: projectType === 3 ? keypoints.split(",").map((item) => item.trim()).filter(Boolean) : undefined,
+      }) });
       onCreated(project);
     } catch (reason) {
       setError((reason as Error).message);
       setBusy(false);
     }
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal" onSubmit={submit}><span className="eyebrow">NUEVO PROYECTO</span><h2>¿Qué quieres detectar?</h2><p>Crea un proyecto de detección con bounding boxes.</p><label>Nombre del proyecto<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Control de calidad" required maxLength={100} /></label><label>Clases<input value={classes} onChange={(event) => setClasses(event.target.value)} placeholder="Grieta, Corrosión, Deformación" required /><small>Separa las clases con comas.</small></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Creando…" : "Crear proyecto"}</button></div></form></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal create-project-modal" onSubmit={submit}><span className="eyebrow">NUEVO PROYECTO</span><h2>¿Qué quieres etiquetar?</h2><p>Elige el tipo de anotación. No podrás cambiarlo después.</p><div className="project-type-options">{PROJECT_TYPES.map(({ id, name: typeName, description, icon: Icon }) => <button type="button" key={id} className={projectType === id ? "selected" : ""} aria-pressed={projectType === id} onClick={() => setProjectType(id)}><Icon size={20} /><span><strong>{typeName}</strong><small>{description}</small></span></button>)}</div><label>Nombre del proyecto<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Control de calidad" required maxLength={100} /></label>{projectType !== 4 && <label>Clases<input value={classes} onChange={(event) => setClasses(event.target.value)} placeholder="Grieta, Corrosión, Deformación" required /><small>Separa las clases con comas.</small></label>}{projectType === 3 && <label>Plantilla inicial de keypoints<input value={keypoints} onChange={(event) => setKeypoints(event.target.value)} placeholder="lt, rt, rb, lb" required /><small>Se aplicará a todas las clases iniciales. Podrás editarla por clase.</small></label>}{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Creando…" : "Crear proyecto"}</button></div></form></div>;
 }

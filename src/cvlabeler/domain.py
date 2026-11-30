@@ -4,6 +4,8 @@ from enum import IntEnum
 class ProjectType(IntEnum):
     BOUNDING_BOXES = 1
     CLASSIFICATION = 2
+    KEYPOINTS = 3
+    IMAGE_CAPTIONING = 4
 
 
 class JobStatus(IntEnum):
@@ -28,6 +30,8 @@ ALLOWED_JOB_TRANSITIONS = {
 PROJECT_TYPE_NAMES = {
     ProjectType.BOUNDING_BOXES: "Bounding boxes",
     ProjectType.CLASSIFICATION: "Classification",
+    ProjectType.KEYPOINTS: "Keypoints",
+    ProjectType.IMAGE_CAPTIONING: "Image captioning",
 }
 
 JOB_STATUS_NAMES = {

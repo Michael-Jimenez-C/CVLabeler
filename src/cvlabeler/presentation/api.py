@@ -542,7 +542,7 @@ async def get_version(version_id: int, db: Session = Depends(get_db), user: User
             {
                 "task_id": item.task_id,
                 "split": item.split,
-                "annotated": bool(item.data.get("annotations")),
+                "annotated": bool(item.data.get("annotations") or item.data.get("caption")),
                 "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
             }
             for item in version.items
@@ -921,6 +921,7 @@ async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Dep
             "job_id": task.labeling_job_id,
             "job_status": JOB_STATUS_NAMES[JobStatus(task.job.status)],
             "project_id": task.project_id,
+            "project_type_id": task.job.project.project_type,
             "classes": task.job.project.project_metadata.get("classes", []),
             "task_ids": [item.id for item in siblings],
         }

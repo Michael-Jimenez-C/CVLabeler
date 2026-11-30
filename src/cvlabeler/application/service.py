@@ -43,6 +43,7 @@ from cvlabeler.presentation.schemas import AnnotationsInput, ClassesUpdateInput,
 from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
+DEFAULT_KEYPOINTS = ["lt", "rt", "rb", "lb"]
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
@@ -74,8 +75,10 @@ def initialize_database() -> None:
     with Session(bind=engine) as db:
         descriptions = {
             ProjectTypeRecord: {
-                ProjectType.BOUNDING_BOXES: "Localiza objetos mediante rectángulos",
-                ProjectType.CLASSIFICATION: "Asigna clases a la imagen completa",
+                ProjectType.BOUNDING_BOXES: "Localiza objetos mediante rectángulos y polígonos",
+                ProjectType.CLASSIFICATION: "Asigna una clase a la imagen completa",
+                ProjectType.KEYPOINTS: "Localiza objetos y sus puntos clave dentro de una caja",
+                ProjectType.IMAGE_CAPTIONING: "Describe el contenido de la imagen completa",
             },
             StatusRecord: {
                 JobStatus.UNASSIGNED: "Sin asignar",
@@ -213,15 +216,30 @@ def close_account(db: Session, user: User) -> list[str]:
     return keys
 
 
+def normalize_keypoints(values: list[str] | None) -> list[str]:
+    names = [value.strip() for value in (values or [])]
+    if not names or any(not name or len(name) > 50 for name in names):
+        raise ValueError("Define entre 1 y 50 nombres de keypoints no vacíos")
+    if len({name.lower() for name in names}) != len(names):
+        raise ValueError("Los nombres de keypoints de una clase no pueden repetirse")
+    return names
+
+
 def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:
     if not db.get(UserWorkspace, (workspace_id, user.id)):
         raise ValueError("El usuario no pertenece a ese workspace")
-    classes = [
-        {"id": index, "name": name.strip(), "color": CLASS_COLORS[index % len(CLASS_COLORS)]}
+    captioning = data.project_type == ProjectType.IMAGE_CAPTIONING
+    classes = [] if captioning else [
+        {
+            "id": index,
+            "name": name.strip(),
+            "color": CLASS_COLORS[index % len(CLASS_COLORS)],
+            **({"keypoints": normalize_keypoints(data.keypoints or DEFAULT_KEYPOINTS)} if data.project_type == ProjectType.KEYPOINTS else {}),
+        }
         for index, name in enumerate(data.classes)
         if name.strip()
     ]
-    if not classes:
+    if not captioning and not classes:
         raise ValueError("Agrega al menos una clase")
     project = Project(
         workspace_id=workspace_id,
@@ -238,6 +256,11 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
 
 
 def update_project_classes(db: Session, project: Project, data: ClassesUpdateInput) -> list[dict]:
+    project_type = ProjectType(project.project_type)
+    if project_type == ProjectType.IMAGE_CAPTIONING:
+        if data.classes or data.merges or data.delete_annotations:
+            raise ValueError("Los proyectos de image captioning no usan clases")
+        return []
     existing = {item["id"]: item for item in project.project_metadata.get("classes", [])}
     tasks = list(db.scalars(select(Task).where(Task.project_id == project.id)))
     used: dict[int, int] = {}
@@ -259,10 +282,24 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
             current = existing.get(item.id)
             if current is None:
                 raise ValueError("La clase no pertenece al proyecto")
-            classes.append({**current, "name": name, "color": item.color or current["color"]})
+            keypoints = item.keypoints if item.keypoints is not None else current.get("keypoints")
+            classes.append({
+                **current,
+                "name": name,
+                "color": item.color or current["color"],
+                **({"keypoints": normalize_keypoints(keypoints or DEFAULT_KEYPOINTS)} if project_type == ProjectType.KEYPOINTS else {}),
+            })
         else:
-            classes.append({"id": next_id, "name": name, "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)]})
+            keypoints = normalize_keypoints(item.keypoints or DEFAULT_KEYPOINTS) if project_type == ProjectType.KEYPOINTS else None
+            classes.append({
+                "id": next_id,
+                "name": name,
+                "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)],
+                **({"keypoints": keypoints} if keypoints else {}),
+            })
             next_id += 1
+    if not classes:
+        raise ValueError("Agrega al menos una clase")
     retained = {item["id"] for item in classes}
     removed = set(existing) - retained
     merge_sources = set(data.merges)
@@ -273,6 +310,18 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
         raise ValueError("Una clase no se puede fusionar y borrar al mismo tiempo")
     if any(target not in retained for target in data.merges.values()):
         raise ValueError("La clase destino debe permanecer en el proyecto")
+    updated_by_id = {item["id"]: item for item in classes}
+    if project_type == ProjectType.KEYPOINTS:
+        changed = [
+            existing[class_id]["name"]
+            for class_id in retained
+            if used.get(class_id) and existing[class_id].get("keypoints", []) != updated_by_id[class_id]["keypoints"]
+            and len(existing[class_id].get("keypoints", [])) != len(updated_by_id[class_id]["keypoints"])
+        ]
+        if changed:
+            raise ValueError(f"No puedes cambiar el número de keypoints de clases con anotaciones: {', '.join(changed)}")
+        if any(existing[source].get("keypoints", []) != updated_by_id[target]["keypoints"] for source, target in data.merges.items()):
+            raise ValueError("Solo puedes fusionar clases con la misma plantilla de keypoints")
     blocking = [existing[class_id]["name"] for class_id in sorted(removed) if used.get(class_id) and class_id not in merge_sources | delete_sources]
     if blocking:
         raise ValueError(f"No puedes eliminar clases con anotaciones: {', '.join(blocking)}")
@@ -371,10 +420,36 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
 
 
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
-    class_ids = {item["id"] for item in task.job.project.project_metadata.get("classes", [])}
-    if any(annotation.class_id not in class_ids for annotation in data.annotations):
+    project = task.job.project
+    project_type = ProjectType(project.project_type)
+    classes = {item["id"]: item for item in project.project_metadata.get("classes", [])}
+    if any(annotation.class_id not in classes for annotation in data.annotations):
         raise ValueError("La clase no pertenece al proyecto")
+    allowed_types = {
+        ProjectType.BOUNDING_BOXES: {"box", "polygon"},
+        ProjectType.CLASSIFICATION: {"classification"},
+        ProjectType.KEYPOINTS: {"keypoints"},
+        ProjectType.IMAGE_CAPTIONING: set(),
+    }[project_type]
+    if any(annotation.type not in allowed_types for annotation in data.annotations):
+        raise ValueError("El tipo de anotación no corresponde al proyecto")
+    if project_type == ProjectType.CLASSIFICATION:
+        if len(data.annotations) > 1 or (data.done and len(data.annotations) != 1):
+            raise ValueError("Selecciona una clase para clasificar la imagen")
+    if project_type == ProjectType.KEYPOINTS:
+        for annotation in data.annotations:
+            expected = len(classes[annotation.class_id].get("keypoints", []))
+            if len(annotation.keypoints or []) != expected:
+                raise ValueError(f"Completa los {expected} keypoints antes de guardar")
+    caption = (data.caption or "").strip()
+    if project_type == ProjectType.IMAGE_CAPTIONING:
+        if data.done and not caption:
+            raise ValueError("Escribe una descripción antes de guardar")
+    elif data.caption is not None:
+        raise ValueError("Este tipo de proyecto no admite captions")
     task.data = {"annotations": [annotation.model_dump(exclude_none=True) for annotation in data.annotations]}
+    if project_type == ProjectType.IMAGE_CAPTIONING:
+        task.data["caption"] = caption
     task.done = data.done
     db.commit()
 
@@ -390,6 +465,7 @@ def project_dict(db: Session, project: Project) -> dict:
         "id": project.id,
         "name": project.name,
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
+        "project_type_id": project.project_type,
         "classes": project.project_metadata.get("classes", []),
         "class_counts": class_counts,
         "image_count": len(tasks),
@@ -435,5 +511,6 @@ def task_dict(task: Task) -> dict:
         "done": task.done,
         "split": task.split,
         "annotations": task.data.get("annotations", []),
+        "caption": task.data.get("caption", ""),
         "image_url": f"/api/tasks/{task.id}/image",
     }

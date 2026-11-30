@@ -12,7 +12,7 @@ cvlabeler/
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
-│       │   └── exporters.py            # Exportación de datasets (COCO) y detección de tamaño de imagen
+│       │   └── exporters.py            # Exportación COCO de cajas, polígonos, keypoints, clases y captions
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   └── storage.py              # Bucket y operaciones de imágenes S3
@@ -38,7 +38,7 @@ cvlabeler/
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
-│   │       ├── Annotator.tsx           # Editor SVG de bounding boxes y polígonos
+│   │       ├── Annotator.tsx           # Editores de cajas, polígonos, keypoints, clasificación y captions
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
 │   │       ├── Account.tsx             # Perfil, contraseña, workspaces y cierre de cuenta
 │   │       └── Organization.tsx        # Ajustes, miembros, roles, invitaciones y borrado del workspace
