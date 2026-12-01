@@ -124,10 +124,10 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
   const [augment, setAugment] = useState(false);
   const [copies, setCopies] = useState(1);
   const [steps, setSteps] = useState<Augmentation[]>([]);
-  const [newStep, setNewStep] = useState<Augmentation["type"]>("rotate");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [previewStep, setPreviewStep] = useState<Augmentation>();
+  const [previewStep, setPreviewStep] = useState<{ step: Augmentation; index: number | null }>();
+  const availableAugmentations = (Object.keys(AUGMENTATION_LABELS) as Augmentation["type"][]).filter((type) => !steps.some((step) => step.type === type));
   const create = async () => {
     setBusy(true);
     setError("");
@@ -161,19 +161,22 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     <div className="split-mode-selector"><button className={!augment ? "selected" : ""} onClick={() => setAugment(false)} disabled={busy}><strong>Sin augmentation</strong><small>Exportar únicamente las imágenes originales.</small></button><button className={augment ? "selected" : ""} onClick={() => setAugment(true)} disabled={busy}><strong>Con augmentation</strong><small>Generar copias de las imágenes de entrenamiento.</small></button></div>
     {augment && <div className="augmentation-settings">
       <label><span>Copias por imagen</span><input type="number" min={1} max={10} value={copies} onChange={(event) => setCopies(Number(event.target.value))} disabled={busy} /></label>
-      {steps.map((step, index) => <div className="augmentation-step" key={index}>
-        <div className="augmentation-step-title"><strong>{AUGMENTATION_LABELS[step.type]}</strong><span><button className="icon-button" aria-label="Previsualizar augmentation" title="Previsualizar" onClick={() => setPreviewStep(step)} disabled={busy}><Eye size={15} /></button><button className="icon-button" aria-label="Eliminar augmentation" onClick={() => setSteps((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={busy}><X size={15} /></button></span></div>
-        <AugmentationFields step={step} disabled={busy} onChange={(next) => setSteps((current) => current.map((item, itemIndex) => itemIndex === index ? next : item))} />
+      {steps.map((step, index) => <div className="augmentation-step" key={step.type}>
+        <div className="augmentation-step-title"><strong>{index + 1}. {AUGMENTATION_LABELS[step.type]}</strong><span><button className="secondary augmentation-edit" onClick={() => setPreviewStep({ step, index })} disabled={busy}><Eye size={15} /> Configurar</button><button className="icon-button" aria-label={`Eliminar ${AUGMENTATION_LABELS[step.type]}`} onClick={() => setSteps((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={busy}><X size={15} /></button></span></div>
       </div>)}
-      <div className="augmentation-add"><select value={newStep} onChange={(event) => setNewStep(event.target.value as Augmentation["type"])} disabled={busy}>{Object.entries(AUGMENTATION_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}</select><button className="secondary" onClick={() => setSteps((current) => [...current, defaultAugmentation(newStep)])} disabled={busy || steps.length >= 20}><Plus size={15} /> Agregar paso</button></div>
+      {!steps.length && <p className="augmentation-empty">Elige una aumentación para configurarla y ver su resultado antes de agregarla.</p>}
+      {!!availableAugmentations.length && <div className="augmentation-picker" aria-label="Agregar aumentación">
+        {availableAugmentations.map((type) => <button key={type} onClick={() => setPreviewStep({ step: defaultAugmentation(type), index: null })} disabled={busy}><Plus size={16} /><span>{AUGMENTATION_LABELS[type]}</span></button>)}
+      </div>}
+      {!availableAugmentations.length && <div className="distribution-note"><span>Ya agregaste todas las aumentaciones disponibles.</span></div>}
       <div className="distribution-note"><span>Se conservan las imágenes originales. Las anotaciones espaciales se transforman junto con cada copia.</span></div>
     </div>}
     {error && <div className="error-message">{error}</div>}
     <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
-  </section>{previewStep && <AugmentationPreviewModal projectId={projectId} step={previewStep} onApply={(next) => { setSteps((current) => current.map((item) => item === previewStep ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
+  </section>{previewStep && <AugmentationPreviewModal projectId={projectId} step={previewStep.step} isNew={previewStep.index === null} onApply={(next) => { setSteps((current) => previewStep.index === null ? [...current, next] : current.map((item, itemIndex) => itemIndex === previewStep.index ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
 }
 
-function AugmentationPreviewModal({ projectId, step, onApply, onClose }: { projectId: number; step: Augmentation; onApply: (step: Augmentation) => void; onClose: () => void }) {
+function AugmentationPreviewModal({ projectId, step, isNew, onApply, onClose }: { projectId: number; step: Augmentation; isNew: boolean; onApply: (step: Augmentation) => void; onClose: () => void }) {
   const [edited, setEdited] = useState(() => ({ ...step }));
   const [originalUrl, setOriginalUrl] = useState<string>();
   const [augmentedUrl, setAugmentedUrl] = useState<string>();
@@ -209,7 +212,7 @@ function AugmentationPreviewModal({ projectId, step, onApply, onClose }: { proje
       <div><AugmentationFields step={edited} disabled={busy} onChange={setEdited} /></div>
     </div>
     {error && <div className="error-message">{error}</div>}
-    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="primary" onClick={() => { onApply(edited); onClose(); }} disabled={busy}>Apply</button></div>
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" onClick={() => { onApply(edited); onClose(); }} disabled={busy}>{isNew ? "Agregar" : "Guardar cambios"}</button></div>
   </section></div>;
 }
 

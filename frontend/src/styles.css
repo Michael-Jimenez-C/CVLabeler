@@ -530,16 +530,19 @@ a.primary { text-decoration: none; }
 .version-modal { width: min(680px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
 .augmentation-settings { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .augmentation-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; }
-.augmentation-settings input, .augmentation-add select { border: 1px solid #394e6b; border-radius: 7px; background: #2d3a4d; color: inherit; padding: 7px 9px; font-size: 11px; }
+.augmentation-settings input { border: 1px solid #394e6b; border-radius: 7px; background: #2d3a4d; color: inherit; padding: 7px 9px; font-size: 11px; }
 .augmentation-settings > label input { width: 80px; }
 .augmentation-step { padding: 10px 12px; border: 1px solid #32435a; border-radius: 8px; background: #1e2633; }
-.augmentation-step-title { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+.augmentation-step-title, .augmentation-step-title > span { display: flex; align-items: center; gap: 8px; }
+.augmentation-step-title { justify-content: space-between; font-size: 12px; }
+.augmentation-edit { display: flex; align-items: center; gap: 5px; padding: 5px 8px; font-size: 10px; }
+.augmentation-empty { margin: 4px 0; color: #7996b7; font-size: 11px; }
+.augmentation-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+.augmentation-picker button { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed #394e6b; border-radius: 8px; background: #1e2633; color: #a8bbd1; text-align: left; font-size: 11px; }
+.augmentation-picker button:hover:not(:disabled) { border-color: #8b5cf6; color: #c4b5fd; }
 .augmentation-params { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 7px; }
 .augmentation-params label { margin: 0; font-size: 9px; color: #7996b7; }
 .augmentation-params input { box-sizing: border-box; width: 100%; margin-top: 5px; }
-.augmentation-add { display: flex; gap: 9px; }
-.augmentation-add select { flex: 1; }
-.augmentation-add button { display: flex; align-items: center; gap: 6px; }
 .augmentation-preview-backdrop { z-index: 40; }
 .augmentation-preview-modal { width: min(760px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
 .augmentation-preview-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
