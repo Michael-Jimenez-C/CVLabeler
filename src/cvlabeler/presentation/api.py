@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
+from cvlabeler.application import exporters
 from cvlabeler.application.service import (
     assign_task_splits,
     close_account,
@@ -575,7 +576,7 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
         db.delete(version)
         db.commit()
         try:
-            storage.delete_prefix(version.key.rsplit("/", 1)[0] + "/")
+            storage.delete_prefix(exporters.version_storage_prefix(version.key))
         except ClientError:
             pass
         return Response(status_code=204)
@@ -607,9 +608,10 @@ async def rotate_version_token(version_id: int, db: Session = Depends(get_db), u
 
 
 @router.get("/versions/{version_id}/download")
-async def download_version(version_id: int, request: Request, token: str | None = None, db: Session = Depends(get_db)):
+async def download_version(version_id: int, request: Request, export_format: str | None = Query(default=None, max_length=20), token: str | None = None, db: Session = Depends(get_db)):
     def work():
         version = version_or_404(db, version_id)
+        requested_format = export_format or version.export_format
         expires_at = version.token_expires_at
         if expires_at and expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -623,17 +625,32 @@ async def download_version(version_id: int, request: Request, token: str | None 
             user = current_user(request=request, db=db)
             workspace_id = current_workspace_id(request=request, db=db, user=user)
             user_project(db, user, version.project_id, workspace_id)
+        raw_version = exporters.is_raw_version(version.key)
+        allowed_formats = exporters.available_formats(version.project.project_type) if raw_version else [version.export_format]
+        if requested_format not in allowed_formats:
+            raise HTTPException(status_code=422, detail="Formato de descarga no soportado para esta versión")
+        if raw_version:
+            try:
+                stream = exporters.stream_export(version.key, requested_format)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            except (ClientError, BotoCoreError) as error:
+                raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+            filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}-{requested_format}.zip"
+            return StreamingResponse(stream, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
         try:
             body = storage.open_stream(version.key)["Body"]
         except (ClientError, BotoCoreError) as error:
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
+        filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
+
         def stream():
             try:
                 yield from body.iter_chunks(512 * 1024)
             finally:
                 body.close()
-        extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
-        filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
+
         return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
     return await to_thread(work)
 

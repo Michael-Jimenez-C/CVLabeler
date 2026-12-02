@@ -12,7 +12,7 @@ cvlabeler/
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
-│       │   └── exporters.py            # Exportación COCO/raw y augmentations con Albumentations
+│       │   └── exporters.py            # Raw canónico en S3, exports COCO/YOLO en streaming y augmentations
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   └── storage.py              # Bucket y operaciones de imágenes S3

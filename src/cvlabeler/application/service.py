@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import exporters
-from cvlabeler.application.exporters import ExportItem, build_export
+from cvlabeler.application.exporters import ExportItem, store_raw_version
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     JOB_STATUS_NAMES,
@@ -171,12 +171,9 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     version_ids = list(db.scalars(select(DatasetVersion.id).where(DatasetVersion.project_id.in_(project_ids))))
     task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
     keys = list(db.scalars(select(Resource.prefix).where(Resource.workspace_id == workspace_id)))
-    keys.extend(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
-    keys.extend(db.scalars(
-        select(VersionItem.thumb)
-        .join(DatasetVersion, DatasetVersion.id == VersionItem.version_id)
-        .where(DatasetVersion.project_id.in_(project_ids), VersionItem.thumb.is_not(None))
-    ))
+    version_keys = list(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
+    for key in version_keys:
+        keys.extend(storage.list_keys(exporters.version_storage_prefix(key)))
     db.execute(delete(VersionItem).where(VersionItem.version_id.in_(version_ids)))
     db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
     db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
@@ -411,30 +408,30 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data))
         for task in tasks
     ]
-    archive, skipped, thumbs = build_export(
-        project,
-        items,
-        data.export_format,
-        data.compression,
-        [step.model_dump() for step in data.augmentations],
-        data.augmentation_copies,
-    )
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
     prefix = f"exports/{project.id}/versions/v{number}/"
-    key = f"{prefix}archive.{exporters.COMPRESSIONS[data.compression]}"
-    thumb_keys = {task_id: f"{prefix}thumbs/{index:03d}.jpg" for index, (task_id, _) in enumerate(thumbs)}
+    raw_prefix = f"{prefix}raw/"
+    thumb_keys = {}
     try:
-        storage.upload_file(key, str(archive))
+        key, skipped, thumbs = store_raw_version(
+            project,
+            items,
+            raw_prefix,
+            [step.model_dump() for step in data.augmentations],
+            data.augmentation_copies,
+        )
+        thumb_keys = {task_id: f"{prefix}thumbs/{index:03d}.jpg" for index, (task_id, _) in enumerate(thumbs)}
         for task_id, thumbnail in thumbs:
             storage.upload_bytes(thumb_keys[task_id], thumbnail)
-    finally:
-        archive.unlink(missing_ok=True)
+    except Exception:
+        storage.delete_prefix(prefix)
+        raise
     version = DatasetVersion(
         number=number,
         name=data.name or f"v{number}",
         project_id=project.id,
-        export_format=data.export_format,
-        compression=data.compression,
+        export_format="raw",
+        compression="zip",
         token=str(uuid4()),
         token_expires_at=datetime.now(timezone.utc) + timedelta(days=7),
         key=key,
@@ -519,11 +516,13 @@ def version_dict(version: DatasetVersion) -> dict:
     splits = {"train": 0, "valid": 0, "test": 0}
     for item in version.items:
         splits[item.split] = splits.get(item.split, 0) + 1
+    download_formats = exporters.available_formats(version.project.project_type) if exporters.is_raw_version(version.key) else [version.export_format]
     return {
         "id": version.id,
         "number": version.number,
         "name": version.name,
         "export_format": version.export_format,
+        "download_formats": download_formats,
         "compression": version.compression,
         "created_at": version.created_at.isoformat(),
         "created_by": version.creator.name,

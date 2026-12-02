@@ -19,3 +19,9 @@ Al ejecutarla hay que tocar como mínimo: el default de `DATABASE_URL` y `connec
 ## 2026-11-26 — Documentación detallada en `docs/`, `AGENTS.md` como índice
 
 `AGENTS.md` se reduce a reglas operativas e índice; el detalle de arquitectura, modelo de datos, API, frontend, configuración, desarrollo y decisiones vive en `docs/`. Los agentes consultan el archivo relevante según la tarea en lugar de cargar toda la documentación en cada sesión. Las actualizaciones documentales se hacen en el archivo de `docs/` correspondiente y solo se toca `AGENTS.md` cuando cambian las reglas operativas o el índice.
+
+## 2026-12-01 — Raw canónico como objetos S3 y exports ZIP en streaming
+
+Las versiones nuevas no son un archivo comprimido persistido: `raw/annotations.json` y copias server-side de las imágenes forman el snapshot canónico bajo el prefijo de la versión. Raw, COCO y YOLO se derivan de ese documento en cada descarga y se escriben directamente a la respuesta como ZIP `ZIP_STORED`, usando `zipfile` sobre un writer no seekable. No se agregan jobs de exportación, caché ni una dependencia de streaming: el mismo endpoint de descarga ya autenticado cubre la generación bajo demanda sin cargar todas las imágenes ni el archivo final en memoria.
+
+Se elimina la elección ZIP/TAR.GZ para versiones nuevas; los campos de creación quedan solo por compatibilidad de clientes. Las versiones anteriores conservan su archivo y formato original, sin conversiones que exijan materializarlas en disco. Cuándo revisarla: si se necesita otro contenedor, exports reanudables o formatos para clasificación/captioning con semántica YOLO definida.

@@ -1,9 +1,8 @@
 import io
 import json
 import struct
-import tarfile
-import tempfile
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TypedDict
@@ -141,20 +140,75 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     return {"annotations.json": json.dumps({"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
 
 
-def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
+def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict], augmentations: dict | None = None) -> dict[str, str]:
     images = [{"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)]
     annotations = [{"id": index, "image_id": index, "data": data_by_task.get(entry["task_id"], {})} for index, entry in enumerate(entries, start=1)]
-    categories = [{"id": klass["id"], "name": klass["name"]} for klass in project.project_metadata.get("classes", [])]
-    return {"annotations.json": json.dumps({"info": {"description": project.name, "format": "raw"}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
+    categories = [dict(klass) for klass in project.project_metadata.get("classes", [])]
+    document = {"info": {"description": project.name, "format": "raw", "project_type": project.project_type}, "images": images, "annotations": annotations, "categories": categories}
+    if augmentations:
+        document["augmentations"] = augmentations
+    files = {"annotations.json": json.dumps(document, indent=2)}
+    if augmentations:
+        files["augmentations.json"] = json.dumps(augmentations, indent=2)
+    return files
 
 
-# Para agregar un formato nuevo (p. ej. YOLO): escribir una función que reciba
-# (project, entries, data_by_task) y devuelva {ruta_en_el_archivo: contenido}.
+def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
+    project_type = ProjectType(project.project_type)
+    if project_type not in (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS):
+        raise ValueError("YOLO solo está disponible para bounding boxes, polígonos y keypoints")
+    classes = project.project_metadata.get("classes", [])
+    class_indexes = {klass["id"]: index for index, klass in enumerate(classes)}
+    segmented = any(annotation.get("type") == "polygon" for data in data_by_task.values() for annotation in data.get("annotations", []))
+    files = {"data.yaml": json.dumps({
+        "path": ".",
+        "train": "images/train",
+        "val": "images/valid",
+        "test": "images/test",
+        "names": {index: klass["name"] for index, klass in enumerate(classes)},
+    }, indent=2)}
+    for entry in entries:
+        lines = []
+        for annotation in data_by_task.get(entry["task_id"], {}).get("annotations", []):
+            class_index = class_indexes[annotation["class_id"]]
+            if project_type == ProjectType.KEYPOINTS:
+                x, y = annotation["x"], annotation["y"]
+                width, height = annotation["width"], annotation["height"]
+                values = [x + width / 2, y + height / 2, width, height]
+                values.extend(coordinate for point in annotation["keypoints"] for coordinate in (point["x"], point["y"], 2))
+            elif annotation.get("type") == "polygon":
+                values = [coordinate for point in annotation["points"] for coordinate in (point["x"], point["y"])]
+            elif segmented:
+                x, y = annotation["x"], annotation["y"]
+                width, height = annotation["width"], annotation["height"]
+                values = [x, y, x + width, y, x + width, y + height, x, y + height]
+            else:
+                x, y = annotation["x"], annotation["y"]
+                width, height = annotation["width"], annotation["height"]
+                values = [x + width / 2, y + height / 2, width, height]
+            lines.append(f"{class_index} " + " ".join(f"{value:.6f}" for value in values))
+        label_name = str(Path(entry["file_name"]).with_suffix(".txt")).replace("images/", "labels/", 1)
+        files[label_name] = "\n".join(lines) + ("\n" if lines else "")
+    return files
+
+
 EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], dict[str, str]]] = {
     "coco": coco_files,
     "raw": raw_files,
+    "yolo": yolo_files,
 }
-COMPRESSIONS = {"zip": "zip", "tgz": "tar.gz"}
+
+
+def available_formats(project_type: int) -> list[str]:
+    return list(EXPORTERS) if project_type in (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS) else ["coco", "raw"]
+
+
+def is_raw_version(key: str) -> bool:
+    return key.endswith("/raw/annotations.json")
+
+
+def version_storage_prefix(key: str) -> str:
+    return key.removesuffix("raw/annotations.json") if is_raw_version(key) else key.rsplit("/", 1)[0] + "/"
 
 
 def make_thumbnail(data: bytes) -> bytes | None:
@@ -257,60 +311,99 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
     return output.getvalue(), augmented, width, height
 
 
-def build_export(
+def store_raw_version(
     project: Project,
     items: list[ExportItem],
-    export_format: str,
-    compression: str,
+    prefix: str,
     augmentations: list[dict] | None = None,
     augmentation_copies: int = 1,
-) -> tuple[Path, list[str], list[tuple[str, bytes]]]:
-    exporter = EXPORTERS.get(export_format)
-    if exporter is None:
-        raise ValueError(f"Formato '{export_format}' no soportado. Disponibles: {', '.join(EXPORTERS)}")
-    if compression not in COMPRESSIONS:
-        raise ValueError(f"Compresión '{compression}' no soportada. Disponibles: {', '.join(COMPRESSIONS)}")
-    suffix = COMPRESSIONS[compression]
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=f".{suffix}")
-    tmp.close()
+) -> tuple[str, list[str], list[tuple[str, bytes]]]:
     entries: list[ImageEntry] = []
     skipped: list[str] = []
     thumbs: list[tuple[str, bytes]] = []
     data_by_task = {item.task_id: item.data for item in items}
-    with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) if compression == "zip" else tarfile.open(tmp.name, "w:gz") as archive:
-        def write(name: str, content: bytes | str) -> None:
-            data = content.encode() if isinstance(content, str) else content
-            if isinstance(archive, zipfile.ZipFile):
-                archive.writestr(name, data)
-            else:
-                info = tarfile.TarInfo(name)
-                info.size = len(data)
-                archive.addfile(info, io.BytesIO(data))
+    for index, item in enumerate(items, start=1):
+        data, _ = storage.download_image(item.resource_prefix)
+        try:
+            width, height = image_dimensions(data)
+        except ValueError:
+            skipped.append(item.resource_name)
+            continue
+        file_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).name}"
+        storage.copy_image(item.resource_prefix, prefix + file_name)
+        entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
+        if len(thumbs) < THUMB_LIMIT:
+            thumbnail = make_thumbnail(data)
+            if thumbnail:
+                thumbs.append((item.task_id, thumbnail))
+        if augmentations and item.split == "train":
+            for copy_index in range(1, augmentation_copies + 1):
+                augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(data, item.data, augmentations)
+                task_id = f"{item.task_id}:augmented:{copy_index}"
+                augmented_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).stem}_aug_{copy_index:02d}.jpg"
+                storage.upload_bytes(prefix + augmented_name, augmented_data)
+                data_by_task[task_id] = augmented_annotations
+                entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
+    augmentation_config = {"copies_per_training_image": augmentation_copies, "steps": augmentations} if augmentations else None
+    for name, content in raw_files(project, entries, data_by_task, augmentation_config).items():
+        storage.upload_bytes(prefix + name, content.encode(), "application/json")
+    return prefix + "annotations.json", skipped, thumbs
 
-        for index, item in enumerate(items, start=1):
-            data, _ = storage.download_image(item.resource_prefix)
-            try:
-                width, height = image_dimensions(data)
-            except ValueError:
-                skipped.append(item.resource_name)
-                continue
-            file_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).name}"
-            write(file_name, data)
-            entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
-            if len(thumbs) < THUMB_LIMIT:
-                thumbnail = make_thumbnail(data)
-                if thumbnail:
-                    thumbs.append((item.task_id, thumbnail))
-            if augmentations and item.split == "train":
-                for copy_index in range(1, augmentation_copies + 1):
-                    augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(data, item.data, augmentations)
-                    task_id = f"{item.task_id}:augmented:{copy_index}"
-                    augmented_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).stem}_aug_{copy_index:02d}.jpg"
-                    write(augmented_name, augmented_data)
-                    data_by_task[task_id] = augmented_annotations
-                    entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
-        if augmentations:
-            write("augmentations.json", json.dumps({"copies_per_training_image": augmentation_copies, "steps": augmentations}, indent=2))
-        for name, content in exporter(project, entries, data_by_task).items():
-            write(name, content)
-    return Path(tmp.name), skipped, thumbs
+
+class ChunkWriter:
+    def __init__(self):
+        self.chunks: list[bytes] = []
+
+    def write(self, data: bytes) -> int:
+        self.chunks.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def drain(self) -> bytes:
+        data = b"".join(self.chunks)
+        self.chunks.clear()
+        return data
+
+
+def stream_export(key: str, export_format: str) -> Iterator[bytes]:
+    try:
+        raw, _ = storage.download_image(key)
+        document = json.loads(raw)
+        project = Project(
+            name=document["info"]["description"],
+            project_type=document["info"]["project_type"],
+            project_metadata={"classes": document.get("categories", [])},
+        )
+        entries = [{"task_id": str(image["id"]), "file_name": image["file_name"], "width": image["width"], "height": image["height"]} for image in document["images"]]
+        data_by_task = {str(annotation["image_id"]): annotation["data"] for annotation in document["annotations"]}
+        if export_format == "raw":
+            files = raw_files(project, entries, data_by_task, document.get("augmentations"))
+        else:
+            files = EXPORTERS[export_format](project, entries, data_by_task)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("La versión raw no contiene los metadatos necesarios para exportarla") from error
+    prefix = key.rsplit("/", 1)[0] + "/"
+
+    def generate() -> Iterator[bytes]:
+        writer = ChunkWriter()
+        with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for entry in entries:
+                body = storage.open_stream(prefix + entry["file_name"])["Body"]
+                try:
+                    with archive.open(entry["file_name"], "w") as output:
+                        for chunk in body.iter_chunks(512 * 1024):
+                            output.write(chunk)
+                            if data := writer.drain():
+                                yield data
+                finally:
+                    body.close()
+            for name, content in files.items():
+                archive.writestr(name, content.encode())
+                if data := writer.drain():
+                    yield data
+        if data := writer.drain():
+            yield data
+
+    return generate()

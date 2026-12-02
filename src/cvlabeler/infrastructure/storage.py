@@ -34,6 +34,11 @@ def download_image(key: str) -> tuple[bytes, str]:
     return response["Body"].read(), response.get("ContentType", "application/octet-stream")
 
 
+def copy_image(source_key: str, destination_key: str) -> None:
+    ensure_bucket()
+    client.copy_object(Bucket=S3_BUCKET, Key=destination_key, CopySource={"Bucket": S3_BUCKET, "Key": source_key})
+
+
 def delete_images(keys: list[str]) -> None:
     for key in keys:
         client.delete_object(Bucket=S3_BUCKET, Key=key)
@@ -50,8 +55,8 @@ def upload_bytes(key: str, data: bytes, content_type: str = "image/jpeg") -> Non
 
 
 def list_keys(prefix: str) -> list[str]:
-    response = client.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix)
-    return [item["Key"] for item in response.get("Contents", [])]
+    pages = client.get_paginator("list_objects_v2").paginate(Bucket=S3_BUCKET, Prefix=prefix)
+    return [item["Key"] for page in pages for item in page.get("Contents", [])]
 
 
 def open_stream(key: str):

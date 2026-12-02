@@ -127,6 +127,7 @@ export interface DatasetVersion {
   number: number;
   name: string;
   export_format: string;
+  download_formats: string[];
   compression: string;
   created_at: string;
   created_by: string;

@@ -122,7 +122,7 @@ COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.do
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
 COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
-COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones, splits y el archivo generado en S3 (key) de las tasks en estado dataset.';
+COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones y splits; en versiones nuevas key apunta al raw/annotations.json canónico en S3, junto a copias de las imágenes.';
 COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';
-COMMENT ON COLUMN version_items.task_id IS 'Referencia a la task origen; SET NULL si la task se elimina (el archivo de la versión ya contiene la imagen).';
+COMMENT ON COLUMN version_items.task_id IS 'Referencia a la task origen; SET NULL si la task se elimina (la versión conserva su propia copia S3 de la imagen).';
 COMMENT ON COLUMN version_items.thumb IS 'Clave S3 de la miniatura propia de la versión (JPEG 256px); null si no se pudo generar.';

@@ -199,8 +199,8 @@ AugmentationInput = Annotated[
 
 class VersionInput(BaseModel):
     name: str | None = Field(default=None, max_length=100)
-    export_format: str = Field(default="coco", min_length=1, max_length=20)
-    compression: str = Field(default="zip", min_length=1, max_length=10)
+    export_format: Literal["coco", "raw"] = Field(default="raw")
+    compression: Literal["zip", "tgz"] = Field(default="zip")
     split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
     keep_splits: bool = False
     augmentations: list[AugmentationInput] = Field(default_factory=list, max_length=20)

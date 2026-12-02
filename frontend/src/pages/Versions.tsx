@@ -117,8 +117,6 @@ function AugmentationFields({ step, disabled, onChange }: { step: Augmentation; 
 
 function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, canKeep, onClose, onDone }: { projectId: number; imageCount: number; classesCount: number; unannotated: number; canKeep: boolean; onClose: () => void; onDone: (id: number) => Promise<void> }) {
   const [name, setName] = useState(() => new Date().toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" }));
-  const [format, setFormat] = useState("coco");
-  const [compression, setCompression] = useState("zip");
   const [keep, setKeep] = useState(canKeep);
   const [proportions, setProportions] = useState<SplitProportions>({ train: 70, valid: 20, test: 10 });
   const [augment, setAugment] = useState(false);
@@ -134,7 +132,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     try {
       const version = await api<DatasetVersion>(`/api/projects/${projectId}/versions`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim() || undefined, export_format: format, compression, split_proportions: proportions, keep_splits: keep, augmentations: augment ? steps : [], augmentation_copies: copies }),
+        body: JSON.stringify({ name: name.trim() || undefined, export_format: "raw", split_proportions: proportions, keep_splits: keep, augmentations: augment ? steps : [], augmentation_copies: copies }),
       });
       await onDone(version.id);
     } catch (reason) {
@@ -144,7 +142,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
   };
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal version-modal" role="dialog" aria-modal="true" aria-labelledby="create-version-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     <span className="eyebrow">NUEVA VERSIÓN</span><h2 id="create-version-title">Crear versión</h2>
-    <p>Congela las imágenes en estado dataset con sus anotaciones y un reparto train/valid/test en un archivo descargable.</p>
+    <p>Congela las imágenes en estado dataset con sus anotaciones raw canónicas y un reparto train/valid/test. COCO o YOLO se generan al descargar.</p>
     <label className="version-name-field"><span>Nombre de la versión</span><input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} disabled={busy} /></label>
     <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{classesCount}</strong> · Sin anotar: <strong>{unannotated}</strong></span></div>
     {canKeep && <SplitModeSelector keep={keep} disabled={busy} onChange={setKeep} />}
@@ -153,10 +151,6 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
       <SplitLabels proportions={proportions} imageCount={imageCount} />
       <SplitSlider proportions={proportions} disabled={busy} onBoundary={(handle, value) => setProportions((current) => applyBoundary(current, handle, value))} />
     </>}
-    <div className="export-fields">
-      <label><span>Formato</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}><option value="coco">COCO (annotations.json)</option><option value="raw">Raw (annotations.json)</option></select></label>
-      <label><span>Compresión</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (.zip)</option><option value="tgz">TAR.GZ (.tar.gz)</option></select></label>
-    </div>
     <h3 className="version-section-title">Augmentation</h3>
     <div className="split-mode-selector"><button className={!augment ? "selected" : ""} onClick={() => setAugment(false)} disabled={busy}><strong>Sin augmentation</strong><small>Exportar únicamente las imágenes originales.</small></button><button className={augment ? "selected" : ""} onClick={() => setAugment(true)} disabled={busy}><strong>Con augmentation</strong><small>Generar copias de las imágenes de entrenamiento.</small></button></div>
     {augment && <div className="augmentation-settings">
@@ -216,8 +210,11 @@ function AugmentationPreviewModal({ projectId, step, isNew, onApply, onClose }: 
   </section></div>;
 }
 
+const FORMAT_LABELS: Record<string, string> = { raw: "Raw", coco: "COCO", yolo: "YOLO" };
+
 function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: () => void }) {
   const [mode, setMode] = useState<"download" | "code">("download");
+  const [format, setFormat] = useState(version.export_format);
   const [busy, setBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [tab, setTab] = useState<"terminal" | "url">("terminal");
@@ -227,7 +224,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const extension = version.compression === "tgz" ? "tar.gz" : "zip";
   const filename = `${version.name.replace(/\s+/g, "_")}-v${version.number}.${extension}`;
   const expired = !expiresAt || new Date(expiresAt).getTime() <= Date.now();
-  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}`;
+  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}&export_format=${format}`;
   const snippet = `curl -L -o "${filename}" "${rawUrl}"`;
   const rotate = async () => {
     setBusy(true);
@@ -240,7 +237,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const confirm = () => {
     if (mode === "code") { setShowCode(true); return; }
     setBusy(true);
-    window.location.href = `/api/versions/${version.id}/download`;
+    window.location.href = `/api/versions/${version.id}/download?export_format=${format}`;
     setTimeout(onClose, 600);
   };
   const copy = (text: string) => {
@@ -248,8 +245,9 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   };
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="download-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     {!showCode ? <>
-      <span className="eyebrow">v{version.number} · {version.export_format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
-      <p>{version.export_format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones tal como se guardaron (coordenadas normalizadas), sin conversión a píxeles.</> : <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</>}</p>
+      <span className="eyebrow">v{version.number} · {format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
+      {version.download_formats.length > 1 && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label></div>}
+      <p>{format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones canónicas en coordenadas normalizadas.</> : format === "coco" ? <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</> : <>Formato <strong>YOLO</strong>: <code>data.yaml</code> y etiquetas normalizadas por imagen para detección, segmentación o pose.</>}</p>
       <div className="download-options">
         <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
         <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>
