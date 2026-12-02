@@ -1,8 +1,10 @@
+import time
+from collections.abc import Iterable, Iterator
 from typing import BinaryIO
 
 import boto3
 from botocore.client import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from cvlabeler.config import S3_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT_URL, S3_SECRET_KEY
 
@@ -61,6 +63,54 @@ def list_keys(prefix: str) -> list[str]:
 
 def open_stream(key: str):
     return client.get_object(Bucket=S3_BUCKET, Key=key)
+
+
+def open_cached_stream(key: str):
+    try:
+        response = client.head_object(Bucket=S3_BUCKET, Key=key)
+    except ClientError as error:
+        if str(error.response["Error"]["Code"]) in {"404", "NoSuchKey", "NotFound"}:
+            return None
+        raise
+    if float(response.get("Metadata", {}).get("expires-at", "0")) <= time.time():
+        # ponytail: borrado perezoso; añadir limpieza programada si debe liberarse a las 5 h exactas
+        client.delete_object(Bucket=S3_BUCKET, Key=key)
+        return None
+    return client.get_object(Bucket=S3_BUCKET, Key=key)["Body"]
+
+
+def cache_stream(key: str, chunks: Iterable[bytes], content_type: str) -> Iterator[bytes]:
+    ensure_bucket()
+    upload = client.create_multipart_upload(
+        Bucket=S3_BUCKET,
+        Key=key,
+        ContentType=content_type,
+        Metadata={"expires-at": str(int(time.time() + 5 * 60 * 60))},
+    )
+    upload_id = upload["UploadId"]
+    parts = []
+    buffered = bytearray()
+    try:
+        for chunk in chunks:
+            buffered.extend(chunk)
+            if len(buffered) >= 5 * 1024 * 1024:
+                response = client.upload_part(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, PartNumber=len(parts) + 1, Body=bytes(buffered))
+                parts.append({"ETag": response["ETag"], "PartNumber": len(parts) + 1})
+                buffered.clear()
+            yield chunk
+        if buffered or not parts:
+            response = client.upload_part(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, PartNumber=len(parts) + 1, Body=bytes(buffered))
+            parts.append({"ETag": response["ETag"], "PartNumber": len(parts) + 1})
+        client.complete_multipart_upload(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts})
+    except BaseException:
+        close = getattr(chunks, "close", None)
+        if close:
+            close()
+        try:
+            client.abort_multipart_upload(Bucket=S3_BUCKET, Key=key, UploadId=upload_id)
+        except (BotoCoreError, ClientError):
+            pass
+        raise
 
 
 def delete_prefix(prefix: str) -> None:

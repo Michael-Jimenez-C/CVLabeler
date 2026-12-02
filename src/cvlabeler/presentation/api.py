@@ -2,6 +2,7 @@ from asyncio import to_thread
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from typing import Literal
 from uuid import uuid4
 import hmac
 import secrets
@@ -608,7 +609,14 @@ async def rotate_version_token(version_id: int, db: Session = Depends(get_db), u
 
 
 @router.get("/versions/{version_id}/download")
-async def download_version(version_id: int, request: Request, export_format: str | None = Query(default=None, max_length=20), token: str | None = None, db: Session = Depends(get_db)):
+async def download_version(
+    version_id: int,
+    request: Request,
+    export_format: str | None = Query(default=None, max_length=20),
+    compression: Literal["zip", "tgz"] = Query(default="zip"),
+    token: str | None = None,
+    db: Session = Depends(get_db),
+):
     def work():
         version = version_or_404(db, version_id)
         requested_format = export_format or version.export_format
@@ -631,13 +639,15 @@ async def download_version(version_id: int, request: Request, export_format: str
             raise HTTPException(status_code=422, detail="Formato de descarga no soportado para esta versión")
         if raw_version:
             try:
-                stream = exporters.stream_export(version.key, requested_format)
+                stream = exporters.stream_export(version.key, requested_format, compression)
             except ValueError as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
             except (ClientError, BotoCoreError) as error:
                 raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-            filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}-{requested_format}.zip"
-            return StreamingResponse(stream, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+            extension = "tar.gz" if compression == "tgz" else "zip"
+            filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}-{requested_format}.{extension}"
+            media_type = "application/gzip" if compression == "tgz" else "application/zip"
+            return StreamingResponse(stream, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
         try:
             body = storage.open_stream(version.key)["Body"]
         except (ClientError, BotoCoreError) as error:

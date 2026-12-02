@@ -1,6 +1,7 @@
 import io
 import json
 import struct
+import tarfile
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -367,7 +368,18 @@ class ChunkWriter:
         return data
 
 
-def stream_export(key: str, export_format: str) -> Iterator[bytes]:
+def stream_export(key: str, export_format: str, compression: str = "zip") -> Iterator[bytes]:
+    extension = "tar.gz" if compression == "tgz" else "zip"
+    cache_key = version_storage_prefix(key) + f"cache/{export_format}.{extension}"
+    cached = storage.open_cached_stream(cache_key)
+    if cached is not None:
+        def download_cached() -> Iterator[bytes]:
+            try:
+                yield from cached.iter_chunks(512 * 1024)
+            finally:
+                cached.close()
+        return download_cached()
+
     try:
         raw, _ = storage.download_image(key)
         document = json.loads(raw)
@@ -388,22 +400,46 @@ def stream_export(key: str, export_format: str) -> Iterator[bytes]:
 
     def generate() -> Iterator[bytes]:
         writer = ChunkWriter()
-        with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
-            for entry in entries:
-                body = storage.open_stream(prefix + entry["file_name"])["Body"]
-                try:
-                    with archive.open(entry["file_name"], "w") as output:
-                        for chunk in body.iter_chunks(512 * 1024):
-                            output.write(chunk)
-                            if data := writer.drain():
-                                yield data
-                finally:
-                    body.close()
-            for name, content in files.items():
-                archive.writestr(name, content.encode())
-                if data := writer.drain():
-                    yield data
+        if compression == "zip":
+            with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+                for entry in entries:
+                    body = storage.open_stream(prefix + entry["file_name"])["Body"]
+                    try:
+                        with archive.open(entry["file_name"], "w") as output:
+                            for chunk in body.iter_chunks(512 * 1024):
+                                output.write(chunk)
+                                if data := writer.drain():
+                                    yield data
+                    finally:
+                        body.close()
+                for name, content in files.items():
+                    archive.writestr(name, content.encode())
+                    if data := writer.drain():
+                        yield data
+        else:
+            with tarfile.open(fileobj=writer, mode="w|gz") as archive:
+                for entry in entries:
+                    response = storage.open_stream(prefix + entry["file_name"])
+                    body = response["Body"]
+                    try:
+                        info = tarfile.TarInfo(entry["file_name"])
+                        info.size = response["ContentLength"]
+                        info.mtime = 0
+                        archive.addfile(info, body)
+                        if data := writer.drain():
+                            yield data
+                    finally:
+                        body.close()
+                for name, content in files.items():
+                    content_bytes = content.encode()
+                    info = tarfile.TarInfo(name)
+                    info.size = len(content_bytes)
+                    info.mtime = 0
+                    archive.addfile(info, io.BytesIO(content_bytes))
+                    if data := writer.drain():
+                        yield data
         if data := writer.drain():
             yield data
 
-    return generate()
+    media_type = "application/gzip" if compression == "tgz" else "application/zip"
+    return storage.cache_stream(cache_key, generate(), media_type)

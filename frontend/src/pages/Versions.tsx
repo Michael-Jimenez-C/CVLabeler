@@ -215,16 +215,18 @@ const FORMAT_LABELS: Record<string, string> = { raw: "Raw", coco: "COCO", yolo: 
 function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: () => void }) {
   const [mode, setMode] = useState<"download" | "code">("download");
   const [format, setFormat] = useState(version.export_format);
+  const derived = version.download_formats.length > 1;
+  const [compression, setCompression] = useState(derived ? "zip" : version.compression);
   const [busy, setBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
   const [tab, setTab] = useState<"terminal" | "url">("terminal");
   const [copied, setCopied] = useState(false);
   const [token, setToken] = useState(version.token);
   const [expiresAt, setExpiresAt] = useState(version.token_expires_at);
-  const extension = version.compression === "tgz" ? "tar.gz" : "zip";
+  const extension = compression === "tgz" ? "tar.gz" : "zip";
   const filename = `${version.name.replace(/\s+/g, "_")}-v${version.number}.${extension}`;
   const expired = !expiresAt || new Date(expiresAt).getTime() <= Date.now();
-  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}&export_format=${format}`;
+  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}&export_format=${format}&compression=${compression}`;
   const snippet = `curl -L -o "${filename}" "${rawUrl}"`;
   const rotate = async () => {
     setBusy(true);
@@ -237,7 +239,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const confirm = () => {
     if (mode === "code") { setShowCode(true); return; }
     setBusy(true);
-    window.location.href = `/api/versions/${version.id}/download?export_format=${format}`;
+    window.location.href = `/api/versions/${version.id}/download?export_format=${format}&compression=${compression}`;
     setTimeout(onClose, 600);
   };
   const copy = (text: string) => {
@@ -246,7 +248,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="download-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     {!showCode ? <>
       <span className="eyebrow">v{version.number} · {format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
-      {version.download_formats.length > 1 && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label></div>}
+      {derived && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label><label><span>Contenedor</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (sin compresión)</option><option value="tgz">TAR.GZ</option></select></label></div>}
       <p>{format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones canónicas en coordenadas normalizadas.</> : format === "coco" ? <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</> : <>Formato <strong>YOLO</strong>: <code>data.yaml</code> y etiquetas normalizadas por imagen para detección, segmentación o pose.</>}</p>
       <div className="download-options">
         <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
