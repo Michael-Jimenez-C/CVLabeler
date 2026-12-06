@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ImagePlus, Upload } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload } from "lucide-react";
 import { api } from "../api";
 import type { Annotation, JobDetail, JobStatus } from "../types";
 import { JOB_TRANSITIONS } from "../types";
@@ -8,6 +8,8 @@ import SplitModal from "../components/SplitModal";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { jobId: number; navigate: (path: string) => void; onLogout: () => void }
+
+const PAGE_SIZE = 100;
 
 function AnnotationOverlay({ annotations }: { annotations: Annotation[] }) {
   return <svg viewBox="0 0 1 1" preserveAspectRatio="none">{annotations.filter((annotation) => annotation.type !== "classification").map((annotation) => annotation.type === "polygon"
@@ -19,11 +21,26 @@ function AnnotationOverlay({ annotations }: { annotations: Annotation[] }) {
 export default function JobGrid({ jobId, navigate }: Props) {
   const [job, setJob] = useState<JobDetail>();
   const [filter, setFilter] = useState<"all" | "done" | "pending">("all");
+  const [page, setPage] = useState(1);
+  const [reload, setReload] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [splitTarget, setSplitTarget] = useState<"review" | "dataset">();
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const load = () => api<JobDetail>(`/api/jobs/${jobId}`).then(setJob).catch((reason) => setError(reason.message));
-  useEffect(() => { void load(); }, [jobId]);
+  const load = async () => { setReload((current) => current + 1); };
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
+    if (filter !== "all") params.set("done", String(filter === "done"));
+    api<JobDetail>(`/api/jobs/${jobId}?${params}`).then((data) => {
+      if (!active) return;
+      if (page > data.pages) setPage(data.pages);
+      else setJob(data);
+    }).catch((reason) => { if (active) setError(reason.message); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [jobId, page, filter, reload]);
 
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -54,7 +71,7 @@ export default function JobGrid({ jobId, navigate }: Props) {
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   };
-  const tasks = job?.tasks.filter((task) => filter === "all" || (filter === "done" ? task.done : !task.done)) || [];
+  const tasks = job?.tasks || [];
   const progress = job?.image_count ? Math.round(job.annotated_count / job.image_count * 100) : 0;
 
   const canUpload = job ? job.status !== "review" && job.status !== "dataset" : false;
@@ -64,12 +81,13 @@ export default function JobGrid({ jobId, navigate }: Props) {
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
-      <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Sin etiquetar</button><button className={filter === "done" ? "active" : ""} onClick={() => setFilter("done")}>Etiquetadas</button></div>
-        {tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{job?.project.project_type_id === 4 ? task.caption || "Sin descripción" : job?.project.project_type_id === 2 ? job.project.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
+      <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setPage(1); }}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => { setFilter("pending"); setPage(1); }}>Sin etiquetar <span>{job ? job.image_count - job.annotated_count : 0}</span></button><button className={filter === "done" ? "active" : ""} onClick={() => { setFilter("done"); setPage(1); }}>Etiquetadas <span>{job?.annotated_count || 0}</span></button></div>
+        {loading ? <div className="empty-images"><h2>Cargando imágenes…</h2></div> : tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={task.image_url} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{job?.project.project_type_id === 4 ? task.caption || "Sin descripción" : job?.project.project_type_id === 2 ? job.project.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
+        {!loading && job && job.total > 0 && <nav className="resource-pagination" aria-label="Paginación de imágenes"><button className="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /> Anterior</button><span>Página {page} de {job.pages} · {job.total} imágenes</span><button className="secondary" disabled={page >= job.pages} onClick={() => setPage((current) => current + 1)}>Siguiente <ChevronRight size={16} /></button></nav>}
       </section>
     </div>
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
     {job && splitTarget && <SplitModal jobs={[job]} target={splitTarget} onClose={() => setSplitTarget(undefined)} onDone={load} />}
-    {job && confirmFinish && <ConfirmModal title="Finalizar revisión" message={`Se aprobarán ${job.tasks.filter((task) => task.done).length} imágenes al dataset y ${job.tasks.filter((task) => !task.done).length} rechazadas volverán a etiquetado.`} confirmLabel="Finalizar revisión" danger={false} busy={busy} onConfirm={() => void finishReview()} onClose={() => setConfirmFinish(false)} />}
+    {job && confirmFinish && <ConfirmModal title="Finalizar revisión" message={`Se aprobarán ${job.annotated_count} imágenes al dataset y ${job.image_count - job.annotated_count} rechazadas volverán a etiquetado.`} confirmLabel="Finalizar revisión" danger={false} busy={busy} onConfirm={() => void finishReview()} onClose={() => setConfirmFinish(false)} />}
   </ProjectLayout>;
 }

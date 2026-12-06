@@ -479,13 +479,20 @@ def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
     db.commit()
 
 
-def project_dict(db: Session, project: Project) -> dict:
-    tasks = list(db.scalars(select(Task).where(Task.project_id == project.id)))
+def project_dict(db: Session, project: Project, *, include_class_counts: bool = True) -> dict:
+    tasks = list(db.scalars(select(Task).where(Task.project_id == project.id))) if include_class_counts else []
     class_counts: dict[int, int] = {}
     for task in tasks:
         for annotation in (task.data or {}).get("annotations", []):
             class_id = annotation.get("class_id")
             class_counts[class_id] = class_counts.get(class_id, 0) + 1
+    image_count, annotated_count = db.execute(
+        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)))
+        .where(Task.project_id == project.id)
+    ).one()
+    thumbnail_task_id = db.scalar(
+        select(Task.id).where(Task.project_id == project.id).order_by(Task.resource_id).limit(1)
+    )
     return {
         "id": project.id,
         "name": project.name,
@@ -493,22 +500,26 @@ def project_dict(db: Session, project: Project) -> dict:
         "project_type_id": project.project_type,
         "classes": project.project_metadata.get("classes", []),
         "class_counts": class_counts,
-        "image_count": len(tasks),
-        "annotated_count": sum(task.done for task in tasks),
-        "thumbnail_task_id": tasks[0].id if tasks else None,
+        "image_count": image_count,
+        "annotated_count": annotated_count,
+        "thumbnail_task_id": thumbnail_task_id,
     }
 
 
-def job_dict(job: LabelingJob) -> dict:
+def job_dict(db: Session, job: LabelingJob) -> dict:
+    image_count, annotated_count, split_count = db.execute(
+        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)), func.count(Task.split))
+        .where(Task.labeling_job_id == job.id)
+    ).one()
     return {
         "id": job.id,
         "tag": job.tag,
         "status": JOB_STATUS_NAMES[JobStatus(job.status)],
         "status_id": job.status,
         "assigned_id": job.assigned_id,
-        "image_count": len(job.tasks),
-        "annotated_count": sum(task.done for task in job.tasks),
-        "has_splits": any(task.split is not None for task in job.tasks),
+        "image_count": image_count,
+        "annotated_count": annotated_count,
+        "has_splits": split_count > 0,
     }
 
 

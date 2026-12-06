@@ -165,7 +165,7 @@ def user_job(db: Session, user: User, job_id: int, workspace_id: str) -> Labelin
         select(LabelingJob)
         .join(Project, Project.id == LabelingJob.project_id)
         .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
-        .options(joinedload(LabelingJob.tasks).joinedload(Task.resource), joinedload(LabelingJob.project))
+        .options(joinedload(LabelingJob.project))
         .where(LabelingJob.id == job_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
     )
     if not job:
@@ -480,7 +480,7 @@ async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: U
 async def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         project = user_project(db, user, project_id, workspace_id)
-        return {**project_dict(db, project), "jobs": [job_dict(job) for job in project.jobs]}
+        return {**project_dict(db, project), "jobs": [job_dict(db, job) for job in project.jobs]}
     return await to_thread(work)
 
 
@@ -673,7 +673,7 @@ async def add_job(project_id: int, data: JobInput, db: Session = Depends(get_db)
         db.add(job)
         db.commit()
         db.refresh(job)
-        return job_dict(job)
+        return job_dict(db, job)
     return await to_thread(work)
 
 
@@ -788,14 +788,38 @@ async def delete_resource(resource_id: int, db: Session = Depends(get_db), user:
 
 
 @router.get("/jobs/{job_id}")
-async def get_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def get_job(
+    job_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=100),
+    done: bool | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
     def work():
         job = user_job(db, user, job_id, workspace_id)
+        filters = [Task.labeling_job_id == job.id]
+        if done is not None:
+            filters.append(Task.done.is_(done))
+        total = db.scalar(select(func.count(Task.id)).where(*filters)) or 0
+        tasks = db.scalars(
+            select(Task)
+            .where(*filters)
+            .options(joinedload(Task.resource))
+            .order_by(Task.resource_id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
         return {
-            **job_dict(job),
-            "project": project_dict(db, job.project),
+            **job_dict(db, job),
+            "project": project_dict(db, job.project, include_class_counts=False),
             "project_id": job.project_id,
-            "tasks": [task_dict(task) for task in job.tasks],
+            "tasks": [task_dict(task) for task in tasks],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size),
         }
     return await to_thread(work)
 
@@ -818,7 +842,7 @@ async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(ge
             elif not job.assigned_id:
                 job.assigned_id = user.id
         db.commit()
-        return job_dict(job)
+        return job_dict(db, job)
     return await to_thread(work)
 
 
@@ -839,7 +863,7 @@ async def merge_jobs(job_id: int, data: JobMergeInput, db: Session = Depends(get
             db.delete(source)
         db.commit()
         db.expire(target, ["tasks"])
-        return job_dict(target)
+        return job_dict(db, target)
     return await to_thread(work)
 
 
@@ -851,7 +875,7 @@ async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(g
             job.assigned_id = user.id
             job.status = int(JobStatus.IN_PROGRESS)
             db.commit()
-            return [job_dict(job)]
+            return [job_dict(db, job)]
 
         user_ids = list(dict.fromkeys(data.user_ids))
         if not user_ids:
@@ -883,7 +907,7 @@ async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(g
         db.commit()
         for new_job in new_jobs:
             db.expire(new_job, ["tasks"])
-        return [job_dict(new_job) for new_job in new_jobs]
+        return [job_dict(db, new_job) for new_job in new_jobs]
     return await to_thread(work)
 
 
@@ -891,7 +915,9 @@ async def assign_job(job_id: int, data: AssignmentInput, db: Session = Depends(g
 async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         job = user_job(db, user, job_id, workspace_id)
-        resources = [task.resource for task in job.tasks]
+        resources = db.scalars(
+            select(Resource).join(Task, Task.resource_id == Resource.id).where(Task.labeling_job_id == job.id)
+        ).all()
         keys = [resource.prefix for resource in resources]
         db.delete(job)
         db.flush()
@@ -958,7 +984,7 @@ async def upload_tasks(
 async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         task = user_task(db, user, task_id, workspace_id)
-        siblings = db.scalars(select(Task).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
+        siblings = db.scalars(select(Task.id).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
         return {
             **task_dict(task),
             "job_id": task.labeling_job_id,
@@ -966,7 +992,7 @@ async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Dep
             "project_id": task.project_id,
             "project_type_id": task.job.project.project_type,
             "classes": task.job.project.project_metadata.get("classes", []),
-            "task_ids": [item.id for item in siblings],
+            "task_ids": siblings,
         }
     return await to_thread(work)
 
@@ -1008,7 +1034,7 @@ async def finish_review(job_id: int, db: Session = Depends(get_db), user: User =
         else:
             job.status = int(JobStatus.DATASET)
         db.commit()
-        return job_dict(job)
+        return job_dict(db, job)
     return await to_thread(work)
 
 

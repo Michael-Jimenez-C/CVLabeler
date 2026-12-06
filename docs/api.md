@@ -44,7 +44,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `DELETE /api/resources` | Elimina en lote los recursos indicados que no tengan tasks; conserva los anclados y devuelve conteos `deleted`/`skipped` |
 | `GET /api/resources/{resource_id}/image` | Descarga una imagen desde S3 |
 | `DELETE /api/resources/{resource_id}` | Elimina recurso y objeto S3 solo si no pertenece a un proyecto |
-| `GET /api/jobs/{job_id}` | Detalle del job, proyecto y tareas |
+| `GET /api/jobs/{job_id}` | Detalle del job y proyecto con tareas paginadas (`page`, `page_size`, máximo 100) y filtro opcional `done=true\|false`; devuelve `tasks`, `total` del filtro y metadatos `page`, `page_size`, `pages`. Los contadores `image_count` y `annotated_count` siempre son globales |
 | `PATCH /api/jobs/{job_id}` | Renombra (`tag`) y/o cambia estado y asignación; al entrar en review/dataset acepta proporciones y reparte los splits, o `keep_splits=true` para conservar los actuales |
 | `POST /api/jobs/{job_id}/merge` | Fusiona otros jobs del mismo proyecto y estado dentro del job destino: mueve sus tasks y elimina los jobs vacíos |
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |

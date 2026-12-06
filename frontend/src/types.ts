@@ -162,6 +162,10 @@ export interface JobDetail extends Job {
   project: Project;
   project_id: number;
   tasks: Task[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
 }
 
 export interface TaskDetail extends Task {
