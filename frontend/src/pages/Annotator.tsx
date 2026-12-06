@@ -3,6 +3,7 @@ import type { PointerEvent } from "react";
 import { ArrowLeft, Ban, Check, ChevronLeft, ChevronRight, Crosshair, Maximize, Minus, MousePointer2, Pentagon, Plus, Save, Square, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
 import type { Annotation, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, Point, PolygonAnnotation, TaskDetail } from "../types";
+import { skeletonFor } from "../types";
 
 interface Props { taskId: string; navigate: (path: string) => void }
 type Corner = "nw" | "ne" | "sw" | "se";
@@ -487,7 +488,11 @@ export default function Annotator({ taskId, navigate }: Props) {
             const className = selectedId === annotation.id ? "selected-annotation" : "";
             return annotation.type === "polygon"
               ? <polygon key={annotation.id} className={className} points={pointsAttribute(annotation.points)} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />
-              : <g key={annotation.id}><rect className={className} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />{annotation.type === "keypoints" && annotation.keypoints.length > 1 && <polyline className="keypoint-skeleton" points={pointsAttribute(annotation.keypoints)} style={style} />}</g>;
+              : <g key={annotation.id}><rect className={className} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />{annotation.type === "keypoints" && skeletonFor(classFor(annotation.class_id) || { id: annotation.class_id, name: "", color: "" }).map(([from, to]) => {
+                const start = annotation.keypoints[from - 1];
+                const end = annotation.keypoints[to - 1];
+                return start && end && <line key={`${from}-${to}`} className="keypoint-skeleton" x1={start.x} y1={start.y} x2={end.x} y2={end.y} style={style} />;
+              })}</g>;
           })}
           {draft && <rect x={draft.x} y={draft.y} width={draft.width} height={draft.height} style={{ stroke: classFor(draft.class_id)?.color || "#a78bfa" }} />}
           {polygonDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttribute([...polygonDraft, ...(polygonCursor ? [polygonCursor] : [])])} style={{ stroke: classFor(selectedClass)?.color || "#a78bfa" }} />}

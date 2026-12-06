@@ -102,7 +102,7 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
         for category, klass in zip(categories, project.project_metadata.get("classes", []), strict=True):
             keypoint_names = klass.get("keypoints", [])
             category["keypoints"] = keypoint_names
-            category["skeleton"] = [[index, index + 1] for index in range(1, len(keypoint_names))]
+            category["skeleton"] = klass["skeleton"] if klass.get("skeleton") is not None else [[index, index + 1] for index in range(1, len(keypoint_names))]
     for index, entry in enumerate(entries, start=1):
         images.append({"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]})
         width, height = entry["width"], entry["height"]

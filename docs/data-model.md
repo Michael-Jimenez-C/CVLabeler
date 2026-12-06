@@ -61,7 +61,7 @@ Los cuatro tipos de proyecto tienen editor. `CLASSIFICATION` asigna una clase po
 }
 ```
 
-- En keypoints, cada anotación usa `type: "keypoints"`, las mismas dimensiones de una caja y `keypoints: [{x, y}]`. La cantidad y el orden deben coincidir con `classes[].keypoints`; cada punto debe quedar dentro de la caja. Los puntos se conectan visualmente y en el skeleton COCO en el orden de la plantilla.
+- En keypoints, cada anotación usa `type: "keypoints"`, las mismas dimensiones de una caja y `keypoints: [{x, y}]`. La cantidad y el orden deben coincidir con `classes[].keypoints`; cada punto debe quedar dentro de la caja. `classes[].skeleton` guarda las conexiones como pares de índices 1-based sobre esa plantilla, admite grafos y ciclos, y se usa tanto al dibujar como en el skeleton COCO; si falta, se conserva la cadena secuencial por compatibilidad. `classes[].skeleton_positions` guarda la disposición visual de los nodos del editor como pares porcentuales `[x, y]` entre 0 y 100, sin afectar las anotaciones ni el export COCO.
 - En clasificación, la lista contiene exactamente una anotación `{id, class_id, type: "classification"}` al marcar la imagen como terminada; no tiene coordenadas.
 - En image captioning no hay clases ni anotaciones espaciales: `Task.data` contiene `annotations: []` y `caption` (texto no vacío, hasta 2000 caracteres, cuando `done=true`).
 - Todas las coordenadas y dimensiones están normalizadas respecto al ancho/alto de la imagen, no en píxeles.

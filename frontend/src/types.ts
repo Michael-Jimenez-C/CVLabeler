@@ -30,6 +30,17 @@ export interface LabelClass {
   name: string;
   color: string;
   keypoints?: string[];
+  skeleton?: number[][];
+  skeleton_positions?: number[][];
+}
+
+export function skeletonFor(item: LabelClass): number[][] {
+  return item.skeleton ?? (item.keypoints || []).slice(1).map((_, index) => [index + 1, index + 2]);
+}
+
+export function skeletonPositionsFor(item: LabelClass): number[][] {
+  const count = item.keypoints?.length || 0;
+  return item.skeleton_positions ?? Array.from({ length: count }, (_, index) => [50 + 40 * Math.cos(index * 2 * Math.PI / count - Math.PI / 2), 50 + 40 * Math.sin(index * 2 * Math.PI / count - Math.PI / 2)]);
 }
 
 export interface Point {

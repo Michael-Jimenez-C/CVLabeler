@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from math import cos, pi, sin
 from random import shuffle
 from uuid import uuid4
 
@@ -222,6 +223,27 @@ def normalize_keypoints(values: list[str] | None) -> list[str]:
     return names
 
 
+def normalize_skeleton(values: list[list[int]] | None, keypoint_count: int) -> list[list[int]]:
+    edges = values if values is not None else [[index, index + 1] for index in range(1, keypoint_count)]
+    seen = set()
+    normalized = []
+    for edge in edges:
+        if len(edge) != 2 or edge[0] == edge[1] or any(index < 1 or index > keypoint_count for index in edge):
+            raise ValueError("Cada conexión debe unir dos keypoints distintos de la plantilla")
+        pair = tuple(sorted(edge))
+        if pair not in seen:
+            seen.add(pair)
+            normalized.append(list(edge))
+    return normalized
+
+
+def normalize_skeleton_positions(values: list[list[float]] | None, keypoint_count: int) -> list[list[float]]:
+    positions = values if values is not None else [[50 + 40 * cos(index * 2 * pi / keypoint_count - pi / 2), 50 + 40 * sin(index * 2 * pi / keypoint_count - pi / 2)] for index in range(keypoint_count)]
+    if len(positions) != keypoint_count or any(len(position) != 2 or any(coordinate < 0 or coordinate > 100 for coordinate in position) for position in positions):
+        raise ValueError("Cada keypoint necesita una posición x/y entre 0 y 100")
+    return positions
+
+
 def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:
     if not db.get(UserWorkspace, (workspace_id, user.id)):
         raise ValueError("El usuario no pertenece a ese workspace")
@@ -280,11 +302,14 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
             if current is None:
                 raise ValueError("La clase no pertenece al proyecto")
             keypoints = item.keypoints if item.keypoints is not None else current.get("keypoints")
+            normalized_keypoints = normalize_keypoints(keypoints or DEFAULT_KEYPOINTS)
+            skeleton = item.skeleton if item.skeleton is not None else current.get("skeleton")
+            positions = item.skeleton_positions if item.skeleton_positions is not None else current.get("skeleton_positions")
             classes.append({
                 **current,
                 "name": name,
                 "color": item.color or current["color"],
-                **({"keypoints": normalize_keypoints(keypoints or DEFAULT_KEYPOINTS)} if project_type == ProjectType.KEYPOINTS else {}),
+                **({"keypoints": normalized_keypoints, "skeleton": normalize_skeleton(skeleton, len(normalized_keypoints)), "skeleton_positions": normalize_skeleton_positions(positions, len(normalized_keypoints))} if project_type == ProjectType.KEYPOINTS else {}),
             })
         else:
             keypoints = normalize_keypoints(item.keypoints or DEFAULT_KEYPOINTS) if project_type == ProjectType.KEYPOINTS else None
@@ -292,7 +317,7 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
                 "id": next_id,
                 "name": name,
                 "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)],
-                **({"keypoints": keypoints} if keypoints else {}),
+                **({"keypoints": keypoints, "skeleton": normalize_skeleton(item.skeleton, len(keypoints)), "skeleton_positions": normalize_skeleton_positions(item.skeleton_positions, len(keypoints))} if keypoints else {}),
             })
             next_id += 1
     if not classes:

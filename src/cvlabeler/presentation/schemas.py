@@ -77,6 +77,8 @@ class ClassInput(BaseModel):
     name: str = Field(min_length=1, max_length=50)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     keypoints: list[str] | None = Field(default=None, max_length=50)
+    skeleton: list[list[int]] | None = Field(default=None, max_length=1225)
+    skeleton_positions: list[list[float]] | None = Field(default=None, max_length=50)
 
 
 class ClassesUpdateInput(BaseModel):
