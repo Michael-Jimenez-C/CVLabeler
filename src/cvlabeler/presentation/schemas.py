@@ -298,3 +298,38 @@ class AnnotationsInput(BaseModel):
     annotations: list[AnnotationInput] = Field(max_length=2000)
     caption: str | None = Field(default=None, max_length=2000)
     done: bool
+
+
+class ModelInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    method: Literal["api"] = "api"
+    url: str = Field(min_length=1, max_length=255)
+    api_key: str | None = Field(default=None, max_length=255)
+    token_ttl_minutes: int = Field(default=60, ge=5, le=1440)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        return normalize_name(value)
+
+    @field_validator("url")
+    @classmethod
+    def valid_url(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"https?://[^\s/?#]+[^\s]*", value):
+            raise ValueError("La URL del modelo debe empezar por http:// o https://")
+        return value
+
+
+class PrelabelInput(BaseModel):
+    model_id: int = Field(ge=1)
+
+
+class PredictionResultInput(BaseModel):
+    task_id: str = Field(min_length=1, max_length=36)
+    annotations: list[AnnotationInput] = Field(default_factory=list, max_length=2000)
+    caption: str | None = Field(default=None, max_length=2000)
+
+
+class PredictionResultsInput(BaseModel):
+    results: list[PredictionResultInput] = Field(max_length=1000)

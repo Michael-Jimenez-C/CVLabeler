@@ -42,3 +42,7 @@ JOB_STATUS_NAMES = {
 }
 
 RESOURCE_TYPE_NAMES = {ResourceType.IMAGE: "image"}
+
+MODEL_METHODS = ("api",)
+
+PREDICTION_REQUEST_STATUSES = ("pending", "received", "completed", "failed")

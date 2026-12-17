@@ -86,6 +86,7 @@ uv run uvicorn main:app --app-dir src
 | `S3_ENDPOINT_URL` | Endpoint del almacenamiento; en Compose usa el servicio `silo`. |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
+| `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
@@ -109,6 +110,10 @@ Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionar
 El menú **Subir datos** del panel lateral del proyecto abre una vista para crear un lote nuevo: escribes el nombre del job, arrastras las imágenes (o las seleccionas) y se crea el job con todo cargado, asignado a ti en etiquetado. Las imágenes solo se pueden subir a jobs sin asignar o en etiquetado; un job en revisión o dataset no admite nuevas imágenes.
 
 Si sueltas un video en un proyecto de bounding boxes (MP4/WebM, uno a la vez), aparece un paso intermedio con dos caminos, ambos con extracción de frames en el propio navegador. En los demás tipos solo se ofrece dividir en frames. **Dividir en frames** (preview con controles, muestreo cada N segundos o cada N frames y contador en vivo de imágenes; los frames pasan a la lista normal) o **Etiquetar video y dividir** (una vista con el mismo layout del etiquetador: dibujas cajas o polígonos sobre el video marcando keyframes; cada forma se mantiene desde que la creas, se interpola linealmente entre keyframes al mover la línea de tiempo —los polígonos interpolan vértice a vértice cuando ambos keyframes tienen el mismo número de vértices—, arrastrarla, redimensionarla con los anchors o mover sus vértices crea un keyframe nuevo en ese instante, y eliminarla la hace desaparecer desde ese momento sin perder su historia; al finalizar cada frame muestreado queda como imagen del job con sus anotaciones ya guardadas).
+
+## Modelos y preetiquetado
+
+La pestaña **Modelos** del proyecto permite a los admins registrar modelos externos (método **API**): nombre, URL del endpoint, API key opcional (se envía como `Authorization: Bearer` y nunca se muestra de vuelta) y vigencia del token temporal. Desde la vista de un job sin asignar o en etiquetado, **Preetiquetar** envía al modelo las imágenes sin terminar junto con un token temporal; el modelo descarga cada imagen con ese token y puede devolver las anotaciones en la misma respuesta (`results`) o contestar `{"status": "received"}` y enviarlas después a `results_url`. Las predicciones se validan con las mismas reglas del editor y solo se aplican a imágenes sin anotaciones ni terminadas. La pestaña muestra el contrato completo y el estado de las solicitudes recientes.
 
 ## Versiones y exportación del dataset
 

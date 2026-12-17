@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import exporters
+from cvlabeler.application import exporters, prelabeling
 from cvlabeler.application.service import (
     assign_task_splits,
     close_account,
@@ -32,10 +32,10 @@ from cvlabeler.application.service import (
     update_project_classes,
     version_dict,
 )
-from cvlabeler.config import ALLOW_NEW_USERS
+from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
 from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
+from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, ModelRecord, PredictionRequest, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
     AccountDeleteInput,
     AccountUpdateInput,
@@ -48,7 +48,10 @@ from cvlabeler.presentation.schemas import (
     JobStatusInput,
     LoginInput,
     MemberRoleInput,
+    ModelInput,
     PasswordUpdateInput,
+    PredictionResultsInput,
+    PrelabelInput,
     ProjectInput,
     RegisterInput,
     ResourceDeleteInput,
@@ -171,6 +174,18 @@ def user_job(db: Session, user: User, job_id: int, workspace_id: str) -> Labelin
     if not job:
         raise HTTPException(status_code=404, detail="Job no encontrado")
     return job
+
+
+def user_model(db: Session, user: User, model_id: int, workspace_id: str) -> ModelRecord:
+    model = db.scalar(
+        select(ModelRecord)
+        .join(Project, Project.id == ModelRecord.project_id)
+        .join(UserWorkspace, UserWorkspace.workspace_id == Project.workspace_id)
+        .where(ModelRecord.id == model_id, UserWorkspace.user_id == user.id, UserWorkspace.workspace_id == workspace_id)
+    )
+    if not model:
+        raise HTTPException(status_code=404, detail="Modelo no encontrado")
+    return model
 
 
 def user_task(db: Session, user: User, task_id: str, workspace_id: str) -> Task:
@@ -501,6 +516,7 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
+        prelabeling.delete_project_models(db, project.id)
         db.delete(project)
         db.commit()
         return Response(status_code=204)
@@ -919,6 +935,7 @@ async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = De
             select(Resource).join(Task, Task.resource_id == Resource.id).where(Task.labeling_job_id == job.id)
         ).all()
         keys = [resource.prefix for resource in resources]
+        prelabeling.delete_job_predictions(db, job.id)
         db.delete(job)
         db.flush()
         for resource in resources:
@@ -1061,4 +1078,122 @@ async def get_image(task_id: str, db: Session = Depends(get_db), user: User = De
     def work():
         task = user_task(db, user, task_id, workspace_id)
         return stream_s3_image(task.resource.prefix)
+    return await to_thread(work)
+
+
+@router.get("/projects/{project_id}/models")
+async def list_models(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        models = db.scalars(select(ModelRecord).where(ModelRecord.project_id == project.id).order_by(ModelRecord.id)).all()
+        return [prelabeling.model_dict(model) for model in models]
+    return await to_thread(work)
+
+
+@router.post("/projects/{project_id}/models", status_code=201)
+async def add_model(project_id: int, data: ModelInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        model = ModelRecord(
+            project_id=project.id,
+            name=data.name,
+            method=data.method,
+            url=data.url,
+            api_key=data.api_key or None,
+            token_ttl_minutes=data.token_ttl_minutes,
+        )
+        db.add(model)
+        db.commit()
+        return prelabeling.model_dict(model)
+    return await to_thread(work)
+
+
+@router.patch("/models/{model_id}")
+async def update_model(model_id: int, data: ModelInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        model.name = data.name
+        model.method = data.method
+        model.url = data.url
+        model.token_ttl_minutes = data.token_ttl_minutes
+        if data.api_key is not None:
+            model.api_key = data.api_key or None
+        db.commit()
+        return prelabeling.model_dict(model)
+    return await to_thread(work)
+
+
+@router.delete("/models/{model_id}", status_code=204)
+async def remove_model(model_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        prelabeling.delete_model(db, model)
+        db.commit()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
+@router.get("/projects/{project_id}/prediction-requests")
+async def list_prediction_requests(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        requests = db.scalars(
+            select(PredictionRequest)
+            .where(PredictionRequest.project_id == project.id)
+            .options(joinedload(PredictionRequest.model))
+            .order_by(PredictionRequest.created_at.desc())
+            .limit(20)
+        ).all()
+        return [prelabeling.request_dict(db, item) for item in requests]
+    return await to_thread(work)
+
+
+@router.post("/jobs/{job_id}/prelabel", status_code=201)
+async def prelabel_job(job_id: int, data: PrelabelInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    base_url = PUBLIC_URL or str(request.base_url).rstrip("/")
+
+    def work():
+        job = user_job(db, user, job_id, workspace_id)
+        model = user_model(db, user, data.model_id, workspace_id)
+        try:
+            prediction_request, token, tasks = prelabeling.create_request(db, model, job, user)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        payload = prelabeling.build_payload(prediction_request, token, job.project, tasks, base_url)
+        summary = prelabeling.run_request(db, prediction_request, model, payload)
+        return {**prelabeling.request_dict(db, prediction_request), "summary": summary}
+    return await to_thread(work)
+
+
+def prelabel_token(request: Request, token: str | None) -> str | None:
+    authorization = request.headers.get("Authorization", "")
+    if authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return token
+
+
+@router.get("/prelabel/{request_id}/tasks/{task_id}/image")
+async def prelabel_image(request_id: str, task_id: str, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
+    def work():
+        prediction_request = prelabeling.authorize_request(db, request_id, prelabel_token(request, token))
+        if prediction_request is None:
+            raise HTTPException(status_code=401, detail="Token no válido o caducado")
+        task = db.get(Task, task_id) if task_id in prediction_request.task_ids else None
+        if task is None or task.project_id != prediction_request.project_id:
+            raise HTTPException(status_code=404, detail="Imagen no encontrada")
+        return stream_s3_image(task.resource.prefix)
+    return await to_thread(work)
+
+
+@router.post("/prelabel/{request_id}/results")
+async def prelabel_results(request_id: str, data: PredictionResultsInput, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
+    def work():
+        prediction_request = prelabeling.authorize_request(db, request_id, prelabel_token(request, token))
+        if prediction_request is None:
+            raise HTTPException(status_code=401, detail="Token no válido o caducado")
+        summary = prelabeling.apply_results(db, prediction_request, data.results)
+        return {**summary, "status": prediction_request.status}
     return await to_thread(work)

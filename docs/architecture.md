@@ -12,7 +12,8 @@ cvlabeler/
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
-│       │   └── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
+│       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
+│       │   └── prelabeling.py          # Modelos de preetiquetado: solicitudes, tokens temporales, llamada HTTP y resultados
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   └── storage.py              # Objetos S3, streams y caché de exports mediante subida multipart
@@ -37,6 +38,7 @@ cvlabeler/
 │   │       ├── Upload.tsx              # Subida de imágenes con drag & drop que crea un job nuevo
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
+│   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
 │   │       ├── Annotator.tsx           # Editores de cajas, polígonos, keypoints, clasificación y captions
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
@@ -84,7 +86,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 
 ## Arranque y entrega del frontend
 
-- `initialize_database()` ejecuta `Base.metadata.create_all`, aplica la adición idempotente de `tasks.split` en bases anteriores, inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
+- `initialize_database()` ejecuta `Base.metadata.create_all`, aplica adiciones idempotentes de columnas en bases anteriores (`tasks.split`, columnas de `models` y `predictions.request_id`, entre otras), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.

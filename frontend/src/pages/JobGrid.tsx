@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload } from "lucide-react";
+import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, JobDetail, JobStatus, LabelClass } from "../types";
+import type { Annotation, JobDetail, JobStatus, LabelClass, PredictionModel, PrelabelResponse } from "../types";
 import { JOB_TRANSITIONS, skeletonFor } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
@@ -75,13 +75,33 @@ export default function JobGrid({ jobId, navigate }: Props) {
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   };
+  const [models, setModels] = useState<PredictionModel[]>([]);
+  const [prelabelOpen, setPrelabelOpen] = useState(false);
+  const [prelabelModel, setPrelabelModel] = useState<number>();
+  const [prelabelResult, setPrelabelResult] = useState<PrelabelResponse>();
+  const projectId = job?.project_id;
+  useEffect(() => {
+    if (!projectId) return;
+    api<PredictionModel[]>(`/api/projects/${projectId}/models`).then((items) => { setModels(items); setPrelabelModel(items[0]?.id); }).catch(() => setModels([]));
+  }, [projectId]);
+  const prelabel = async () => {
+    if (prelabelModel === undefined) return;
+    setBusy(true);
+    setError("");
+    try {
+      setPrelabelResult(await api<PrelabelResponse>(`/api/jobs/${jobId}/prelabel`, { method: "POST", body: JSON.stringify({ model_id: prelabelModel }) }));
+      await load();
+    } catch (reason) { setError((reason as Error).message); setPrelabelOpen(false); }
+    finally { setBusy(false); }
+  };
+  const closePrelabel = () => { setPrelabelOpen(false); setPrelabelResult(undefined); };
   const tasks = job?.tasks || [];
   const progress = job?.image_count ? Math.round(job.annotated_count / job.image_count * 100) : 0;
 
   const canUpload = job ? job.status !== "review" && job.status !== "dataset" : false;
 
   return <ProjectLayout project={job?.project} navigate={navigate} active="annotate">
-    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => setConfirmFinish(true)}><CheckCircle2 size={17} /> Finalizar revisión</button>}{canUpload && <button className="secondary" onClick={() => input.current?.click()}><Upload size={17} /> Subir imágenes</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
+    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => setConfirmFinish(true)}><CheckCircle2 size={17} /> Finalizar revisión</button>}{canUpload && models.length > 0 && <button className="secondary" onClick={() => setPrelabelOpen(true)}><Bot size={17} /> Preetiquetar</button>}{canUpload && <button className="secondary" onClick={() => input.current?.click()}><Upload size={17} /> Subir imágenes</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
@@ -93,5 +113,22 @@ export default function JobGrid({ jobId, navigate }: Props) {
     <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
     {job && splitTarget && <SplitModal jobs={[job]} target={splitTarget} onClose={() => setSplitTarget(undefined)} onDone={load} />}
     {job && confirmFinish && <ConfirmModal title="Finalizar revisión" message={`Se aprobarán ${job.annotated_count} imágenes al dataset y ${job.image_count - job.annotated_count} rechazadas volverán a etiquetado.`} confirmLabel="Finalizar revisión" danger={false} busy={busy} onConfirm={() => void finishReview()} onClose={() => setConfirmFinish(false)} />}
+    {job && prelabelOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) closePrelabel(); }}>
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="prelabel-title">
+        {!busy && <button className="modal-close icon-button" aria-label="Cerrar" onClick={closePrelabel}><X size={18} /></button>}
+        <span className="eyebrow">{job.image_count - job.annotated_count} IMÁGENES PENDIENTES</span>
+        <h2 id="prelabel-title">Preetiquetar job</h2>
+        {prelabelResult ? <>
+          <p>{prelabelResult.status === "failed" ? `La solicitud falló: ${prelabelResult.error}` : prelabelResult.summary ? `El modelo devolvió ${prelabelResult.summary.accepted} resultados; se aplicaron ${prelabelResult.summary.applied} a imágenes sin anotaciones.` : "El modelo recibió la solicitud y enviará los resultados más tarde. Revisa su estado en la pestaña Modelos del proyecto."}</p>
+          {!!prelabelResult.summary?.rejected.length && <div className="distribution-note">{prelabelResult.summary.rejected.length} resultados rechazados. Primer error: {prelabelResult.summary.rejected[0].error}</div>}
+          <div className="modal-actions"><button className="primary" onClick={closePrelabel}>Cerrar</button></div>
+        </> : <>
+          <p>Se envían al modelo las imágenes sin terminar de este job. Las predicciones solo se aplican a las que no tienen anotaciones.</p>
+          <label>Modelo<select value={prelabelModel} disabled={busy} onChange={(event) => setPrelabelModel(Number(event.target.value))}>{models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>
+          {busy && <div className="operation-progress" role="progressbar" aria-label="Esperando al modelo"><i /></div>}
+          <div className="modal-actions"><button className="secondary" onClick={closePrelabel} disabled={busy}>Cancelar</button><button className="primary" onClick={() => void prelabel()} disabled={busy || prelabelModel === undefined}>{busy ? "Esperando al modelo…" : "Preetiquetar"}</button></div>
+        </>}
+      </section>
+    </div>}
   </ProjectLayout>;
 }

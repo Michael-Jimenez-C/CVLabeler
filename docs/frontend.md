@@ -12,6 +12,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
+| `/projects/{id}/models` | `Models` (modelos de preetiquetado, solicitudes recientes y contrato; solo admins crean, editan o eliminan, el rol se obtiene de `GET /api/organization`) |
 | `/projects/{id}/upload` | `Upload` |
 | `/jobs/{id}` | `JobGrid` |
 | `/tasks/{uuid}` | `Annotator` |
@@ -35,6 +36,8 @@ El modal de creación de versiones usa tarjetas para elegir **Sin augmentation**
 ## Imágenes de un job
 
 `JobGrid` solicita las imágenes en páginas de 100 mediante `GET /api/jobs/{id}?page=N&page_size=100`. Los filtros Todas, Sin etiquetar y Etiquetadas se aplican en el backend con `done`, reinician la página y muestran los totales globales del job. La navegación Anterior/Siguiente cambia de página sin cargar el resto de las tasks; los contadores de progreso y de cierre de revisión no dependen de la página visible.
+
+`JobGrid` muestra **Preetiquetar** cuando el proyecto tiene modelos y el job admite cambios (`unassigned`/`in_progress`). El modal elige el modelo, llama a `POST /api/jobs/{id}/prelabel`, espera la respuesta del modelo con una barra de progreso y resume resultados aceptados, aplicados y rechazados, o indica que el modelo los enviará después. Al terminar recarga las tasks.
 
 ## Editor de anotaciones
 

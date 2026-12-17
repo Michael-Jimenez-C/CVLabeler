@@ -739,3 +739,26 @@ a.primary { text-decoration: none; }
   .keypoint-classes .classes-row { grid-template-columns: 28px 1fr 50px 28px 28px; }
   .keypoint-classes .classes-row > .keypoint-template { display: flex; grid-column: 2 / 6; grid-row: 2; }
 }
+
+.model-list { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.model-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto 28px 28px; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid #2d3a4d; border-radius: 8px; background: #1b2531; color: #a78bfa; }
+.model-info { display: flex; flex-direction: column; min-width: 0; }
+.model-info strong { color: #dce7f3; font-size: 13px; }
+.model-info small, .model-meta { overflow: hidden; color: #7996b7; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.model-requests { margin-top: 26px; }
+.request-table { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; font-size: 12px; }
+.request-head, .request-row { display: grid; grid-template-columns: 170px minmax(0, 1fr) 70px minmax(0, 1.4fr) 90px; gap: 10px; align-items: center; padding: 6px 8px; }
+.request-head { color: #7996b7; font-size: 10px; font-weight: 650; text-transform: uppercase; }
+.request-row { border-radius: 6px; background: #1b2531; color: #dce7f3; }
+.request-status { padding: 2px 7px; border-radius: 6px; background: #2d3a4d; color: #c4d3e4; font-size: 10px; font-weight: 650; }
+.request-status.completed { background: #34d39922; color: #34d399; }
+.request-status.received, .request-status.pending { background: #38bdf822; color: #38bdf8; }
+.request-status.failed, .request-status.expired { background: #fb718522; color: #fb7185; }
+.request-error { display: block; margin-top: 4px; color: #fb7185; font-size: 10px; }
+.model-contract { margin-top: 26px; color: #a9bbd0; font-size: 12px; }
+.model-contract summary { cursor: pointer; color: #c4b5fd; font-weight: 650; }
+.model-contract pre { overflow-x: auto; padding: 12px; border: 1px solid #2d3a4d; border-radius: 8px; background: #101823; color: #dce7f3; font-size: 11px; }
+@media (max-width: 760px) {
+  .request-head { display: none; }
+  .request-row { grid-template-columns: 1fr 1fr; }
+}

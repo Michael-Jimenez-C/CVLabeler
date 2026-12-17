@@ -15,6 +15,7 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `SESSI
 | `S3_BUCKET` | `cvlabeler`; se crea si no existe al subir |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Configuran PostgreSQL en Compose |
 | `FRONTEND_DIST` | `frontend/dist`; normalmente no necesita override |
+| `PUBLIC_URL` | Opcional; URL base pública que se entrega a los modelos de preetiquetado para `image_url` y `results_url`. Sin valor se usa la URL base de la petición (puede ser incorrecta detrás de un proxy) |
 
 En Compose, `DATABASE_URL` debe usar el host `db` y credenciales coherentes con `POSTGRES_*`. No reutilices placeholders en un entorno expuesto.
 

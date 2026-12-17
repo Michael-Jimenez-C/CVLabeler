@@ -205,3 +205,39 @@ export interface WorkspaceResourcePage {
   page_size: number;
   pages: number;
 }
+
+export type ModelMethod = "api";
+
+export interface PredictionModel {
+  id: number;
+  name: string;
+  method: ModelMethod;
+  url: string;
+  has_api_key: boolean;
+  token_ttl_minutes: number;
+}
+
+export type PredictionRequestStatus = "pending" | "received" | "completed" | "failed" | "expired";
+
+export interface PredictionRequest {
+  id: string;
+  model_id: number;
+  model_name: string;
+  job_id: number | null;
+  status: PredictionRequestStatus;
+  error: string | null;
+  task_count: number;
+  result_count: number;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface PrelabelSummary {
+  accepted: number;
+  applied: number;
+  rejected: { task_id: string; error: string }[];
+}
+
+export interface PrelabelResponse extends PredictionRequest {
+  summary: PrelabelSummary | null;
+}

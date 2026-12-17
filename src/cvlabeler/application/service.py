@@ -26,6 +26,7 @@ from cvlabeler.infrastructure.database import (
     LabelingJob,
     ModelRecord,
     Prediction,
+    PredictionRequest,
     Project,
     ProjectTypeRecord,
     Resource,
@@ -180,6 +181,7 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
     db.execute(delete(DatasetVersion).where(DatasetVersion.project_id.in_(project_ids)))
     db.execute(delete(LabelingJob).where(LabelingJob.project_id.in_(project_ids)))
+    db.execute(delete(PredictionRequest).where(PredictionRequest.project_id.in_(project_ids)))
     db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
     db.execute(delete(Project).where(Project.workspace_id == workspace_id))
     db.execute(delete(Resource).where(Resource.workspace_id == workspace_id))
@@ -470,7 +472,12 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
 
 
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
-    project = task.job.project
+    task.data = validated_task_data(task.job.project, data)
+    task.done = data.done
+    db.commit()
+
+
+def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
     project_type = ProjectType(project.project_type)
     classes = {item["id"]: item for item in project.project_metadata.get("classes", [])}
     if any(annotation.class_id not in classes for annotation in data.annotations):
@@ -497,11 +504,10 @@ def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
             raise ValueError("Escribe una descripción antes de guardar")
     elif data.caption is not None:
         raise ValueError("Este tipo de proyecto no admite captions")
-    task.data = {"annotations": [annotation.model_dump(exclude_none=True) for annotation in data.annotations]}
+    task_data = {"annotations": [annotation.model_dump(exclude_none=True) for annotation in data.annotations]}
     if project_type == ProjectType.IMAGE_CAPTIONING:
-        task.data["caption"] = caption
-    task.done = data.done
-    db.commit()
+        task_data["caption"] = caption
+    return task_data
 
 
 def project_dict(db: Session, project: Project, *, include_class_counts: bool = True) -> dict:

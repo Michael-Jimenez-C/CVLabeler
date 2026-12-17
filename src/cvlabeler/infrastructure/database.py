@@ -98,6 +98,9 @@ class ModelRecord(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     url: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(100))
+    method: Mapped[str] = mapped_column(String(20), default="api")
+    api_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    token_ttl_minutes: Mapped[int] = mapped_column(Integer, default=60)
 
 
 class LabelingJob(Base):
@@ -127,11 +130,29 @@ class Task(Base):
     resource: Mapped[Resource] = relationship()
 
 
+class PredictionRequest(Base):
+    __tablename__ = "prediction_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    labeling_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_ids: Mapped[list] = mapped_column(JSON, default=list)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    model: Mapped[ModelRecord] = relationship()
+
+
 class Prediction(Base):
     __tablename__ = "predictions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"))
+    request_id: Mapped[str | None] = mapped_column(ForeignKey("prediction_requests.id"), nullable=True)
     data: Mapped[dict] = mapped_column(JSON)
 
 
@@ -185,6 +206,16 @@ def ensure_schema_compatibility() -> None:
             version_columns = {column["name"] for column in inspect(connection).get_columns("dataset_versions")}
             if "token_expires_at" not in version_columns:
                 connection.execute(text("ALTER TABLE dataset_versions ADD COLUMN token_expires_at TIMESTAMP"))
+        model_columns = {column["name"] for column in inspector.get_columns("models")}
+        if "method" not in model_columns:
+            connection.execute(text("ALTER TABLE models ADD COLUMN method VARCHAR(20) NOT NULL DEFAULT 'api'"))
+        if "api_key" not in model_columns:
+            connection.execute(text("ALTER TABLE models ADD COLUMN api_key VARCHAR(255)"))
+        if "token_ttl_minutes" not in model_columns:
+            connection.execute(text("ALTER TABLE models ADD COLUMN token_ttl_minutes INTEGER NOT NULL DEFAULT 60"))
+        prediction_columns = {column["name"] for column in inspector.get_columns("predictions")}
+        if "request_id" not in prediction_columns:
+            connection.execute(text("ALTER TABLE predictions ADD COLUMN request_id VARCHAR(36) REFERENCES prediction_requests(id)"))
 
 
 def get_db() -> Generator[Session]:
