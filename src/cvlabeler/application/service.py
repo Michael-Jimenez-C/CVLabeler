@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from math import cos, pi, sin
@@ -19,7 +20,7 @@ from cvlabeler.domain import (
     ProjectType,
     ResourceType,
 )
-from cvlabeler.infrastructure import storage
+from cvlabeler.infrastructure import secrets, storage
 from cvlabeler.infrastructure.database import (
     Base,
     DatasetVersion,
@@ -50,6 +51,8 @@ DEFAULT_KEYPOINTS = ["lt", "rt", "rb", "lb"]
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
+logger = logging.getLogger(__name__)
+
 
 def sanitize_image(stream) -> tuple[bytes, str]:
     data = stream.read(MAX_IMAGE_BYTES + 1)
@@ -71,9 +74,25 @@ def sanitize_image(stream) -> tuple[bytes, str]:
     return buffer.getvalue(), IMAGE_FORMATS[image.format]
 
 
+def encrypt_stored_api_keys() -> None:
+    """Cifra las API keys guardadas en texto plano antes de que existiera el cifrado en reposo."""
+    with Session(bind=engine) as db:
+        legacy = [model for model in db.scalars(select(ModelRecord).where(ModelRecord.api_key.is_not(None))) if not secrets.is_encrypted(model.api_key)]
+        if not legacy:
+            return
+        if secrets.KEY is None:
+            logger.warning("Hay %s API keys de modelos sin cifrar: configura ENCRIPTION_SECRET_KEY para cifrarlas", len(legacy))
+            return
+        for model in legacy:
+            model.api_key = secrets.encrypt_secret(model.api_key)
+        db.commit()
+        logger.info("Se cifraron %s API keys de modelos guardadas en texto plano", len(legacy))
+
+
 def initialize_database() -> None:
     Base.metadata.create_all(engine)
     ensure_schema_compatibility()
+    encrypt_stored_api_keys()
     with Session(bind=engine) as db:
         descriptions = {
             ProjectTypeRecord: {
@@ -181,6 +200,11 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
     db.execute(delete(DatasetVersion).where(DatasetVersion.project_id.in_(project_ids)))
     db.execute(delete(LabelingJob).where(LabelingJob.project_id.in_(project_ids)))
+    keys.extend(
+        model.config["weights_key"]
+        for model in db.scalars(select(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
+        if (model.config or {}).get("weights_key")
+    )
     db.execute(delete(PredictionRequest).where(PredictionRequest.project_id.in_(project_ids)))
     db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
     db.execute(delete(Project).where(Project.workspace_id == workspace_id))

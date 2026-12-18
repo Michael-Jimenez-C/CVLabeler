@@ -116,3 +116,7 @@ def cache_stream(key: str, chunks: Iterable[bytes], content_type: str) -> Iterat
 def delete_prefix(prefix: str) -> None:
     for key in list_keys(prefix):
         client.delete_object(Bucket=S3_BUCKET, Key=key)
+
+
+def download_file(key: str, path: str) -> None:
+    client.download_file(S3_BUCKET, key, path)

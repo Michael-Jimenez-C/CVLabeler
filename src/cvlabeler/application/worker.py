@@ -1,0 +1,138 @@
+"""Worker de preetiquetado: procesa en background las solicitudes LLM y YOLO en cola.
+
+Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
+(`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
+un UPDATE condicional y las que dejan de latir durante STALE_AFTER se vuelven a reclamar.
+"""
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+
+from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import ValidationError
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.orm import Session, joinedload
+
+from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
+from cvlabeler.application.prelabeling import apply_results
+from cvlabeler.infrastructure import storage
+from cvlabeler.infrastructure.database import PredictionRequest, Project, SessionLocal, Task
+from cvlabeler.presentation.schemas import PredictionResultInput
+
+logger = logging.getLogger("cvlabeler.worker")
+
+POLL_SECONDS = 2
+STALE_AFTER = timedelta(minutes=30)
+MAX_REPORTED_ERRORS = 5
+
+
+def claimable(now: datetime):
+    return or_(
+        PredictionRequest.status == "queued",
+        and_(PredictionRequest.status == "running", PredictionRequest.heartbeat_at < now - STALE_AFTER),
+    )
+
+
+def claim_next(db: Session) -> PredictionRequest | None:
+    now = datetime.now(timezone.utc)
+    candidate = db.scalar(select(PredictionRequest.id).where(claimable(now)).order_by(PredictionRequest.created_at).limit(1))
+    if candidate is None:
+        db.rollback()
+        return None
+    claimed = db.execute(
+        update(PredictionRequest)
+        .where(PredictionRequest.id == candidate, claimable(now))
+        .values(status="running", heartbeat_at=now, error=None)
+    ).rowcount
+    db.commit()
+    return db.get(PredictionRequest, candidate) if claimed == 1 else None
+
+
+def build_predictor(request: PredictionRequest, project: Project):
+    if request.model.method == "llm":
+        return LlmPredictor(request.model, project)
+    if request.model.method == "yolo":
+        from cvlabeler.application.yolo_prelabel import YoloPredictor
+        return YoloPredictor(request.model, project)
+    raise FatalPredictionError("El método del modelo no se procesa en el worker")
+
+
+def finish(db: Session, request_id: str, status: str, error: str | None) -> None:
+    request = db.get(PredictionRequest, request_id)
+    if request is not None:
+        request.status = status
+        request.error = error
+        request.heartbeat_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def process(db: Session, request: PredictionRequest, stop: threading.Event) -> None:
+    request_id = request.id
+    project = db.get(Project, request.project_id)
+    errors: list[str] = []
+    accepted = 0
+    try:
+        predictor = build_predictor(request, project)
+        for task_id in list(request.task_ids):
+            if stop.is_set():
+                finish(db, request_id, "queued", None)
+                logger.info("Solicitud %s devuelta a la cola al detener el worker", request_id)
+                return
+            db.expire_all()
+            request = db.get(PredictionRequest, request_id)
+            if request is None or request.status != "running":
+                logger.info("Solicitud %s cancelada o eliminada durante el proceso", request_id)
+                return
+            task = db.scalar(select(Task).where(Task.id == task_id).options(joinedload(Task.resource)))
+            if task is None or task.done or task.project_id != request.project_id:
+                continue
+            try:
+                image, _ = storage.download_image(task.resource.prefix)
+                result = PredictionResultInput.model_validate({"task_id": task.id, **predictor.predict(image)})
+            except (PredictionError, ValidationError, ClientError, BotoCoreError) as error:
+                message = str(error) if isinstance(error, PredictionError) else "resultado o imagen no válidos"
+                errors.append(f"{task.resource.name}: {message}")
+                continue
+            summary = apply_results(db, request, [result], update_status=False)
+            accepted += summary["accepted"]
+            errors.extend(f"{task.resource.name}: {item['error']}" for item in summary["rejected"])
+            request.heartbeat_at = datetime.now(timezone.utc)
+            db.commit()
+    except FatalPredictionError as error:
+        db.rollback()
+        finish(db, request_id, "failed", str(error))
+        return
+    except Exception:
+        logger.exception("Error inesperado procesando la solicitud %s", request_id)
+        db.rollback()
+        finish(db, request_id, "failed", "Error inesperado del worker; revisa sus logs")
+        return
+    detail = None
+    if errors:
+        shown = "; ".join(errors[:MAX_REPORTED_ERRORS])
+        more = len(errors) - MAX_REPORTED_ERRORS
+        detail = f"{len(errors)} imágenes con error: {shown}" + (f" (y {more} más)" if more > 0 else "")
+    finish(db, request_id, "completed" if accepted or not errors else "failed", detail)
+
+
+def run_once(stop: threading.Event) -> bool:
+    with SessionLocal() as db:
+        request = claim_next(db)
+        if request is None:
+            return False
+        logger.info("Procesando solicitud de preetiquetado %s (%s imágenes)", request.id, len(request.task_ids))
+        process(db, request, stop)
+        return True
+
+
+def run_worker(stop: threading.Event) -> None:
+    logger.info("Worker de preetiquetado iniciado")
+    while not stop.is_set():
+        try:
+            worked = run_once(stop)
+        except Exception:
+            logger.exception("Fallo del worker al reclamar solicitudes; reintentando")
+            worked = False
+        if not worked:
+            stop.wait(POLL_SECONDS)
+    logger.info("Worker de preetiquetado detenido")

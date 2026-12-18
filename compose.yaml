@@ -1,14 +1,32 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        YOLO_DEVICE: ${YOLO_DEVICE:-none}
     ports:
       - "8000:8000"
     env_file: .env
+    environment:
+      EMBEDDED_WORKER: "false"
     depends_on:
       db:
         condition: service_healthy
       silo:
         condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      args:
+        YOLO_DEVICE: ${YOLO_DEVICE:-none}
+    command: ["python", "-m", "cvlabeler.worker"]
+    env_file: .env
+    volumes:
+      - model_cache:/tmp/cvlabeler-models
+    depends_on:
+      app:
+        condition: service_started
 
   db:
     image: postgres:17-alpine
@@ -41,3 +59,4 @@ services:
 volumes:
   postgres_data:
   silo_data:
+  model_cache:

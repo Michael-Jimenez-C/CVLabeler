@@ -43,6 +43,14 @@ JOB_STATUS_NAMES = {
 
 RESOURCE_TYPE_NAMES = {ResourceType.IMAGE: "image"}
 
-MODEL_METHODS = ("api",)
+MODEL_METHODS = ("api", "llm", "yolo")
 
-PREDICTION_REQUEST_STATUSES = ("pending", "received", "completed", "failed")
+# Tipos de proyecto que cada método sabe preetiquetar.
+MODEL_METHOD_PROJECT_TYPES = {
+    "api": frozenset(ProjectType),
+    "llm": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.IMAGE_CAPTIONING}),
+    "yolo": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION}),
+}
+
+# pending/received: flujo API con token. queued/running: cola del worker (LLM y YOLO).
+PREDICTION_REQUEST_STATUSES = ("pending", "received", "queued", "running", "completed", "failed")

@@ -16,6 +16,10 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `SESSI
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Configuran PostgreSQL en Compose |
 | `FRONTEND_DIST` | `frontend/dist`; normalmente no necesita override |
 | `PUBLIC_URL` | Opcional; URL base pública que se entrega a los modelos de preetiquetado para `image_url` y `results_url`. Sin valor se usa la URL base de la petición (puede ser incorrecta detrás de un proxy) |
+| `YOLO_DEVICE` | `none` (predeterminado): oculta y rechaza el método YOLO en backend y frontend. `cpu` o `cuda`: lo habilita y elige el dispositivo de inferencia. En Compose es también el argumento de build que instala PyTorch CPU (`yolo-cpu`) o con CUDA (`yolo-cuda`) |
+| `EMBEDDED_WORKER` | `true`: la app arranca el worker de preetiquetado en un hilo. Con `false` hay que ejecutar `python -m cvlabeler.worker` aparte (Compose lo hace en el servicio `worker`) |
+| `MODEL_CACHE_DIR` | Carpeta local del worker para cachear pesos `.pt` descargados de S3; por defecto `<tmp>/cvlabeler-models` (volumen `model_cache` en Compose) |
+| `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes en base64 o hexadecimal (`openssl rand -base64 32`) con la que se cifran en reposo, con AES-256-GCM, las API keys de los modelos. Sin ella no se pueden guardar API keys y las cifradas no se pueden usar; un valor mal formado impide arrancar. Debe ser la misma en la app y en el worker, y si cambia hay que volver a introducir las API keys |
 
 En Compose, `DATABASE_URL` debe usar el host `db` y credenciales coherentes con `POSTGRES_*`. No reutilices placeholders en un entorno expuesto.
 
@@ -25,5 +29,6 @@ En Compose, `DATABASE_URL` debe usar el host `db` y credenciales coherentes con 
 - SILO S3: puerto `9000`.
 - Consola SILO: `http://localhost:9001`.
 - PostgreSQL: servicio interno `db`, con volumen persistente.
+- Worker de preetiquetado: servicio `worker` (misma imagen, `python -m cvlabeler.worker`); la app se arranca con `EMBEDDED_WORKER=false`. Con `YOLO_DEVICE=cuda` el contenedor necesita además acceso a la GPU (por ejemplo CDI en Podman), que no se configura en `compose.yaml`.
 
-Los datos de PostgreSQL y SILO usan volúmenes `postgres_data` y `silo_data`; no los elimines como parte de una prueba ordinaria.
+Los datos de PostgreSQL y SILO usan volúmenes `postgres_data` y `silo_data` (el caché de pesos usa `model_cache`); no los elimines como parte de una prueba ordinaria.

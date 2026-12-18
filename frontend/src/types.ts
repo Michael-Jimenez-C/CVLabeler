@@ -206,7 +206,21 @@ export interface WorkspaceResourcePage {
   pages: number;
 }
 
-export type ModelMethod = "api";
+export type ModelMethod = "api" | "llm" | "yolo";
+export type LlmPresetId = "claude" | "gemini" | "openai";
+export type LlmEffort = "default" | "low" | "medium" | "high";
+
+export interface ModelConfig {
+  body?: Record<string, unknown>;
+  preset?: LlmPresetId;
+  model?: string;
+  effort?: LlmEffort;
+  instructions?: string;
+  confidence?: number;
+  class_map?: Record<string, number>;
+  weights_name?: string;
+  has_weights?: boolean;
+}
 
 export interface PredictionModel {
   id: number;
@@ -215,14 +229,31 @@ export interface PredictionModel {
   url: string;
   has_api_key: boolean;
   token_ttl_minutes: number;
+  config: ModelConfig;
 }
 
-export type PredictionRequestStatus = "pending" | "received" | "completed" | "failed" | "expired";
+export interface LlmPreset {
+  id: LlmPresetId;
+  label: string;
+  base_url: string;
+  model: string;
+}
+
+export interface ModelOptions {
+  methods: ModelMethod[];
+  project_types: Partial<Record<ModelMethod, number[]>>;
+  llm_presets: LlmPreset[];
+  yolo_device: "none" | "cpu" | "cuda";
+  max_weights_mb: number;
+}
+
+export type PredictionRequestStatus = "pending" | "received" | "queued" | "running" | "completed" | "failed" | "expired";
 
 export interface PredictionRequest {
   id: string;
   model_id: number;
   model_name: string;
+  method: ModelMethod;
   job_id: number | null;
   status: PredictionRequestStatus;
   error: string | null;

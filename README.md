@@ -87,6 +87,9 @@ uv run uvicorn main:app --app-dir src
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
+| `YOLO_DEVICE` | `none`, `cpu` o `cuda`: habilita el preetiquetado con pesos YOLO y, en Compose, la variante de PyTorch de la imagen. |
+| `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
+| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado dentro de la app; Compose usa el servicio `worker`. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
@@ -113,7 +116,13 @@ Si sueltas un video en un proyecto de bounding boxes (MP4/WebM, uno a la vez), a
 
 ## Modelos y preetiquetado
 
-La pestaña **Modelos** del proyecto permite a los admins registrar modelos externos (método **API**): nombre, URL del endpoint, API key opcional (se envía como `Authorization: Bearer` y nunca se muestra de vuelta) y vigencia del token temporal. Desde la vista de un job sin asignar o en etiquetado, **Preetiquetar** envía al modelo las imágenes sin terminar junto con un token temporal; el modelo descarga cada imagen con ese token y puede devolver las anotaciones en la misma respuesta (`results`) o contestar `{"status": "received"}` y enviarlas después a `results_url`. Las predicciones se validan con las mismas reglas del editor y solo se aplican a imágenes sin anotaciones ni terminadas. La pestaña muestra el contrato completo y el estado de las solicitudes recientes.
+La pestaña **Modelos** del proyecto permite a los admins registrar modelos para preetiquetar las imágenes pendientes de un job (botón **Preetiquetar** en su vista). Las predicciones se validan con las mismas reglas del editor y solo se aplican a imágenes sin anotaciones ni terminadas. Hay tres métodos:
+
+- **API externa** (todos los tipos de proyecto): CVLabeler llama a tu endpoint con las tareas, un token temporal para descargar las imágenes, las etiquetas que acepta (`accepted_labels`) y un body JSON personalizado opcional. El modelo devuelve las anotaciones en la misma respuesta o contesta `{"status": "received"}` y las envía después a `results_url`. Es la opción con más control.
+- **LLM de visión** (bounding boxes e image captioning): preset principal **Claude** (SDK oficial de Anthropic, `claude-opus-5-5` por defecto), **Gemini** (`gemini-3.6-flash` por defecto, con su formato de cajas nativo) o cualquier API **compatible con OpenAI**. Las API keys se guardan cifradas con `ENCRIPTION_SECRET_KEY`; el uso de la API de cada proveedor se factura aparte de sus suscripciones de chat. CVLabeler fija el prompt y el formato JSON de cada tipo de proyecto; puedes añadir instrucciones.
+- **Pesos YOLO `.pt`** (bounding boxes y clasificación): subes un modelo de Ultralytics y un worker lo ejecuta en background. Requiere `YOLO_DEVICE=cpu` o `cuda` (ver configuración); con `none` la opción no aparece.
+
+LLM y YOLO se procesan en una cola: el worker corre dentro de la app en desarrollo (`EMBEDDED_WORKER=true`) y como servicio `worker` en Compose. Para usar YOLO fuera de Docker instala `uv sync --extra yolo-cpu` (o `yolo-cuda`).
 
 ## Versiones y exportación del dataset
 

@@ -99,8 +99,9 @@ class ModelRecord(Base):
     url: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(100))
     method: Mapped[str] = mapped_column(String(20), default="api")
-    api_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    api_key: Mapped[str | None] = mapped_column(Text, nullable=True)  # cifrada con AES-256-GCM (infrastructure/secrets.py)
     token_ttl_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class LabelingJob(Base):
@@ -142,6 +143,7 @@ class PredictionRequest(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     model: Mapped[ModelRecord] = relationship()
@@ -210,9 +212,19 @@ def ensure_schema_compatibility() -> None:
         if "method" not in model_columns:
             connection.execute(text("ALTER TABLE models ADD COLUMN method VARCHAR(20) NOT NULL DEFAULT 'api'"))
         if "api_key" not in model_columns:
-            connection.execute(text("ALTER TABLE models ADD COLUMN api_key VARCHAR(255)"))
+            connection.execute(text("ALTER TABLE models ADD COLUMN api_key TEXT"))
+        elif connection.dialect.name == "postgresql":
+            api_key_type = next(column["type"] for column in inspector.get_columns("models") if column["name"] == "api_key")
+            if getattr(api_key_type, "length", None):
+                # El valor cifrado (nonce + tag en base64) ya no cabe en VARCHAR(255).
+                connection.execute(text("ALTER TABLE models ALTER COLUMN api_key TYPE TEXT"))
         if "token_ttl_minutes" not in model_columns:
             connection.execute(text("ALTER TABLE models ADD COLUMN token_ttl_minutes INTEGER NOT NULL DEFAULT 60"))
+        if "config" not in model_columns:
+            connection.execute(text("ALTER TABLE models ADD COLUMN config JSON"))
+        request_columns = {column["name"] for column in inspector.get_columns("prediction_requests")}
+        if "heartbeat_at" not in request_columns:
+            connection.execute(text("ALTER TABLE prediction_requests ADD COLUMN heartbeat_at TIMESTAMP WITH TIME ZONE"))
         prediction_columns = {column["name"] for column in inspector.get_columns("predictions")}
         if "request_id" not in prediction_columns:
             connection.execute(text("ALTER TABLE predictions ADD COLUMN request_id VARCHAR(36) REFERENCES prediction_requests(id)"))

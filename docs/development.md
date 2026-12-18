@@ -30,6 +30,19 @@ npm run dev
 
 Abre `http://localhost:5173`. El backend queda en `http://localhost:8000` y Vite redirige `/api`.
 
+El worker de preetiquetado (LLM y YOLO) corre en un hilo del backend mientras `EMBEDDED_WORKER=true`. Para ejecutarlo como proceso aparte, pon `EMBEDDED_WORKER=false` y lanza en otra terminal:
+
+```bash
+uv run python -m cvlabeler.worker
+```
+
+Para habilitar YOLO instala uno de los extras (son excluyentes) y define `YOLO_DEVICE` igual:
+
+```bash
+uv sync --extra yolo-cpu    # PyTorch CPU (~200 MB), YOLO_DEVICE=cpu
+uv sync --extra yolo-cuda   # PyTorch con CUDA 12.6 (varios GB), YOLO_DEVICE=cuda
+```
+
 ## Build integrado
 
 ```bash
@@ -63,6 +76,7 @@ podman compose up --build
 - **Persistencia**: verifica el cambio tanto en SQLite como en PostgreSQL cuando dependas de tipos, constraints o comportamiento específico del motor.
 - **S3**: verifica subida, lectura y borrado cuando modifiques recursos, jobs o almacenamiento.
 - **Docker/Compose**: ejecuta el build o arranque correspondiente y comprueba la aplicación integrada.
+- **Preetiquetado**: ejercita el método afectado contra un endpoint o proveedor de prueba (un mock HTTP basta para API, Claude vía `base_url` y compatibles con OpenAI) y comprueba estados de la solicitud, anotaciones aplicadas y que no se sobrescriben tasks con trabajo. Las pruebas contra proveedores reales tienen coste: pide permiso antes.
 
 Actualmente no hay una suite de tests automatizados ni scripts `test`/lint configurados en los manifiestos. No afirmes que tales comandos existen o pasaron. Si agregas pruebas, sigue las convenciones del toolchain, documenta el comando en `README.md` y en `docs/development.md`, y ejecútalas antes de entregar.
 

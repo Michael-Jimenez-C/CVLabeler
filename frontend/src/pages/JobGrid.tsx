@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload, X } from "lucide-react";
+import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, Cpu, ImagePlus, Sparkles, Upload, Webhook, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, JobDetail, JobStatus, LabelClass, PredictionModel, PrelabelResponse } from "../types";
+import type { Annotation, JobDetail, JobStatus, LabelClass, ModelOptions, PredictionModel, PrelabelResponse } from "../types";
 import { JOB_TRANSITIONS, skeletonFor } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
@@ -82,7 +82,11 @@ export default function JobGrid({ jobId, navigate }: Props) {
   const projectId = job?.project_id;
   useEffect(() => {
     if (!projectId) return;
-    api<PredictionModel[]>(`/api/projects/${projectId}/models`).then((items) => { setModels(items); setPrelabelModel(items[0]?.id); }).catch(() => setModels([]));
+    Promise.all([api<PredictionModel[]>(`/api/projects/${projectId}/models`), api<ModelOptions>("/api/model-options")]).then(([items, options]) => {
+      const usable = items.filter((model) => options.methods.includes(model.method) && (model.method !== "yolo" || model.config.has_weights));
+      setModels(usable);
+      setPrelabelModel(usable[0]?.id);
+    }).catch(() => setModels([]));
   }, [projectId]);
   const prelabel = async () => {
     if (prelabelModel === undefined) return;
@@ -119,12 +123,20 @@ export default function JobGrid({ jobId, navigate }: Props) {
         <span className="eyebrow">{job.image_count - job.annotated_count} IMÁGENES PENDIENTES</span>
         <h2 id="prelabel-title">Preetiquetar job</h2>
         {prelabelResult ? <>
-          <p>{prelabelResult.status === "failed" ? `La solicitud falló: ${prelabelResult.error}` : prelabelResult.summary ? `El modelo devolvió ${prelabelResult.summary.accepted} resultados; se aplicaron ${prelabelResult.summary.applied} a imágenes sin anotaciones.` : "El modelo recibió la solicitud y enviará los resultados más tarde. Revisa su estado en la pestaña Modelos del proyecto."}</p>
+          <p>{prelabelResult.status === "failed" ? `La solicitud falló: ${prelabelResult.error}` : prelabelResult.status === "queued" ? `Solicitud en cola: el worker procesará ${prelabelResult.task_count} imágenes en segundo plano. Sigue el progreso en la pestaña Modelos y recarga el job al terminar.` : prelabelResult.summary ? `El modelo devolvió ${prelabelResult.summary.accepted} resultados; se aplicaron ${prelabelResult.summary.applied} a imágenes sin anotaciones.` : "El modelo recibió la solicitud y enviará los resultados más tarde. Revisa su estado en la pestaña Modelos del proyecto."}</p>
           {!!prelabelResult.summary?.rejected.length && <div className="distribution-note">{prelabelResult.summary.rejected.length} resultados rechazados. Primer error: {prelabelResult.summary.rejected[0].error}</div>}
           <div className="modal-actions"><button className="primary" onClick={closePrelabel}>Cerrar</button></div>
         </> : <>
           <p>Se envían al modelo las imágenes sin terminar de este job. Las predicciones solo se aplican a las que no tienen anotaciones.</p>
-          <label>Modelo<select value={prelabelModel} disabled={busy} onChange={(event) => setPrelabelModel(Number(event.target.value))}>{models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>
+          <div className="method-options prelabel-models" role="radiogroup" aria-label="Modelo">
+            {models.map((model) => {
+              const Icon = { api: Webhook, llm: Sparkles, yolo: Cpu }[model.method];
+              const detail = model.method === "llm" ? `LLM · ${model.config.model}` : model.method === "yolo" ? `YOLO · ${model.config.weights_name}` : `API externa · ${model.url.replace(/^https?:\/\//, "")}`;
+              return <button type="button" key={model.id} role="radio" aria-checked={prelabelModel === model.id} className={prelabelModel === model.id ? "selected" : ""} disabled={busy} onClick={() => setPrelabelModel(model.id)}>
+                <Icon size={18} /><span><strong>{model.name}</strong><small>{detail}</small></span>
+              </button>;
+            })}
+          </div>
           {busy && <div className="operation-progress" role="progressbar" aria-label="Esperando al modelo"><i /></div>}
           <div className="modal-actions"><button className="secondary" onClick={closePrelabel} disabled={busy}>Cancelar</button><button className="primary" onClick={() => void prelabel()} disabled={busy || prelabelModel === undefined}>{busy ? "Esperando al modelo…" : "Preetiquetar"}</button></div>
         </>}

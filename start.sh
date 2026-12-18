@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-podman compose build app
-podman compose up -d --force-recreate app
+podman compose build app worker
+podman compose up -d --force-recreate app worker
 
 for _ in {1..30}; do
     if curl --silent --fail http://localhost:8000/ >/dev/null; then

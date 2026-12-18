@@ -1,4 +1,6 @@
 from pathlib import Path
+from tempfile import gettempdir
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +25,10 @@ class Settings(BaseSettings):
     demo_password: str | None = None
     frontend_dist: Path = BASE_DIR / "frontend" / "dist"
     public_url: str | None = None
+    yolo_device: Literal["none", "cpu", "cuda"] = "none"
+    embedded_worker: bool = True
+    model_cache_dir: Path = Path(gettempdir()) / "cvlabeler-models"
+    encription_secret_key: str | None = None
 
     @model_validator(mode="after")
     def require_demo_credentials(self):
@@ -46,3 +52,7 @@ DEMO_NAME = settings.demo_name
 DEMO_PASSWORD = settings.demo_password
 FRONTEND_DIST = settings.frontend_dist
 PUBLIC_URL = settings.public_url.rstrip("/") if settings.public_url else None
+YOLO_DEVICE = settings.yolo_device
+EMBEDDED_WORKER = settings.embedded_worker
+MODEL_CACHE_DIR = settings.model_cache_dir
+ENCRIPTION_SECRET_KEY = settings.encription_secret_key or None

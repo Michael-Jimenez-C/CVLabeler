@@ -12,7 +12,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
-| `/projects/{id}/models` | `Models` (modelos de preetiquetado, solicitudes recientes y contrato; solo admins crean, editan o eliminan, el rol se obtiene de `GET /api/organization`) |
+| `/projects/{id}/models` | `Models` (modelos de preetiquetado por método API, LLM o YOLO, solicitudes recientes con refresco automático mientras hay trabajo en cola y contrato API; solo admins crean, editan o eliminan, el rol se obtiene de `GET /api/organization`) |
 | `/projects/{id}/upload` | `Upload` |
 | `/jobs/{id}` | `JobGrid` |
 | `/tasks/{uuid}` | `Annotator` |
@@ -24,6 +24,10 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 `AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces y Danger zone. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
 
 `Organization` concentra la administración del workspace activo: edición de nombre, lista de miembros con selector de rol, eliminación de miembros, invitaciones y **Danger zone**. Los miembros sin rol admin solo consultan la lista. El borrado exige escribir exactamente `ELIMINAR`, advierte que se borran proyectos y archivos y recarga la SPA para adoptar otro workspace disponible o el estado sin workspace. En `Projects`, solo los admins ven las acciones para crear o eliminar proyectos; todos los miembros pueden abrirlos y etiquetar.
+
+## Convenciones de interfaz
+
+- **Formularios que suben archivos:** usan siempre el diseño de la página «Subir datos» mediante `components/FileDropzone.tsx` (zona de arrastrar y soltar con icono, título, formatos aceptados y botón «Seleccionar archivo(s)»), seguido de la lista `.upload-list` con los archivos elegidos y la opción de quitarlos. No se usan `<input type="file">` visibles. Lo aplican `Upload` y los pesos `.pt` de `Models`. Los botones de cabecera que abren el selector directamente (por ejemplo «Subir imágenes» en un job) no son formularios y no llevan zona de arrastre.
 
 ## Recursos del workspace
 
@@ -37,7 +41,9 @@ El modal de creación de versiones usa tarjetas para elegir **Sin augmentation**
 
 `JobGrid` solicita las imágenes en páginas de 100 mediante `GET /api/jobs/{id}?page=N&page_size=100`. Los filtros Todas, Sin etiquetar y Etiquetadas se aplican en el backend con `done`, reinician la página y muestran los totales globales del job. La navegación Anterior/Siguiente cambia de página sin cargar el resto de las tasks; los contadores de progreso y de cierre de revisión no dependen de la página visible.
 
-`JobGrid` muestra **Preetiquetar** cuando el proyecto tiene modelos y el job admite cambios (`unassigned`/`in_progress`). El modal elige el modelo, llama a `POST /api/jobs/{id}/prelabel`, espera la respuesta del modelo con una barra de progreso y resume resultados aceptados, aplicados y rechazados, o indica que el modelo los enviará después. Al terminar recarga las tasks.
+`JobGrid` muestra **Preetiquetar** cuando el proyecto tiene modelos utilizables (método habilitado en `GET /api/model-options` y, en YOLO, con pesos) y el job admite cambios (`unassigned`/`in_progress`). El modal muestra los modelos como una lista de opciones seleccionables (nombre, método y modelo, pesos o URL) y llama a `POST /api/jobs/{id}/prelabel`. En API espera la respuesta con una barra de progreso y resume resultados aceptados, aplicados y rechazados, o indica que el modelo los enviará después. En LLM y YOLO informa que la solicitud quedó en cola para el worker. Al terminar recarga las tasks.
+
+El formulario de `Models` cambia según el método: API (URL, API key, vigencia del token y body JSON personalizado), LLM (proveedor con Claude como preset principal, Gemini o compatible con OpenAI, URL base, modelo, token, esfuerzo e instrucciones adicionales) y YOLO (pesos `.pt` subidos con `PUT /api/models/{id}/weights`, confianza mínima, mapeo de clases `nombre_yolo = clase` y una nota que recomienda el método API para un control más personalizado). Los métodos que el tipo de proyecto no admite aparecen deshabilitados y YOLO no aparece con `YOLO_DEVICE=none`.
 
 ## Editor de anotaciones
 

@@ -302,10 +302,11 @@ class AnnotationsInput(BaseModel):
 
 class ModelInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    method: Literal["api"] = "api"
-    url: str = Field(min_length=1, max_length=255)
+    method: Literal["api", "llm", "yolo"] = "api"
+    url: str = Field(default="", max_length=255)
     api_key: str | None = Field(default=None, max_length=255)
     token_ttl_minutes: int = Field(default=60, ge=5, le=1440)
+    config: dict = Field(default_factory=dict)
 
     @field_validator("name")
     @classmethod
@@ -316,9 +317,33 @@ class ModelInput(BaseModel):
     @classmethod
     def valid_url(cls, value: str) -> str:
         value = value.strip()
-        if not re.fullmatch(r"https?://[^\s/?#]+[^\s]*", value):
+        if value and not re.fullmatch(r"https?://[^\s/?#]+[^\s]*", value):
             raise ValueError("La URL del modelo debe empezar por http:// o https://")
         return value
+
+
+class ApiModelConfig(BaseModel):
+    body: dict = Field(default_factory=dict)
+
+    @field_validator("body")
+    @classmethod
+    def small_body(cls, value: dict) -> dict:
+        import json
+        if len(json.dumps(value)) > 16384:
+            raise ValueError("El body JSON personalizado no puede superar 16 KB")
+        return value
+
+
+class LlmModelConfig(BaseModel):
+    preset: Literal["claude", "gemini", "openai"] = "claude"
+    model: str = Field(min_length=1, max_length=100)
+    effort: Literal["default", "low", "medium", "high"] = "medium"
+    instructions: str = Field(default="", max_length=2000)
+
+
+class YoloModelConfig(BaseModel):
+    confidence: float = Field(default=0.25, ge=0.01, le=1)
+    class_map: dict[str, int] = Field(default_factory=dict, max_length=500)
 
 
 class PrelabelInput(BaseModel):

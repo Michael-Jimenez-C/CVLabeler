@@ -10,12 +10,17 @@ cvlabeler/
 │       ├── config.py                   # Configuración tipada y variables de entorno
 │       ├── domain.py                   # Enums y catálogos de nombres del dominio
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
+│       ├── worker.py                   # Entrada `python -m cvlabeler.worker` del worker independiente
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
-│       │   └── prelabeling.py          # Modelos de preetiquetado: solicitudes, tokens temporales, llamada HTTP y resultados
+│       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
+│       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
+│       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
+│       │   └── worker.py               # Cola de preetiquetado en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
+│       │   ├── secrets.py              # Cifrado AES-256-GCM de las API keys de modelos
 │       │   └── storage.py              # Objetos S3, streams y caché de exports mediante subida multipart
 │       └── presentation/
 │           ├── api.py                  # Endpoints, autorización y composición de respuestas
@@ -28,6 +33,7 @@ cvlabeler/
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
+│   │   │   ├── FileDropzone.tsx        # Zona de arrastrar y soltar común a los formularios que suben archivos
 │   │   │   ├── Layout.tsx              # Marca, menú de cuenta, sidebar del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
@@ -49,7 +55,7 @@ cvlabeler/
 │   ├── package-lock.json               # Resolución bloqueada de npm
 │   ├── tsconfig.json                   # TypeScript estricto
 │   └── vite.config.ts                  # Vite, React y proxy de /api
-├── compose.yaml                        # app, PostgreSQL y SILO con healthchecks
+├── compose.yaml                        # app, worker, PostgreSQL y SILO con healthchecks
 ├── Dockerfile                          # Build del frontend e imagen final de FastAPI
 ├── start.sh                            # Build/arranque con Podman y espera de disponibilidad
 ├── pyproject.toml                      # Paquete Python y dependencias del backend
@@ -87,6 +93,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 ## Arranque y entrega del frontend
 
 - `initialize_database()` ejecuta `Base.metadata.create_all`, aplica adiciones idempotentes de columnas en bases anteriores (`tasks.split`, columnas de `models` y `predictions.request_id`, entre otras), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
+- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado en un hilo daemon y lo detiene al cerrar; las solicitudes que queden a medias vuelven a la cola.
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.

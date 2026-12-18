@@ -516,9 +516,11 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
-        prelabeling.delete_project_models(db, project.id)
+        weights = prelabeling.delete_project_models(db, [project.id])
         db.delete(project)
         db.commit()
+        if weights:
+            storage.delete_images(weights)
         return Response(status_code=204)
     return await to_thread(work)
 
@@ -1090,19 +1092,21 @@ async def list_models(project_id: int, db: Session = Depends(get_db), user: User
     return await to_thread(work)
 
 
+@router.get("/model-options")
+async def get_model_options(user: User = Depends(current_user)):
+    return prelabeling.model_options()
+
+
 @router.post("/projects/{project_id}/models", status_code=201)
 async def add_model(project_id: int, data: ModelInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
-        model = ModelRecord(
-            project_id=project.id,
-            name=data.name,
-            method=data.method,
-            url=data.url,
-            api_key=data.api_key or None,
-            token_ttl_minutes=data.token_ttl_minutes,
-        )
+        model = ModelRecord(project_id=project.id, config={})
+        try:
+            prelabeling.apply_model_input(model, data, project)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         db.add(model)
         db.commit()
         return prelabeling.model_dict(model)
@@ -1114,13 +1118,41 @@ async def update_model(model_id: int, data: ModelInput, db: Session = Depends(ge
     def work():
         model = user_model(db, user, model_id, workspace_id)
         require_admin(db, user, workspace_id)
-        model.name = data.name
-        model.method = data.method
-        model.url = data.url
-        model.token_ttl_minutes = data.token_ttl_minutes
-        if data.api_key is not None:
-            model.api_key = data.api_key or None
+        try:
+            prelabeling.apply_model_input(model, data, db.get(Project, model.project_id))
+        except ValueError as error:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(error)) from error
         db.commit()
+        return prelabeling.model_dict(model)
+    return await to_thread(work)
+
+
+@router.put("/models/{model_id}/weights")
+async def upload_model_weights(model_id: int, file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        if model.method != "yolo":
+            raise HTTPException(status_code=422, detail="Solo los modelos YOLO usan pesos .pt")
+        filename = Path(file.filename or "").name
+        if not filename.lower().endswith(".pt"):
+            raise HTTPException(status_code=415, detail="Sube un archivo de pesos .pt")
+        file.file.seek(0, 2)
+        size = file.file.tell()
+        file.file.seek(0)
+        if not size or size > prelabeling.MAX_WEIGHTS_BYTES:
+            raise HTTPException(status_code=413, detail=f"Los pesos deben ocupar entre 1 byte y {prelabeling.MAX_WEIGHTS_BYTES // (1024 * 1024)} MB")
+        key = f"models/{model.project_id}/{model.id}/{uuid4().hex}.pt"
+        try:
+            storage.upload_image(key, file.file, "application/octet-stream")
+        except (ClientError, BotoCoreError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        previous = (model.config or {}).get("weights_key")
+        model.config = {**(model.config or {}), "weights_key": key, "weights_name": filename[:255]}
+        db.commit()
+        if previous:
+            storage.delete_images([previous])
         return prelabeling.model_dict(model)
     return await to_thread(work)
 
@@ -1130,8 +1162,10 @@ async def remove_model(model_id: int, db: Session = Depends(get_db), user: User 
     def work():
         model = user_model(db, user, model_id, workspace_id)
         require_admin(db, user, workspace_id)
-        prelabeling.delete_model(db, model)
+        weights = prelabeling.delete_model(db, model)
         db.commit()
+        if weights:
+            storage.delete_images(weights)
         return Response(status_code=204)
     return await to_thread(work)
 
@@ -1162,7 +1196,9 @@ async def prelabel_job(job_id: int, data: PrelabelInput, request: Request, db: S
             prediction_request, token, tasks = prelabeling.create_request(db, model, job, user)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        payload = prelabeling.build_payload(prediction_request, token, job.project, tasks, base_url)
+        if model.method != "api":
+            return {**prelabeling.request_dict(db, prediction_request), "summary": None}
+        payload = prelabeling.build_payload(model, prediction_request, token, job.project, tasks, base_url)
         summary = prelabeling.run_request(db, prediction_request, model, payload)
         return {**prelabeling.request_dict(db, prediction_request), "summary": summary}
     return await to_thread(work)

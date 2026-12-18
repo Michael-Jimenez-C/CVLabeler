@@ -11,16 +11,42 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import validated_task_data
-from cvlabeler.domain import PROJECT_TYPE_NAMES, JobStatus, ProjectType
+from cvlabeler.config import YOLO_DEVICE
+from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
+from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
-from cvlabeler.presentation.schemas import AnnotationsInput, PredictionResultInput, PredictionResultsInput
+from cvlabeler.presentation.schemas import (
+    AnnotationsInput,
+    ApiModelConfig,
+    LlmModelConfig,
+    ModelInput,
+    PredictionResultInput,
+    PredictionResultsInput,
+    YoloModelConfig,
+)
 from cvlabeler.security import hash_token
 
 MODEL_TIMEOUT_SECONDS = 120
 MAX_TASKS_PER_REQUEST = 1000
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
+MAX_WEIGHTS_BYTES = 500 * 1024 * 1024
 ACTIVE_STATUSES = {"pending", "received"}
+QUEUED_STATUSES = {"queued", "running"}
 EDITABLE_JOB_STATUSES = {int(JobStatus.UNASSIGNED), int(JobStatus.IN_PROGRESS)}
+
+# El primer preset es el predeterminado de la UI.
+LLM_PRESETS = {
+    "claude": {"label": "Claude (Anthropic)", "base_url": "https://api.anthropic.com", "model": "claude-opus-5-5"},
+    "gemini": {"label": "Gemini (Google)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-3.6-flash"},
+    "openai": {"label": "Compatible con OpenAI", "base_url": "https://api.openai.com/v1", "model": ""},
+}
+
+ACCEPTED_LABELS = {
+    ProjectType.BOUNDING_BOXES: {"annotation_types": ["box", "polygon"], "caption": False},
+    ProjectType.CLASSIFICATION: {"annotation_types": ["classification"], "caption": False},
+    ProjectType.KEYPOINTS: {"annotation_types": ["keypoints"], "caption": False},
+    ProjectType.IMAGE_CAPTIONING: {"annotation_types": [], "caption": True},
+}
 
 
 class ModelCallError(Exception):
@@ -31,7 +57,69 @@ def as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
+def available_methods() -> list[str]:
+    return ["api", "llm"] + ([] if YOLO_DEVICE == "none" else ["yolo"])
+
+
+def model_options() -> dict:
+    return {
+        "methods": available_methods(),
+        "project_types": {method: sorted(int(item) for item in types) for method, types in MODEL_METHOD_PROJECT_TYPES.items() if method in available_methods()},
+        "llm_presets": [{"id": key, **value} for key, value in LLM_PRESETS.items()],
+        "yolo_device": YOLO_DEVICE,
+        "max_weights_mb": MAX_WEIGHTS_BYTES // (1024 * 1024),
+    }
+
+
+def apply_model_input(model: ModelRecord, data: ModelInput, project: Project) -> None:
+    """Valida la configuración según el método y la copia al modelo. Conserva secretos y pesos si no cambian."""
+    if data.method not in available_methods():
+        raise ValueError("Ese método de preetiquetado no está habilitado en este servidor")
+    if model.id is not None and model.method != data.method:
+        raise ValueError("No se puede cambiar el método de un modelo existente; crea uno nuevo")
+    if ProjectType(project.project_type) not in MODEL_METHOD_PROJECT_TYPES[data.method]:
+        raise ValueError("Este método no admite el tipo de proyecto actual")
+    current = dict(model.config or {})
+    try:
+        if data.method == "api":
+            if not data.url:
+                raise ValueError("Indica la URL del endpoint del modelo")
+            config = ApiModelConfig.model_validate(data.config).model_dump()
+            url = data.url
+        elif data.method == "llm":
+            raw = dict(data.config)
+            preset = LLM_PRESETS.get(raw.get("preset", "claude"))
+            if preset and not str(raw.get("model") or "").strip():
+                raw["model"] = preset["model"]  # vacío en "openai": allí el modelo es obligatorio
+            config = LlmModelConfig.model_validate(raw).model_dump()
+            url = data.url or LLM_PRESETS[config["preset"]]["base_url"]
+        else:
+            config = YoloModelConfig.model_validate(data.config).model_dump()
+            config.update({key: current[key] for key in ("weights_key", "weights_name") if key in current})
+            url = ""
+    except ValidationError as error:
+        first = error.errors()[0]
+        field = ".".join(str(part) for part in first["loc"])
+        raise ValueError(f"Configuración no válida en {field or 'config'}: {first['msg']}") from error
+    if data.method == "yolo":
+        class_ids = {item["id"] for item in project.project_metadata.get("classes", [])}
+        if any(class_id not in class_ids for class_id in config["class_map"].values()):
+            raise ValueError("El mapeo de clases apunta a una clase que no existe en el proyecto")
+    if data.api_key is not None:
+        model.api_key = encrypt_secret(data.api_key.strip()) if data.api_key.strip() else None
+    if data.method == "llm" and not model.api_key:
+        raise ValueError("El método LLM necesita el token o API key del proveedor")
+    model.name = data.name
+    model.method = data.method
+    model.url = url
+    model.token_ttl_minutes = data.token_ttl_minutes
+    model.config = config
+
+
 def model_dict(model: ModelRecord) -> dict:
+    config = {key: value for key, value in (model.config or {}).items() if key != "weights_key"}
+    if model.method == "yolo":
+        config["has_weights"] = bool((model.config or {}).get("weights_key"))
     return {
         "id": model.id,
         "name": model.name,
@@ -39,6 +127,7 @@ def model_dict(model: ModelRecord) -> dict:
         "url": model.url,
         "has_api_key": bool(model.api_key),
         "token_ttl_minutes": model.token_ttl_minutes,
+        "config": config,
     }
 
 
@@ -51,6 +140,7 @@ def request_dict(db: Session, request: PredictionRequest) -> dict:
         "id": request.id,
         "model_id": request.model_id,
         "model_name": request.model.name,
+        "method": request.model.method,
         "job_id": request.labeling_job_id,
         "status": status,
         "error": request.error,
@@ -61,18 +151,27 @@ def request_dict(db: Session, request: PredictionRequest) -> dict:
     }
 
 
-def delete_model(db: Session, model: ModelRecord) -> None:
+def weights_keys(models: list[ModelRecord]) -> list[str]:
+    return [model.config["weights_key"] for model in models if (model.config or {}).get("weights_key")]
+
+
+def delete_model(db: Session, model: ModelRecord) -> list[str]:
     request_ids = select(PredictionRequest.id).where(PredictionRequest.model_id == model.id)
     db.execute(delete(Prediction).where(Prediction.request_id.in_(request_ids)))
     db.execute(delete(PredictionRequest).where(PredictionRequest.model_id == model.id))
+    keys = weights_keys([model])
     db.delete(model)
+    return keys
 
 
-def delete_project_models(db: Session, project_id: int) -> None:
-    task_ids = select(Task.id).where(Task.project_id == project_id)
+def delete_project_models(db: Session, project_ids: list[int]) -> list[str]:
+    """Borra modelos, solicitudes y predicciones de los proyectos; devuelve las claves S3 de pesos a eliminar."""
+    task_ids = select(Task.id).where(Task.project_id.in_(project_ids))
+    keys = weights_keys(list(db.scalars(select(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))))
     db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
-    db.execute(delete(PredictionRequest).where(PredictionRequest.project_id == project_id))
-    db.execute(delete(ModelRecord).where(ModelRecord.project_id == project_id))
+    db.execute(delete(PredictionRequest).where(PredictionRequest.project_id.in_(project_ids)))
+    db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
+    return keys
 
 
 def delete_job_predictions(db: Session, job_id: int) -> None:
@@ -84,6 +183,12 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
         raise ValueError("El modelo no pertenece al proyecto del job")
     if job.status not in EDITABLE_JOB_STATUSES:
         raise ValueError("Solo se pueden preetiquetar jobs sin asignar o en etiquetado")
+    if model.method not in available_methods():
+        raise ValueError("Ese método de preetiquetado no está habilitado en este servidor")
+    if ProjectType(job.project.project_type) not in MODEL_METHOD_PROJECT_TYPES[model.method]:
+        raise ValueError("El método del modelo no admite este tipo de proyecto")
+    if model.method == "yolo" and not (model.config or {}).get("weights_key"):
+        raise ValueError("Sube los pesos .pt del modelo antes de preetiquetar")
     tasks = list(db.scalars(
         select(Task)
         .where(Task.labeling_job_id == job.id, Task.done.is_(False))
@@ -103,7 +208,7 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
         task_ids=[task.id for task in tasks],
         token_hash=hash_token(token),
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=model.token_ttl_minutes),
-        status="pending",
+        status="pending" if model.method == "api" else "queued",
         created_by=user.id,
     )
     db.add(request)
@@ -111,34 +216,44 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
     return request, token, tasks
 
 
-def build_payload(request: PredictionRequest, token: str, project: Project, tasks: list[Task], base_url: str) -> dict:
-    prefix = f"{base_url}/api/prelabel/{request.id}"
+def project_summary(project: Project) -> dict:
     return {
+        "id": project.id,
+        "name": project.name,
+        "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
+        "project_type_id": project.project_type,
+        "classes": [
+            {key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item}
+            for item in project.project_metadata.get("classes", [])
+        ],
+    }
+
+
+def build_payload(model: ModelRecord, request: PredictionRequest, token: str, project: Project, tasks: list[Task], base_url: str) -> dict:
+    prefix = f"{base_url}/api/prelabel/{request.id}"
+    reserved = {
         "request_id": request.id,
         "token": token,
         "expires_at": as_utc(request.expires_at).isoformat(),
         "results_url": f"{prefix}/results",
-        "project": {
-            "id": project.id,
-            "name": project.name,
-            "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
-            "project_type_id": project.project_type,
-            "classes": [
-                {key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item}
-                for item in project.project_metadata.get("classes", [])
-            ],
-        },
+        "accepted_labels": {**ACCEPTED_LABELS[ProjectType(project.project_type)], "coordinates": "normalized_0_1"},
+        "project": project_summary(project),
         "tasks": [
             {"task_id": task.id, "name": task.resource.name, "image_url": f"{prefix}/tasks/{task.id}/image"}
             for task in tasks
         ],
     }
+    return {**(model.config or {}).get("body", {}), **reserved}
 
 
 def call_model(model: ModelRecord, payload: dict) -> dict:
     headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "CVLabeler"}
-    if model.api_key:
-        headers["Authorization"] = f"Bearer {model.api_key}"
+    try:
+        api_key = decrypt_secret(model.api_key)
+    except SecretDecryptionError as error:
+        raise ModelCallError(str(error)) from error
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     outgoing = urllib.request.Request(model.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(outgoing, timeout=MODEL_TIMEOUT_SECONDS) as response:
@@ -159,7 +274,7 @@ def call_model(model: ModelRecord, payload: dict) -> dict:
 
 
 def run_request(db: Session, request: PredictionRequest, model: ModelRecord, payload: dict) -> dict | None:
-    """Llama al modelo y procesa su respuesta inmediata; devuelve el resumen si trajo resultados."""
+    """Llama al modelo del método API y procesa su respuesta inmediata; devuelve el resumen si trajo resultados."""
     try:
         response = call_model(model, payload)
     except ModelCallError as error:
@@ -204,7 +319,7 @@ def authorize_request(db: Session, request_id: str, token: str | None) -> Predic
     return request
 
 
-def apply_results(db: Session, request: PredictionRequest, results: list[PredictionResultInput]) -> dict:
+def apply_results(db: Session, request: PredictionRequest, results: list[PredictionResultInput], *, update_status: bool = True) -> dict:
     allowed = set(request.task_ids)
     tasks = {
         task.id: task
@@ -234,10 +349,11 @@ def apply_results(db: Session, request: PredictionRequest, results: list[Predict
             task.data = data
             applied += 1
     db.flush()
-    received = db.scalar(select(func.count(func.distinct(Prediction.task_id))).where(Prediction.request_id == request.id)) or 0
-    if received >= len(allowed):
-        request.status = "completed"
-    elif request.status == "pending":
-        request.status = "received"
+    if update_status:
+        received = db.scalar(select(func.count(func.distinct(Prediction.task_id))).where(Prediction.request_id == request.id)) or 0
+        if received >= len(allowed):
+            request.status = "completed"
+        elif request.status == "pending":
+            request.status = "received"
     db.commit()
     return {"accepted": accepted, "applied": applied, "rejected": rejected}
