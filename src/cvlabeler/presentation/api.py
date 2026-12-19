@@ -18,12 +18,14 @@ from cvlabeler.application import exporters, prelabeling
 from cvlabeler.application.service import (
     assign_task_splits,
     close_account,
+    copy_project_labels,
     create_project,
     create_version,
     preview_augmentation,
     delete_workspace,
     get_valid_invitation,
     job_dict,
+    merge_projects,
     project_dict,
     register_user,
     sanitize_image,
@@ -46,6 +48,7 @@ from cvlabeler.presentation.schemas import (
     JobInput,
     JobMergeInput,
     JobStatusInput,
+    LabelCopyInput,
     LoginInput,
     MemberRoleInput,
     ModelInput,
@@ -53,6 +56,7 @@ from cvlabeler.presentation.schemas import (
     PredictionResultsInput,
     PrelabelInput,
     ProjectInput,
+    ProjectMergeInput,
     RegisterInput,
     ResourceDeleteInput,
     TaskReviewInput,
@@ -508,6 +512,39 @@ async def update_classes(project_id: int, data: ClassesUpdateInput, db: Session 
             return {"classes": update_project_classes(db, project, data)}
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+    return await to_thread(work)
+
+
+@router.post("/projects/{project_id}/merge")
+async def merge_project(project_id: int, data: ProjectMergeInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        target = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        sources = [user_project(db, user, source_id, workspace_id) for source_id in dict.fromkeys(data.project_ids) if source_id != project_id]
+        if not sources:
+            raise HTTPException(status_code=422, detail="Selecciona al menos otro proyecto para fusionar")
+        try:
+            merge_projects(db, target, sources)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        db.expire(target)
+        return project_dict(db, target)
+    return await to_thread(work)
+
+
+@router.post("/projects/{project_id}/copy-labels", status_code=201)
+async def copy_labels(project_id: int, data: LabelCopyInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        source = user_project(db, user, project_id, workspace_id)
+        target = user_project(db, user, data.target_project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        try:
+            job, copied = copy_project_labels(db, source, target, user, data)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (ClientError, BotoCoreError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        return {"job": job_dict(db, job), "copied": copied}
     return await to_thread(work)
 
 

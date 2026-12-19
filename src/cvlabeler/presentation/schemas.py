@@ -87,6 +87,22 @@ class ClassesUpdateInput(BaseModel):
     delete_annotations: list[int] = Field(default_factory=list, max_length=29)
 
 
+class ProjectMergeInput(BaseModel):
+    project_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class LabelCopyClassInput(BaseModel):
+    source_id: int
+    target_id: int | None = None  # None: usa la clase homónima del destino o la crea
+
+
+class LabelCopyInput(BaseModel):
+    target_project_id: int
+    classes: list[LabelCopyClassInput] = Field(min_length=1, max_length=30)
+    include_unlabeled: bool = False
+    job_tag: str = Field(min_length=1, max_length=100)
+
+
 class JobInput(BaseModel):
     tag: str = Field(min_length=1, max_length=100)
 

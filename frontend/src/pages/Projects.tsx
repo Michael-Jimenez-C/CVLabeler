@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText } from "lucide-react";
+import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Combine, Copy } from "lucide-react";
 import { api } from "../api";
 import type { Project, ProjectTypeId, User, Workspace } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
+import CopyLabelsModal from "../components/CopyLabelsModal";
+import ProjectMergeModal from "../components/ProjectMergeModal";
 
 interface Props {
   user: User;
@@ -34,6 +36,8 @@ export default function Projects({ user, navigate, onLogout }: Props) {
   const filtered = projects.filter((project) => project.name.toLowerCase().includes(query.toLowerCase()));
   const [deleteProject, setDeleteProject] = useState<Project>();
   const [deleting, setDeleting] = useState(false);
+  const [mergeProject, setMergeProject] = useState<Project>();
+  const [copyProject, setCopyProject] = useState<Project>();
   const remove = async () => {
     if (!deleteProject) return;
     setDeleting(true);
@@ -98,24 +102,26 @@ export default function Projects({ user, navigate, onLogout }: Props) {
         {!user.workspace_id ? <div className="empty-projects workspace-empty"><FolderPlus size={34} /><h2>Empieza con un workspace</h2><p>Tu cuenta se conserva. Crea un espacio para organizar proyectos y equipo.</p><form className="workspace-bootstrap" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} required /><button className="primary" disabled={!newName.trim()}>Crear workspace</button></form></div> : <>
           <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
           <div className="project-grid">
-            {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => { setMenuProject(undefined); setDeleteProject(project); } : undefined} />)}
+            {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => { setMenuProject(undefined); setDeleteProject(project); } : undefined} onMerge={isAdmin ? () => { setMenuProject(undefined); setMergeProject(project); } : undefined} onCopy={isAdmin && project.project_type_id !== 4 ? () => { setMenuProject(undefined); setCopyProject(project); } : undefined} />)}
             {!filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : isAdmin ? "Crea tu primer proyecto" : "Aún no hay proyectos"}</h2><p>{query ? "Prueba con otro nombre." : isAdmin ? "Define las clases y empieza a etiquetar." : "Un admin puede crear el primer proyecto."}</p>{!query && isAdmin && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
           </div>
         </>}
       </main>
       {showCreate && <CreateProject onClose={() => setShowCreate(false)} onCreated={(project) => navigate(`/projects/${project.id}`)} />}
+      {mergeProject && <ProjectMergeModal project={mergeProject} projects={projects} onClose={() => setMergeProject(undefined)} onDone={() => { setMergeProject(undefined); void load(); }} />}
+      {copyProject && <CopyLabelsModal project={copyProject} projects={projects} onClose={() => setCopyProject(undefined)} onDone={(job) => navigate(`/jobs/${job.id}`)} />}
       {deleteProject && <ConfirmModal title={`Eliminar “${deleteProject.name}”`} message="Se eliminarán sus jobs, tareas y anotaciones. Las imágenes se conservarán en el workspace. Esta acción no se puede deshacer." busy={deleting} onConfirm={() => void remove()} onClose={() => setDeleteProject(undefined)} />}
     </div>
   );
 }
 
-function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete }: { project: Project; menuOpen: boolean; onMenu: () => void; onOpen: () => void; onDelete?: () => void }) {
+function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete, onMerge, onCopy }: { project: Project; menuOpen: boolean; onMenu: () => void; onOpen: () => void; onDelete?: () => void; onMerge?: () => void; onCopy?: () => void }) {
   return <article className="project-card">
     <button className="project-card-open" onClick={onOpen}>
       <div className="project-card-image">{project.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image`} alt="" /> : <Image size={34} />}</div>
       <div className="project-card-body"><span className="project-type">{project.project_type}</span><h2>{project.name}</h2><p>{project.image_count} imágenes · {project.annotated_count} etiquetadas</p><div className="class-dots">{project.classes.slice(0, 4).map((item) => <i key={item.id} style={{ background: item.color }} />)}</div></div>
     </button>
-    {onDelete && <div className="project-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${project.name}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreVertical size={18} /></button>{menuOpen && <div className="context-menu" onClick={(event) => event.stopPropagation()}><button className="danger" onClick={onDelete}><Trash2 size={15} /> Eliminar proyecto</button></div>}</div>}
+    {onDelete && <div className="project-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${project.name}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreVertical size={18} /></button>{menuOpen && <div className="context-menu" onClick={(event) => event.stopPropagation()}>{onMerge && <button onClick={onMerge}><Combine size={15} /> Fusionar proyectos…</button>}{onCopy && <button onClick={onCopy}><Copy size={15} /> Copiar etiquetas…</button>}<button className="danger" onClick={onDelete}><Trash2 size={15} /> Eliminar proyecto</button></div>}</div>}
   </article>;
 }
 

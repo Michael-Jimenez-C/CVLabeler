@@ -42,7 +42,7 @@ from cvlabeler.infrastructure.database import (
     engine,
     ensure_schema_compatibility,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, AugmentationPreviewInput, ClassesUpdateInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
+from cvlabeler.presentation.schemas import AnnotationsInput, AugmentationPreviewInput, ClassesUpdateInput, LabelCopyInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
 from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -393,6 +393,130 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
     project.project_metadata = {**project.project_metadata, "classes": classes}
     db.commit()
     return classes
+
+
+MAX_PROJECT_CLASSES = 30
+ACTIVE_REQUEST_STATUSES = ("pending", "received", "queued", "running")
+
+
+def transfer_class(classes: list[dict], source_class: dict, project_type: ProjectType) -> int:
+    """Devuelve el id de la clase homónima de `classes` o la añade copiando color y plantilla de keypoints."""
+    name = source_class["name"].strip().lower()
+    match = next((item for item in classes if item["name"].strip().lower() == name), None)
+    if match is None:
+        if len(classes) >= MAX_PROJECT_CLASSES:
+            raise ValueError(f"El proyecto destino superaría el máximo de {MAX_PROJECT_CLASSES} clases")
+        match = {**source_class, "id": max((item["id"] for item in classes), default=-1) + 1}
+        classes.append(match)
+    check_keypoint_template(match, source_class, project_type)
+    return match["id"]
+
+
+def check_keypoint_template(target_class: dict, source_class: dict, project_type: ProjectType) -> None:
+    if project_type == ProjectType.KEYPOINTS and len(target_class.get("keypoints", [])) != len(source_class.get("keypoints", [])):
+        raise ValueError(f"La clase «{source_class['name']}» no tiene el mismo número de keypoints que «{target_class['name']}» en el proyecto destino")
+
+
+def merge_projects(db: Session, target: Project, sources: list[Project]) -> None:
+    """Mueve jobs, tasks, versiones y modelos de `sources` a `target` y elimina los proyectos origen ya vacíos."""
+    if any(source.project_type != target.project_type for source in sources):
+        raise ValueError("Solo se pueden fusionar proyectos del mismo tipo")
+    source_ids = [source.id for source in sources]
+    if db.scalar(select(func.count(PredictionRequest.id)).where(PredictionRequest.project_id.in_(source_ids), PredictionRequest.status.in_(ACTIVE_REQUEST_STATUSES))):
+        raise ValueError("Espera a que terminen los preetiquetados en curso de los proyectos a fusionar")
+    project_type = ProjectType(target.project_type)
+    classes = [dict(item) for item in target.project_metadata.get("classes", [])]
+    version_number = db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == target.id)) or 0
+    for source in sources:
+        mapping = {item["id"]: transfer_class(classes, item, project_type) for item in source.project_metadata.get("classes", [])}
+        for task in db.scalars(select(Task).where(Task.project_id == source.id)):
+            data = task.data or {"annotations": []}
+            annotations = [{**annotation, "class_id": mapping[annotation.get("class_id")]} for annotation in data.get("annotations", []) if annotation.get("class_id") in mapping]
+            task.data = {**data, "annotations": annotations}
+            task.project_id = target.id
+        for job in list(source.jobs):
+            db.execute(update(LabelingJob).where(LabelingJob.id == job.id).values(project_id=target.id, tag=f"{source.name} · {job.tag}"[:100]))
+        for version in db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == source.id).order_by(DatasetVersion.number)):
+            version_number += 1
+            version.number = version_number
+            version.name = f"{source.name} · {version.name}"[:100]
+            version.project = target
+        for model in db.scalars(select(ModelRecord).where(ModelRecord.project_id == source.id)):
+            model.project_id = target.id
+            config = dict(model.config or {})
+            if "class_map" in config:
+                config["class_map"] = {name: mapping[class_id] for name, class_id in config["class_map"].items() if class_id in mapping}
+                model.config = config
+        db.execute(update(PredictionRequest).where(PredictionRequest.project_id == source.id).values(project_id=target.id))
+    target.project_metadata = {**target.project_metadata, "classes": classes}
+    db.flush()
+    for source in sources:
+        db.expire(source, ["jobs"])
+        db.delete(source)
+    db.commit()
+
+
+def copy_project_labels(db: Session, source: Project, target: Project, user: User, data: LabelCopyInput) -> tuple[LabelingJob, int]:
+    """Copia a un job nuevo de `target` las imágenes de `source` (como objetos S3 propios) con las anotaciones de las clases elegidas."""
+    if source.id == target.id:
+        raise ValueError("Elige un proyecto destino distinto del origen")
+    if source.project_type != target.project_type:
+        raise ValueError("Solo se pueden copiar etiquetas entre proyectos del mismo tipo")
+    project_type = ProjectType(target.project_type)
+    if project_type == ProjectType.IMAGE_CAPTIONING:
+        raise ValueError("Los proyectos de image captioning no tienen clases que copiar")
+    source_classes = {item["id"]: item for item in source.project_metadata.get("classes", [])}
+    classes = [dict(item) for item in target.project_metadata.get("classes", [])]
+    mapping: dict[int, int] = {}
+    for entry in data.classes:
+        source_class = source_classes.get(entry.source_id)
+        if source_class is None:
+            raise ValueError("La clase no pertenece al proyecto origen")
+        if entry.target_id is None:
+            mapping[entry.source_id] = transfer_class(classes, source_class, project_type)
+            continue
+        target_class = next((item for item in classes if item["id"] == entry.target_id), None)
+        if target_class is None:
+            raise ValueError("La clase destino no pertenece al proyecto")
+        check_keypoint_template(target_class, source_class, project_type)
+        mapping[entry.source_id] = entry.target_id
+    plan = []
+    tasks = db.scalars(select(Task).where(Task.project_id == source.id).options(joinedload(Task.resource)).order_by(Task.resource_id))
+    for task in tasks:
+        annotations = [
+            {**annotation, "id": str(uuid4()), "class_id": mapping[annotation["class_id"]]}
+            for annotation in (task.data or {}).get("annotations", [])
+            if annotation.get("class_id") in mapping
+        ]
+        if annotations or data.include_unlabeled:
+            # Clasificación solo queda terminada si conserva su clase; en el resto, done=true sin anotaciones es una imagen nula.
+            done = task.done and (bool(annotations) or project_type != ProjectType.CLASSIFICATION)
+            plan.append((task.resource, annotations, done))
+    if not plan:
+        raise ValueError("Ninguna imagen del origen tiene anotaciones de las clases seleccionadas")
+    job = LabelingJob(tag=data.job_tag.strip(), project_id=target.id, status=int(JobStatus.IN_PROGRESS), assigned_id=user.id)
+    db.add(job)
+    db.flush()
+    copied: list[str] = []
+    try:
+        for resource, annotations, done in plan:
+            key = f"projects/{target.id}/{uuid4().hex}"
+            storage.copy_image(resource.prefix, key)
+            copied.append(key)
+            new_resource = Resource(name=resource.name, workspace_id=target.workspace_id, prefix=key, type=resource.type)
+            db.add(new_resource)
+            db.flush()
+            db.add(Task(id=str(uuid4()), resource_id=new_resource.id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done))
+        target.project_metadata = {**target.project_metadata, "classes": classes}
+        db.commit()
+    except BaseException:
+        db.rollback()
+        try:
+            storage.delete_images(copied)
+        except Exception:
+            logger.exception("No se pudieron borrar las copias S3 de una copia de etiquetas fallida")
+        raise
+    return job, len(plan)
 
 
 def planned_splits(tasks: list[Task], proportions: SplitProportionsInput) -> dict[str, str]:
