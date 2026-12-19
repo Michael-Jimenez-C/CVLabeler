@@ -20,7 +20,7 @@ Este archivo contiene únicamente las reglas operativas no negociables y un índ
 - La documentación detallada vive en `docs/` (ver índice en la sección 2). Actualiza el archivo correspondiente cuando cambien arquitectura, modelo de datos, endpoints, rutas del frontend, variables de entorno, comandos o decisiones.
 - **No amplíes este `AGENTS.md` con texto nuevo.** Agrega o modifica contenido en `docs/` y, si acaso, ajusta una referencia del índice.
 - Actualiza `README.md` cuando cambie la instalación, configuración, arranque, despliegue o uso visible para una persona desarrolladora o usuaria.
-- Actualiza `database.sql` cuando cambien tablas, columnas, restricciones, catálogos o comentarios del esquema. Su fuente de ejecución actual es SQLAlchemy; no supongas que este archivo se aplica automáticamente.
+- Actualiza `database.sql` cuando cambien tablas, columnas, restricciones, catálogos o comentarios del esquema. La fuente de ejecución son las migraciones de Alembic (ver `docs/development.md`); no supongas que este archivo se aplica automáticamente.
 - Actualiza `.env.example` al agregar, eliminar o cambiar variables de configuración, usando únicamente placeholders sin secretos.
 - Actualiza comentarios y docstrings que describan comportamiento anterior. La documentación debe coincidir con el código entregado, no con una intención futura.
 - Si una subcarpeta contiene otro `AGENTS.md`, sus instrucciones más específicas se aplican dentro de esa subcarpeta. Revisa su existencia antes de editar.
@@ -53,7 +53,7 @@ No cargues toda la documentación por defecto: lee solo el archivo relevante par
 
 CVLabeler es una aplicación self-hosted para etiquetar imágenes con bounding boxes, polígonos, clasificación, keypoints e image captioning: autenticación con usuario y contraseña, proyectos y clases, labeling jobs repartidos entre miembros del workspace, editor de anotaciones y flujo de revisión hasta dataset versionado/exportado (COCO).
 
-La interfaz es una SPA en React servida por Vite durante desarrollo y por FastAPI después de compilarla. El backend usa FastAPI, SQLAlchemy y almacenamiento compatible con S3. En desarrollo puede usar SQLite; Compose usa PostgreSQL y SILO como servicio S3 local.
+La interfaz es una SPA en React servida por Vite durante desarrollo y por FastAPI después de compilarla. El backend usa FastAPI, SQLAlchemy y almacenamiento compatible con S3. La base de datos es PostgreSQL; Compose la incluye junto a SILO como servicio S3 local.
 
 Capacidades **no terminadas** (no las documentes como completas): ninguna registrada actualmente. El preetiquetado con modelos admite los métodos `api`, `llm` y `yolo` (ver `docs/api.md`).
 

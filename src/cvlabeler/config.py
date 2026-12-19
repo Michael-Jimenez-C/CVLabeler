@@ -2,16 +2,16 @@ from pathlib import Path
 from tempfile import gettempdir
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore", hide_input_in_errors=True)
 
-    database_url: str = f"sqlite:///{BASE_DIR / 'cvlabeler.db'}"
+    database_url: str
     session_secret: str
     secure_cookies: bool = False
     allow_new_users: bool = False
@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     embedded_worker: bool = True
     model_cache_dir: Path = Path(gettempdir()) / "cvlabeler-models"
     encription_secret_key: str | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def require_postgresql(cls, value: str) -> str:
+        if not value.startswith("postgresql+psycopg://"):
+            raise ValueError("DATABASE_URL debe ser una URL de PostgreSQL: postgresql+psycopg://usuario:clave@host:5432/base")
+        return value
 
     @model_validator(mode="after")
     def require_demo_credentials(self):

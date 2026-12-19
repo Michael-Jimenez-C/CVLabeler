@@ -1,6 +1,6 @@
 # Desarrollo, build y verificación
 
-Requisitos: Python 3.12 o superior, `uv`, Node.js/npm y, para el flujo completo, un servicio S3 compatible. El despliegue local documentado usa Podman Compose.
+Requisitos: Python 3.12 o superior, `uv`, Node.js/npm, PostgreSQL y, para el flujo completo, un servicio S3 compatible. El despliegue local documentado usa Podman Compose.
 
 ## Preparación
 
@@ -14,6 +14,14 @@ cd ..
 ```
 
 ## Desarrollo con recarga
+
+Base de datos y SILO, con PostgreSQL publicado en `127.0.0.1:5432`:
+
+```bash
+podman compose -f compose.yaml -f compose.dev.yaml up -d db silo
+```
+
+Fuera de Compose, `.env` debe usar `localhost` como host de `DATABASE_URL` y `S3_ENDPOINT_URL`.
 
 Backend, desde la raíz:
 
@@ -68,12 +76,27 @@ podman compose up --build
 
 `start.sh` reconstruye `app`, lo recrea y espera hasta 30 segundos a que responda.
 
+## Migraciones de base de datos
+
+Alembic es la única vía para cambiar el esquema; la app ejecuta `upgrade head` al arrancar. Tras modificar un modelo en `infrastructure/database.py`:
+
+```bash
+uv run alembic revision --autogenerate --rev-id 0002 -m "descripcion corta"
+uv run alembic upgrade head
+uv run alembic check      # falla si los modelos y la base no coinciden
+```
+
+- Numera las revisiones de forma consecutiva y revisa siempre el archivo generado: el autogenerado no detecta renombrados (los convierte en borrar y crear) ni migra datos. Las columnas `NOT NULL` nuevas necesitan un valor para las filas existentes.
+- No edites una revisión ya publicada; crea otra. Actualiza `database.sql` en el mismo cambio.
+- `0001` crea el esquema completo sobre una base vacía; las bases anteriores a Alembic no se adoptan. No admite `downgrade`, porque borraría todos los datos.
+- La CLI usa el `DATABASE_URL` de `.env`: comprueba a qué base apunta antes de ejecutarla.
+
 ## Verificación mínima por tipo de cambio
 
 - **Backend**: inicia la aplicación con configuración de prueba y ejercita las rutas afectadas con llamadas HTTP reales, incluyendo autenticación y pertenencia al workspace.
 - **Frontend**: ejecuta `cd frontend && npm run build` y prueba el flujo visible afectado en navegador.
 - **Editor**: comprueba dibujar, mover, redimensionar, cambiar clase, eliminar, guardar y recargar; valida que las coordenadas sigan normalizadas y dentro de límites.
-- **Persistencia**: verifica el cambio tanto en SQLite como en PostgreSQL cuando dependas de tipos, constraints o comportamiento específico del motor.
+- **Persistencia**: aplica las migraciones sobre una base PostgreSQL vacía y sobre una con el esquema anterior y datos, y comprueba que `uv run alembic check` no detecta diferencias. Usa una base desechable, nunca la de trabajo.
 - **S3**: verifica subida, lectura y borrado cuando modifiques recursos, jobs o almacenamiento.
 - **Docker/Compose**: ejecuta el build o arranque correspondiente y comprueba la aplicación integrada.
 - **Preetiquetado**: ejercita el método afectado contra un endpoint o proveedor de prueba (un mock HTTP basta para API, Claude vía `base_url` y compatibles con OpenAI) y comprueba estados de la solicitud, anotaciones aplicadas y que no se sobrescriben tasks con trabajo. Las pruebas contra proveedores reales tienen coste: pide permiso antes.
@@ -92,4 +115,4 @@ Después de verificar, ejecuta `git status --short` y elimina únicamente artefa
 - No agregues comentarios que repitan lo evidente. Actualiza los que documenten decisiones o comportamiento cuando cambien.
 - No edites `uv.lock` ni `package-lock.json` manualmente; se actualizan mediante el gestor correspondiente cuando una dependencia autorizada cambia.
 - No ejecutes el backend como `python src/main.py` para validación de producción: ese entrypoint activa recarga. Usa el comando Uvicorn documentado o la imagen.
-- La base se crea con `create_all` y `ensure_schema_compatibility()` aplica adiciones idempotentes concretas como `tasks.split`; no hay un sistema general de migraciones configurado. Un cambio destructivo o de esquema existente requiere tratar explícitamente compatibilidad y migración, no solo modificar modelos.
+- Los cambios de esquema se hacen con una revisión de Alembic (ver "Migraciones de base de datos"); no uses `create_all` ni `ALTER TABLE` manuales al arrancar. Un cambio destructivo requiere tratar explícitamente los datos existentes.

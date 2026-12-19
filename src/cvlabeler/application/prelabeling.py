@@ -53,10 +53,6 @@ class ModelCallError(Exception):
     pass
 
 
-def as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
-
-
 def available_methods() -> list[str]:
     return ["api", "llm"] + ([] if YOLO_DEVICE == "none" else ["yolo"])
 
@@ -134,7 +130,7 @@ def model_dict(model: ModelRecord) -> dict:
 def request_dict(db: Session, request: PredictionRequest) -> dict:
     received = db.scalar(select(func.count(func.distinct(Prediction.task_id))).where(Prediction.request_id == request.id)) or 0
     status = request.status
-    if status in ACTIVE_STATUSES and as_utc(request.expires_at) <= datetime.now(timezone.utc):
+    if status in ACTIVE_STATUSES and request.expires_at <= datetime.now(timezone.utc):
         status = "expired"
     return {
         "id": request.id,
@@ -146,8 +142,8 @@ def request_dict(db: Session, request: PredictionRequest) -> dict:
         "error": request.error,
         "task_count": len(request.task_ids),
         "result_count": received,
-        "created_at": as_utc(request.created_at).isoformat(),
-        "expires_at": as_utc(request.expires_at).isoformat(),
+        "created_at": request.created_at.isoformat(),
+        "expires_at": request.expires_at.isoformat(),
     }
 
 
@@ -234,7 +230,7 @@ def build_payload(model: ModelRecord, request: PredictionRequest, token: str, pr
     reserved = {
         "request_id": request.id,
         "token": token,
-        "expires_at": as_utc(request.expires_at).isoformat(),
+        "expires_at": request.expires_at.isoformat(),
         "results_url": f"{prefix}/results",
         "accepted_labels": {**ACCEPTED_LABELS[ProjectType(project.project_type)], "coordinates": "normalized_0_1"},
         "project": project_summary(project),
@@ -313,7 +309,7 @@ def authorize_request(db: Session, request_id: str, token: str | None) -> Predic
         or not token
         or not hmac.compare_digest(request.token_hash, hash_token(token))
         or request.status not in ACTIVE_STATUSES
-        or as_utc(request.expires_at) <= datetime.now(timezone.utc)
+        or request.expires_at <= datetime.now(timezone.utc)
     ):
         return None
     return request

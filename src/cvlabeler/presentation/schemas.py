@@ -1,8 +1,8 @@
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 import re
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from cvlabeler.domain import JobStatus, ProjectType
 
@@ -19,6 +19,12 @@ def normalize_name(value: str) -> str:
     if not value:
         raise ValueError("El nombre no puede estar vacío")
     return value
+
+
+# Identificadores UUID manejados como strings en su forma canónica; los mal formados responden 422.
+UuidStr = Annotated[str, AfterValidator(lambda value: str(UUID(value)))]
+# JSONB no admite el carácter nulo.
+StorableText = Annotated[str, AfterValidator(lambda value: value.replace("\x00", ""))]
 
 
 class LoginInput(BaseModel):
@@ -232,7 +238,7 @@ class AugmentationPreviewInput(BaseModel):
 
 
 class WorkspaceSwitchInput(BaseModel):
-    workspace_id: str = Field(min_length=1, max_length=36)
+    workspace_id: UuidStr
 
 
 class ResourceDeleteInput(BaseModel):
@@ -262,7 +268,7 @@ class WorkspaceInviteAcceptInput(BaseModel):
 
 class AssignmentInput(BaseModel):
     mode: Literal["self", "team"]
-    user_ids: list[str] = Field(default_factory=list, max_length=50)
+    user_ids: list[UuidStr] = Field(default_factory=list, max_length=50)
 
 
 class PointInput(BaseModel):
@@ -312,7 +318,7 @@ class AnnotationInput(BaseModel):
 
 class AnnotationsInput(BaseModel):
     annotations: list[AnnotationInput] = Field(max_length=2000)
-    caption: str | None = Field(default=None, max_length=2000)
+    caption: StorableText | None = Field(default=None, max_length=2000)
     done: bool
 
 
@@ -369,7 +375,7 @@ class PrelabelInput(BaseModel):
 class PredictionResultInput(BaseModel):
     task_id: str = Field(min_length=1, max_length=36)
     annotations: list[AnnotationInput] = Field(default_factory=list, max_length=2000)
-    caption: str | None = Field(default=None, max_length=2000)
+    caption: StorableText | None = Field(default=None, max_length=2000)
 
 
 class PredictionResultsInput(BaseModel):

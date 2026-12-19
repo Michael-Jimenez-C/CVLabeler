@@ -22,7 +22,6 @@ from cvlabeler.domain import (
 )
 from cvlabeler.infrastructure import secrets, storage
 from cvlabeler.infrastructure.database import (
-    Base,
     DatasetVersion,
     LabelingJob,
     ModelRecord,
@@ -40,7 +39,7 @@ from cvlabeler.infrastructure.database import (
     Workspace,
     WorkspaceInvitation,
     engine,
-    ensure_schema_compatibility,
+    run_migrations,
 )
 from cvlabeler.presentation.schemas import AnnotationsInput, AugmentationPreviewInput, ClassesUpdateInput, LabelCopyInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
 from cvlabeler.security import hash_password, hash_token
@@ -90,8 +89,7 @@ def encrypt_stored_api_keys() -> None:
 
 
 def initialize_database() -> None:
-    Base.metadata.create_all(engine)
-    ensure_schema_compatibility()
+    run_migrations()
     encrypt_stored_api_keys()
     with Session(bind=engine) as db:
         descriptions = {
@@ -152,10 +150,7 @@ def get_valid_invitation(db: Session, token: str) -> WorkspaceInvitation:
         .where(WorkspaceInvitation.token_hash == hash_token(token))
         .with_for_update()
     )
-    expires_at = invitation.expires_at if invitation else None
-    if expires_at and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if not invitation or not expires_at or expires_at <= datetime.now(timezone.utc):
+    if not invitation or invitation.expires_at <= datetime.now(timezone.utc):
         raise ValueError("La invitación no es válida o ha caducado")
     return invitation
 

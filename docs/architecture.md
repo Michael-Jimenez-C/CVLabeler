@@ -20,6 +20,7 @@ cvlabeler/
 │       │   └── worker.py               # Cola de preetiquetado en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
+│       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
 │       │   ├── secrets.py              # Cifrado AES-256-GCM de las API keys de modelos
 │       │   └── storage.py              # Objetos S3, streams y caché de exports mediante subida multipart
 │       └── presentation/
@@ -60,6 +61,7 @@ cvlabeler/
 ├── start.sh                            # Build/arranque con Podman y espera de disponibilidad
 ├── pyproject.toml                      # Paquete Python y dependencias del backend
 ├── uv.lock                             # Resolución bloqueada de dependencias Python
+├── compose.dev.yaml                    # Añadido de desarrollo: publica PostgreSQL en 127.0.0.1
 ├── database.sql                        # Referencia del esquema PostgreSQL y sus catálogos
 ├── .env.example                        # Variables requeridas con valores de ejemplo
 ├── .gitignore / .dockerignore          # Exclusiones de Git y del contexto de imagen
@@ -73,7 +75,6 @@ cvlabeler/
 
 - `.venv/`, `__pycache__/`, `*.pyc` y `src/cvlabeler.egg-info/` son resultados del entorno o del empaquetado Python.
 - `frontend/node_modules/`, `frontend/dist/`, `frontend/tsconfig.tsbuildinfo` y `dist/` son artefactos de instalación o compilación.
-- `cvlabeler.db` es una base SQLite local y no debe versionarse.
 - Los logs, capturas temporales y archivos de QA no forman parte del código fuente.
 
 No edites manualmente artefactos generados para implementar una funcionalidad. Modifica su fuente y vuelve a generarlos con el comando correspondiente cuando sea necesario.
@@ -84,7 +85,7 @@ El backend sigue una separación inspirada en Clean Architecture:
 
 1. **Dominio (`domain.py`)**: valores estables y catálogos. No debe depender de FastAPI, SQLAlchemy ni boto3.
 2. **Aplicación (`application/service.py`)**: inicialización, seed, creación de proyectos, guardado de anotaciones y transformaciones de salida. Coordina reglas de negocio y modelos persistentes.
-3. **Infraestructura (`infrastructure/`)**: detalles de PostgreSQL/SQLite y S3. Las demás capas no deben construir clientes ni engines duplicados.
+3. **Infraestructura (`infrastructure/`)**: detalles de PostgreSQL, sus migraciones y S3. Las demás capas no deben construir clientes ni engines duplicados.
 4. **Presentación (`presentation/`)**: HTTP, autenticación de sesión, validación de entrada, traducción de errores y respuestas. No traslades reglas de negocio a componentes React.
 5. **Arranque (`src/main.py`)**: crea la app, registra middleware y router, inicializa la base en `lifespan`, monta assets y resuelve el fallback de la SPA.
 
@@ -92,7 +93,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 
 ## Arranque y entrega del frontend
 
-- `initialize_database()` ejecuta `Base.metadata.create_all`, aplica adiciones idempotentes de columnas en bases anteriores (`tasks.split`, columnas de `models` y `predictions.request_id`, entre otras), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
+- `initialize_database()` aplica las migraciones de Alembic pendientes (`run_migrations()`, en una transacción y con un bloqueo de PostgreSQL que serializa arranques simultáneos), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
 - Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado en un hilo daemon y lo detiene al cerrar; las solicitudes que queden a medias vuelven a la cola.
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.

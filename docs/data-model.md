@@ -17,7 +17,7 @@
 - **VersionItem**: fila del snapshot: referencia a la task origen (pasa a `NULL` si se elimina), split congelado, `data` copiada y `thumb` (miniatura propia de la versión en S3, para que el preview no dependa de la task viva). Las imágenes se copian dentro del prefijo de la versión, por lo que tampoco dependen del recurso original.
 - **ProjectTypeRecord / StatusRecord / ResourceTypeRecord**: catálogos relacionados con los enums del dominio.
 
-Los identificadores de usuarios, workspaces y tasks son UUID almacenados como strings en SQLAlchemy. Proyectos, recursos y jobs usan identificadores enteros autoincrementales. Respeta estas diferencias en esquemas, URLs y tipos TypeScript.
+Los identificadores de usuarios, workspaces y tasks son `UUID` nativos en PostgreSQL y strings en Python y en la API (`Uuid(as_uuid=False)`); en las entradas HTTP usa `UuidStr` (`schemas.py`), que responde 422 si están mal formados. Proyectos, recursos (`BIGINT`) y jobs usan identificadores enteros autoincrementales. Los datos estructurados se guardan como `JSONB`, que no conserva el orden de las claves ni admite el carácter nulo, y todas las fechas como `TIMESTAMPTZ`. Respeta estas diferencias en esquemas, URLs y tipos TypeScript.
 
 ## Enums y catálogos
 

@@ -60,6 +60,7 @@ from cvlabeler.presentation.schemas import (
     RegisterInput,
     ResourceDeleteInput,
     TaskReviewInput,
+    UuidStr,
     VersionInput,
     WorkspaceCreateInput,
     WorkspaceDeleteInput,
@@ -278,7 +279,7 @@ async def delete_organization(data: WorkspaceDeleteInput, request: Request, db: 
 
 
 @router.patch("/organization/members/{member_id}", status_code=204)
-async def update_member_role(member_id: str, data: MemberRoleInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def update_member_role(member_id: UuidStr, data: MemberRoleInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         require_admin(db, user, workspace_id)
         target = db.get(UserWorkspace, (workspace_id, member_id))
@@ -295,7 +296,7 @@ async def update_member_role(member_id: str, data: MemberRoleInput, db: Session 
 
 
 @router.delete("/organization/members/{member_id}", status_code=204)
-async def remove_member(member_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def remove_member(member_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         require_admin(db, user, workspace_id)
         if member_id == user.id:
@@ -676,8 +677,6 @@ async def download_version(
         version = version_or_404(db, version_id)
         requested_format = export_format or version.export_format
         expires_at = version.token_expires_at
-        if expires_at and expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
         token_valid = (
             token
             and expires_at
@@ -1037,7 +1036,7 @@ async def upload_tasks(
 
 
 @router.get("/tasks/{task_id}")
-async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def get_task(task_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         task = user_task(db, user, task_id, workspace_id)
         siblings = db.scalars(select(Task.id).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
@@ -1054,7 +1053,7 @@ async def get_task(task_id: str, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.post("/tasks/{task_id}/review")
-async def review_task(task_id: str, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def review_task(task_id: UuidStr, data: TaskReviewInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         task = user_task(db, user, task_id, workspace_id)
         if task.job.status != int(JobStatus.REVIEW):
@@ -1096,7 +1095,7 @@ async def finish_review(job_id: int, db: Session = Depends(get_db), user: User =
 
 @router.put("/tasks/{task_id}/annotations")
 async def update_annotations(
-    task_id: str,
+    task_id: UuidStr,
     data: AnnotationsInput,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
@@ -1113,7 +1112,7 @@ async def update_annotations(
 
 
 @router.get("/tasks/{task_id}/image")
-async def get_image(task_id: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+async def get_image(task_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         task = user_task(db, user, task_id, workspace_id)
         return stream_s3_image(task.resource.prefix)
@@ -1249,7 +1248,7 @@ def prelabel_token(request: Request, token: str | None) -> str | None:
 
 
 @router.get("/prelabel/{request_id}/tasks/{task_id}/image")
-async def prelabel_image(request_id: str, task_id: str, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
+async def prelabel_image(request_id: UuidStr, task_id: UuidStr, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
     def work():
         prediction_request = prelabeling.authorize_request(db, request_id, prelabel_token(request, token))
         if prediction_request is None:
@@ -1262,7 +1261,7 @@ async def prelabel_image(request_id: str, task_id: str, request: Request, token:
 
 
 @router.post("/prelabel/{request_id}/results")
-async def prelabel_results(request_id: str, data: PredictionResultsInput, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
+async def prelabel_results(request_id: UuidStr, data: PredictionResultsInput, request: Request, token: str | None = Query(default=None, max_length=128), db: Session = Depends(get_db)):
     def work():
         prediction_request = prelabeling.authorize_request(db, request_id, prelabel_token(request, token))
         if prediction_request is None:

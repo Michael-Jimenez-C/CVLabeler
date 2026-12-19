@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "albumentations>=2,<3",
+    "alembic>=1.16,<2",
     "anthropic>=1,<2",
     "boto3>=1.35,<2",
     "cryptography>=44,<50",
@@ -49,6 +50,11 @@ explicit = true
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
+
+[tool.alembic]
+script_location = "%(here)s/src/cvlabeler/infrastructure/migrations"
+prepend_sys_path = ["src"]
+file_template = "%%(rev)s_%%(slug)s"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

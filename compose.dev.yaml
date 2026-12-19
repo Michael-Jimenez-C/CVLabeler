@@ -1,0 +1,6 @@
+# Desarrollo local: publica PostgreSQL solo en la máquina anfitriona.
+# podman compose -f compose.yaml -f compose.dev.yaml up -d db silo
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

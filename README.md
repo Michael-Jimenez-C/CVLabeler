@@ -46,9 +46,26 @@ Abre `http://localhost:8000`. La consola de SILO queda disponible en `http://loc
 
 La aplicación usa PostgreSQL y SILO en este modo. Los datos quedan en volúmenes de Podman. El archivo `.env` está ignorado por Git: no lo compartas ni lo confirmes en el repositorio. Usa cookies seguras y credenciales robustas antes de exponer el servicio.
 
+## Actualización
+
+Al arrancar, la aplicación aplica sola las migraciones pendientes de la base de datos (Alembic). Haz una copia de seguridad antes de actualizar:
+
+```bash
+podman compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > respaldo.sql
+./start.sh
+```
+
+Las bases creadas antes de incorporar Alembic, incluidas las de SQLite, no se pueden actualizar: hay que empezar con una base vacía.
+
 ## Desarrollo local
 
-Requiere Python 3.12, Node.js y un servicio S3 compatible para cargar imágenes.
+Requiere Python 3.12, Node.js, PostgreSQL y un servicio S3 compatible. Puedes levantar solo la base y SILO con Compose; `compose.dev.yaml` publica PostgreSQL en `127.0.0.1:5432` (cambia el puerto con `POSTGRES_PORT`):
+
+```bash
+podman compose -f compose.yaml -f compose.dev.yaml up -d db silo
+```
+
+Para ejecutar la aplicación fuera de Compose, en `.env` usa `localhost` en lugar de `db` en `DATABASE_URL` y `http://localhost:9000` en `S3_ENDPOINT_URL`.
 
 ```bash
 uv sync
@@ -63,7 +80,7 @@ npm install
 npm run dev
 ```
 
-Vite queda en `http://localhost:5173` y redirige `/api` a FastAPI. Sin configuración se usa SQLite y SILO en `localhost:9000`.
+Vite queda en `http://localhost:5173` y redirige `/api` a FastAPI.
 
 Para compilar y servir todo desde FastAPI:
 
@@ -77,7 +94,7 @@ uv run uvicorn main:app --app-dir src
 | Variable | Uso |
 | --- | --- |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Base de datos y credenciales del contenedor PostgreSQL. |
-| `DATABASE_URL` | URL de SQLAlchemy; en Compose debe apuntar al servicio `db`. |
+| `DATABASE_URL` | Obligatoria: URL de PostgreSQL con el formato `postgresql+psycopg://usuario:clave@host:5432/base`; en Compose debe apuntar al servicio `db`. |
 | `SESSION_SECRET` | Secreto aleatorio para firmar sesiones. |
 | `SECURE_COOKIES` | Activa cookies exclusivas de HTTPS cuando el despliegue lo permita. |
 | `ALLOW_NEW_USERS` | `false` por defecto: exige invitación; `true` permite crear cuentas y workspaces nuevos. |

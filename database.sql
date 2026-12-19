@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(100) NOT NULL UNIQUE,
     name VARCHAR(100) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP NOT NULL
+    created_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -19,10 +19,10 @@ CREATE TABLE IF NOT EXISTS user_workspaces (
 );
 
 CREATE TABLE IF NOT EXISTS workspace_invitations (
-    token_hash CHAR(64) PRIMARY KEY,
+    token_hash VARCHAR(64) PRIMARY KEY,
     workspace_id UUID NOT NULL REFERENCES workspaces(id),
     created_by UUID NOT NULL REFERENCES users(id),
-    expires_at TIMESTAMP NOT NULL
+    expires_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS project_types (
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS resources (
     workspace_id UUID NOT NULL REFERENCES workspaces(id),
     prefix VARCHAR(255) NOT NULL UNIQUE,
     type SMALLINT NOT NULL REFERENCES resource_types(id),
-    created_at TIMESTAMP NOT NULL
+    created_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS models (
     method VARCHAR(20) NOT NULL DEFAULT 'api',
     api_key TEXT,
     token_ttl_minutes INTEGER NOT NULL DEFAULT 60,
-    config JSON
+    config JSONB NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS labeling_jobs (
@@ -120,10 +120,10 @@ CREATE TABLE IF NOT EXISTS dataset_versions (
     export_format VARCHAR(20) NOT NULL,
     compression VARCHAR(10) NOT NULL,
     token UUID NOT NULL UNIQUE,
-    token_expires_at TIMESTAMP,
+    token_expires_at TIMESTAMPTZ,
     key VARCHAR(255) NOT NULL,
     created_by UUID NOT NULL REFERENCES users(id),
-    created_at TIMESTAMP NOT NULL
+    created_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS version_items (

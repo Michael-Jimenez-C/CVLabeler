@@ -4,8 +4,9 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
 from cvlabeler.application.service import initialize_database
@@ -36,6 +37,13 @@ app.add_middleware(
     same_site="lax",
 )
 app.include_router(router)
+
+
+@app.exception_handler(DataError)
+async def invalid_data(request, error):
+    """Valores que PostgreSQL no puede almacenar, como enteros fuera de rango o texto con caracteres nulos."""
+    return JSONResponse(status_code=422, content={"detail": "Hay valores no válidos en la solicitud"})
+
 
 if (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

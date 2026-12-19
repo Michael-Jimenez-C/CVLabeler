@@ -4,17 +4,14 @@
 
 Los endpoints son `async def` y descargan el trabajo bloqueante con `asyncio.to_thread`, pero el engine de SQLAlchemy se mantiene síncrono. Motivos:
 
-- `AsyncSession` exigiría drivers nuevos (`asyncpg` para PostgreSQL, `aiosqlite` para desarrollo local), y el lazy loading deja de funcionar en contexto async: habría que reescribir `service.py`, los helpers `user_*` y los `*_dict` con eager loading explícito.
+- `AsyncSession` exigiría un driver nuevo (`asyncpg`), y el lazy loading deja de funcionar en contexto async: habría que reescribir `service.py`, los helpers `user_*` y los `*_dict` con eager loading explícito.
 - Las consultas del proyecto son ligeras y el cuello de botella real con carga (Pillow, boto3, scrypt, exports) sigue siendo código bloqueante que necesita hilos de todos modos; el patrón híbrido no desaparece.
-- SQLite serializa las escrituras de todos modos, así que la ganancia de concurrencia sería mínima en desarrollo.
 
 Cuándo revisarla: si en despliegue con PostgreSQL y alta concurrencia un profiler muestra el threadpool saturado por esperas de base de datos (no por exports ni S3), migrar a `create_async_engine` + `AsyncSession`. Los endpoints ya son `async def`; el cambio queda acotado al interior de cada `work()`.
 
-## 2026-11-25 — Se eliminará el soporte de SQLite (pendiente de ejecutar)
+## 2026-11-25 — PostgreSQL como única base soportada (ejecutada el 2026-12-18)
 
-Decisión: borrar cualquier referencia a SQLite; PostgreSQL pasa a ser la única base soportada, tanto autoalojada como desplegada, por ser la mejor opción en ambos escenarios (concurrencia de escritura, tipos, paridad entre desarrollo y producción). SQLite no aporta valor real frente a Postgres.
-
-Al ejecutarla hay que tocar como mínimo: el default de `DATABASE_URL` y `connect_args` en `config.py`/`database.py`, `.env.example`, `README.md`, `database.sql`, `docs/configuration.md`, `docs/development.md` (incluida la guía de verificación "Persistencia") y la descripción del estado en `AGENTS.md`. Mientras esta entrada exista sin ejecutar, el código aún acepta SQLite y la documentación describe ese estado.
+Se eliminó el soporte de SQLite; PostgreSQL es la única base, tanto autoalojada como desplegada, por ser la mejor opción en ambos escenarios (concurrencia de escritura, tipos, paridad entre desarrollo y producción). `DATABASE_URL` es obligatoria y se valida al arrancar. Para desarrollar fuera de Compose, `compose.dev.yaml` publica la base solo en `127.0.0.1`, sin exponerla en el despliegue normal.
 
 ## 2026-11-26 — Documentación detallada en `docs/`, `AGENTS.md` como índice
 
@@ -43,3 +40,9 @@ Las solicitudes LLM y YOLO tardan una llamada o inferencia por imagen, así que 
 ## 2026-12-17 — API keys de modelos cifradas en reposo con AES-256-GCM
 
 Las API keys salientes no se pueden guardar como hash porque hay que enviarlas al proveedor, así que se cifran con AES-256-GCM (`cryptography`, dependencia nueva) con una clave dedicada, `ENCRIPTION_SECRET_KEY`, separada de `SESSION_SECRET` para poder rotar la sesión sin perderlas. Cada valor lleva nonce aleatorio de 12 bytes y el nombre de la columna como datos asociados; un prefijo de versión (`enc:v1:`) permite cambiar el esquema más adelante. Al arrancar se cifran las claves heredadas en texto plano. Protege frente a fugas de la base de datos o de backups, no frente a quien tenga además el entorno del servidor. Cuándo revisarla: si hace falta rotar la clave sin reintroducir secretos (añadir `enc:v2` con id de clave) o delegar en un gestor de secretos externo.
+
+## 2026-12-18 — Migraciones con Alembic aplicadas al arrancar
+
+Alembic (dependencia nueva) sustituye a `create_all` y a la lista manual de `ALTER TABLE`. Las revisiones viven dentro del paquete (`infrastructure/migrations/`) y la app ejecuta `upgrade head` al iniciar, así que actualizar sigue sin requerir pasos manuales. Cada actualización va en una transacción, con un bloqueo consultivo para que varias instancias no migren a la vez.
+
+La revisión `0001` parte de una base vacía. No se adoptan bases anteriores porque el proyecto aún no estaba desplegado, y así se corrigieron los tipos reales, que no coincidían con `database.sql`: `UUID` en lugar de `VARCHAR(36)`, `JSONB` en lugar de `JSON`, `BIGINT` para recursos y `TIMESTAMPTZ` en todas las fechas. Cuándo revisarla: si una migración tarda tanto que no conviene ejecutarla en el arranque, o si un despliegue con varias réplicas necesita migrar en un paso previo.

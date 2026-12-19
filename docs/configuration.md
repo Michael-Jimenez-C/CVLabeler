@@ -1,10 +1,11 @@
 # Configuración y servicios
 
-Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `SESSION_SECRET`, `S3_ACCESS_KEY` y `S3_SECRET_KEY` son obligatorias. Con `AUTO_SEED=true`, también son obligatorias `DEMO_EMAIL`, `DEMO_NAME` y `DEMO_PASSWORD`.
+Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `DATABASE_URL`, `SESSION_SECRET`, `S3_ACCESS_KEY` y `S3_SECRET_KEY` son obligatorias. Con `AUTO_SEED=true`, también son obligatorias `DEMO_EMAIL`, `DEMO_NAME` y `DEMO_PASSWORD`.
 
 | Variable | Valor predeterminado o función |
 | --- | --- |
-| `DATABASE_URL` | `sqlite:///cvlabeler.db` bajo la raíz; en Compose usa PostgreSQL del servicio `db` |
+| `DATABASE_URL` | Obligatoria; solo PostgreSQL con psycopg (`postgresql+psycopg://…`), cualquier otro valor impide arrancar. En Compose usa el host `db`; fuera de Compose, `localhost` |
+| `POSTGRES_PORT` | `5432`; puerto local en el que `compose.dev.yaml` publica PostgreSQL |
 | `SESSION_SECRET` | Obligatoria; firma cookies de sesión |
 | `SECURE_COOKIES` | `false`; activa cookies solo HTTPS cuando el despliegue lo permita |
 | `ALLOW_NEW_USERS` | `false`; con `true` permite registro público y creación de workspaces, con `false` exige invitación |
@@ -28,7 +29,7 @@ En Compose, `DATABASE_URL` debe usar el host `db` y credenciales coherentes con 
 - Aplicación: `http://localhost:8000`.
 - SILO S3: puerto `9000`.
 - Consola SILO: `http://localhost:9001`.
-- PostgreSQL: servicio interno `db`, con volumen persistente.
+- PostgreSQL: servicio interno `db`, con volumen persistente. No se publica al anfitrión salvo que se añada `compose.dev.yaml` (solo en `127.0.0.1`), pensado para desarrollo.
 - Worker de preetiquetado: servicio `worker` (misma imagen, `python -m cvlabeler.worker`); la app se arranca con `EMBEDDED_WORKER=false`. Con `YOLO_DEVICE=cuda` el contenedor necesita además acceso a la GPU (por ejemplo CDI en Podman), que no se configura en `compose.yaml`.
 
 Los datos de PostgreSQL y SILO usan volúmenes `postgres_data` y `silo_data` (el caché de pesos usa `model_cache`); no los elimines como parte de una prueba ordinaria.
