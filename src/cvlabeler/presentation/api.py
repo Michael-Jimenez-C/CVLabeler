@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import exporters, prelabeling
+from cvlabeler.application.yolo_prelabel import read_class_names
 from cvlabeler.application.service import (
     assign_task_splits,
     close_account,
@@ -54,6 +55,7 @@ from cvlabeler.presentation.schemas import (
     ModelInput,
     PasswordUpdateInput,
     PredictionResultsInput,
+    ModelClassesInput,
     PrelabelInput,
     ProjectInput,
     ProjectMergeInput,
@@ -1179,17 +1181,34 @@ async def upload_model_weights(model_id: int, file: UploadFile = File(...), db: 
         file.file.seek(0)
         if not size or size > prelabeling.MAX_WEIGHTS_BYTES:
             raise HTTPException(status_code=413, detail=f"Los pesos deben ocupar entre 1 byte y {prelabeling.MAX_WEIGHTS_BYTES // (1024 * 1024)} MB")
+        class_names = read_class_names(file.file)
+        file.file.seek(0)
         key = f"models/{model.project_id}/{model.id}/{uuid4().hex}.pt"
         try:
             storage.upload_image(key, file.file, "application/octet-stream")
         except (ClientError, BotoCoreError, OSError) as error:
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
         previous = (model.config or {}).get("weights_key")
-        model.config = {**(model.config or {}), "weights_key": key, "weights_name": filename[:255]}
+        model.config = {**(model.config or {}), "weights_key": key, "weights_name": filename[:255], "class_names": class_names}
         db.commit()
         if previous:
             storage.delete_images([previous])
         return prelabeling.model_dict(model)
+    return await to_thread(work)
+
+
+@router.post("/models/{model_id}/classes")
+async def add_classes_from_model(model_id: int, data: ModelClassesInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        try:
+            classes = prelabeling.add_model_classes(db, model, data.names)
+        except ValueError as error:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        db.commit()
+        return {"classes": classes}
     return await to_thread(work)
 
 

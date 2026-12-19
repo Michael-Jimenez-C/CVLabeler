@@ -139,7 +139,7 @@ La pestaña **Modelos** del proyecto permite a los admins registrar modelos para
 
 - **API externa** (todos los tipos de proyecto): CVLabeler llama a tu endpoint con las tareas, un token temporal para descargar las imágenes, las etiquetas que acepta (`accepted_labels`) y un body JSON personalizado opcional. El modelo devuelve las anotaciones en la misma respuesta o contesta `{"status": "received"}` y las envía después a `results_url`. Es la opción con más control.
 - **LLM de visión** (bounding boxes e image captioning): preset principal **Claude** (SDK oficial de Anthropic, `claude-opus-5-5` por defecto), **Gemini** (`gemini-3.6-flash` por defecto, con su formato de cajas nativo) o cualquier API **compatible con OpenAI**. Las API keys se guardan cifradas con `ENCRIPTION_SECRET_KEY`; el uso de la API de cada proveedor se factura aparte de sus suscripciones de chat. CVLabeler fija el prompt y el formato JSON de cada tipo de proyecto; puedes añadir instrucciones.
-- **Pesos YOLO `.pt`** (bounding boxes y clasificación): subes un modelo de Ultralytics y un worker lo ejecuta en background. Requiere `YOLO_DEVICE=cpu` o `cuda` (ver configuración); con `none` la opción no aparece.
+- **Pesos YOLO `.pt`** (bounding boxes y clasificación): subes un modelo de Ultralytics y un worker lo ejecuta en background. Al subirlo se muestran las clases que reconoce y las que selecciones se agregan al proyecto. Requiere `YOLO_DEVICE=cpu` o `cuda` (ver configuración); con `none` la opción no aparece.
 
 LLM y YOLO se procesan en una cola: el worker corre dentro de la app en desarrollo (`EMBEDDED_WORKER=true`) y como servicio `worker` en Compose. Para usar YOLO fuera de Docker instala `uv sync --extra yolo-cpu` (o `yolo-cuda`).
 

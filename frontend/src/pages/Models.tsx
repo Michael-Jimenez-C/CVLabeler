@@ -6,6 +6,7 @@ import type { LlmEffort, LlmPresetId, ModelMethod, ModelOptions, Organization, P
 import { ProjectLayout } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
 import FileDropzone from "../components/FileDropzone";
+import ModelClassesModal from "../components/ModelClassesModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -78,14 +79,17 @@ export default function Models({ projectId, navigate }: Props) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [deleting, setDeleting] = useState<PredictionModel>();
+  const [choosing, setChoosing] = useState<PredictionModel>();
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
 
+  const loadProject = () => api<ProjectDetail>(`/api/projects/${projectId}`).then(setProject).catch((reason) => setError(reason.message));
   const loadModels = () => api<PredictionModel[]>(`/api/projects/${projectId}/models`).then(setModels).catch((reason) => setError(reason.message));
   const loadRequests = () => api<PredictionRequest[]>(`/api/projects/${projectId}/prediction-requests`).then(setRequests).catch((reason) => setError(reason.message));
   useEffect(() => {
-    api<ProjectDetail>(`/api/projects/${projectId}`).then(setProject).catch((reason) => setError(reason.message));
+    void loadProject();
     api<ModelOptions>("/api/model-options").then(setOptions).catch((reason) => setError(reason.message));
     api<Organization>("/api/organization").then((organization) => setIsAdmin(organization.role === "admin")).catch(() => setIsAdmin(false));
     void loadModels();
@@ -163,6 +167,7 @@ export default function Models({ projectId, navigate }: Props) {
     event.preventDefault();
     if (!draft) return;
     setFormError("");
+    setNotice("");
     if (draft.method === "yolo" && !draft.id && !draft.weights_file) { setFormError("Sube los pesos .pt del modelo"); return; }
     let config: Record<string, unknown>;
     try { config = buildConfig(draft); }
@@ -178,7 +183,9 @@ export default function Models({ projectId, navigate }: Props) {
         setBusy("Subiendo pesos…");
         const data = new FormData();
         data.append("file", draft.weights_file);
-        await api(`/api/models/${saved.id}/weights`, { method: "PUT", body: data });
+        const uploaded = await api<PredictionModel>(`/api/models/${saved.id}/weights`, { method: "PUT", body: data });
+        if (uploaded.config.class_names?.length) setChoosing(uploaded);
+        else setNotice("Los pesos se guardaron, pero no se pudieron leer sus clases. Agrégalas desde la pestaña Clases o usa el mapeo del modelo.");
       }
       setDraft(undefined);
       await loadModels();
@@ -217,6 +224,7 @@ export default function Models({ projectId, navigate }: Props) {
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Modelos</h1></div>{isAdmin && <button className="primary" disabled={!options} onClick={newDraft}><Plus size={17} /> Agregar modelo</button>}</header>
     <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button className="active"><Bot size={16} /> Modelos</button></div>
     {error && <div className="error-message board-error">{error}</div>}
+    {notice && <div className="distribution-note" role="status">{notice}</div>}
     <div className="classes-content models-content">
       <p className="classes-note">Configura modelos para preetiquetar las imágenes pendientes de un job desde su vista. Las predicciones solo se aplican a imágenes sin anotaciones y sin terminar; el resto se conserva tal cual.</p>
       {!models.length ? <div className="empty-column versions-empty"><Bot size={28} /><p>{isAdmin ? "Todavía no hay modelos. Agrega uno para preetiquetar." : "Todavía no hay modelos. Un admin del workspace puede configurarlos."}</p></div> : <div className="model-list">
@@ -228,6 +236,7 @@ export default function Models({ projectId, navigate }: Props) {
             <span className="split-badge">{model.method}</span>
             <small className="model-meta">{meta(model)}</small>
             {isAdmin && <>
+              {!!model.config.class_names?.length && <button className="icon-button" aria-label={`Clases de ${model.name}`} title="Agregar clases del modelo al proyecto" onClick={() => setChoosing(model)}><Tags size={15} /></button>}
               <button className="icon-button" aria-label={`Editar ${model.name}`} title="Editar" onClick={() => editDraft(model)}><Pencil size={15} /></button>
               <button className="icon-button" aria-label={`Eliminar ${model.name}`} title="Eliminar" onClick={() => setDeleting(model)}><Trash2 size={15} /></button>
             </>}
@@ -294,7 +303,7 @@ export default function Models({ projectId, navigate }: Props) {
           <div className="distribution-note">Para controlar de forma personalizada el etiquetado (umbrales por clase, postprocesado, ensambles o modelos propios) es preferible exponer el modelo con el método <strong>API externa</strong>.</div>
           <div className="model-weights">
             <span className="field-label">Pesos .pt</span>
-            <FileDropzone icon={FileUp} title={draft.weights_name ? "Arrastra unos pesos .pt para reemplazar los actuales" : "Arrastra y suelta los pesos .pt"} hint={`Modelo de Ultralytics de detección, segmentación o clasificación, hasta ${options.max_weights_mb} MB`} accept=".pt" disabled={Boolean(busy)} buttonLabel="Seleccionar archivo" onFiles={([file]) => {
+            <FileDropzone icon={FileUp} title={draft.weights_name ? "Arrastra unos pesos .pt para reemplazar los actuales" : "Arrastra y suelta los pesos .pt"} hint={`Modelo de Ultralytics de detección, segmentación o clasificación, hasta ${options.max_weights_mb} MB. Al guardar podrás elegir qué clases agregar al proyecto`} accept=".pt" disabled={Boolean(busy)} buttonLabel="Seleccionar archivo" onFiles={([file]) => {
               if (!file.name.toLowerCase().endsWith(".pt")) { setFormError("Selecciona un archivo de pesos .pt"); return; }
               if (file.size > options.max_weights_mb * 1024 * 1024) { setFormError(`Los pesos superan ${options.max_weights_mb} MB`); return; }
               setFormError("");
@@ -315,6 +324,7 @@ export default function Models({ projectId, navigate }: Props) {
         <div className="modal-actions"><button type="button" className="secondary" onClick={() => setDraft(undefined)} disabled={Boolean(busy)}>Cancelar</button><button className="primary" disabled={Boolean(busy) || Boolean(unsupportedNote)}>{busy || "Guardar"}</button></div>
       </form>
     </div>}
+    {choosing && <ModelClassesModal model={choosing} classes={classes} onClose={() => setChoosing(undefined)} onAdded={() => { setChoosing(undefined); void loadProject(); }} />}
     {deleting && <ConfirmModal title={`Eliminar ${deleting.name}`} message="Se eliminarán el modelo, sus pesos, sus solicitudes (los tokens pendientes dejan de funcionar) y las predicciones guardadas. Las anotaciones ya aplicadas a las imágenes se conservan." busy={Boolean(busy)} onConfirm={() => void remove()} onClose={() => setDeleting(undefined)} />}
   </ProjectLayout>;
 }

@@ -368,6 +368,10 @@ class YoloModelConfig(BaseModel):
     class_map: dict[str, int] = Field(default_factory=dict, max_length=500)
 
 
+class ModelClassesInput(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=30)
+
+
 class PrelabelInput(BaseModel):
     model_id: int = Field(ge=1)
 

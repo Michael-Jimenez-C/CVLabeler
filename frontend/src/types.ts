@@ -220,6 +220,7 @@ export interface ModelConfig {
   class_map?: Record<string, number>;
   weights_name?: string;
   has_weights?: boolean;
+  class_names?: string[];
 }
 
 export interface PredictionModel {

@@ -4,7 +4,10 @@ Bounding boxes: detección (cajas) o segmentación (polígonos). Clasificación:
 Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o por nombre igual.
 """
 import hashlib
+import pickle
+import zipfile
 from io import BytesIO
+from typing import BinaryIO
 
 from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image
@@ -16,6 +19,61 @@ from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import ModelRecord, Project
 
 MAX_POLYGON_POINTS = 1000
+MAX_PICKLE_BYTES = 50 * 1024 * 1024
+
+
+class _Inert:
+    """Sustituye a cualquier clase o función del pickle: acepta todo y no ejecuta nada."""
+
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls)
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __setstate__(self, state):
+        if isinstance(state, dict):
+            self.__dict__.update(state)
+
+    def __setitem__(self, key, value):
+        pass
+
+    def append(self, value):
+        pass
+
+    def extend(self, values):
+        pass
+
+    def add(self, value):
+        pass
+
+
+class _InertUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        return _Inert
+
+    def persistent_load(self, pid):
+        return None
+
+
+def read_class_names(stream: BinaryIO) -> list[str]:
+    """Lee los nombres de clase de un .pt sin PyTorch ni ejecutar su código; lista vacía si no se reconocen."""
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            entry = next(item for item in archive.infolist() if item.filename.endswith("/data.pkl"))
+            if entry.file_size > MAX_PICKLE_BYTES:
+                return []
+            checkpoint = _InertUnpickler(BytesIO(archive.read(entry))).load()
+        # Mismo orden de preferencia que Ultralytics: EMA y después el modelo.
+        names = getattr(checkpoint.get("ema") or checkpoint["model"], "names", None)
+        if isinstance(names, dict):
+            names = [names[index] for index in sorted(names)]
+        if not isinstance(names, list):
+            return []
+        cleaned = (str(name).replace("\x00", "").strip() for name in names)
+        return list(dict.fromkeys(name for name in cleaned if name))
+    except Exception:  # un pickle arbitrario puede fallar de cualquier forma; los pesos se validan al cargarlos
+        return []
 
 
 def cached_weights(key: str) -> str:
