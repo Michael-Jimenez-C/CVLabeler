@@ -17,12 +17,17 @@ export default function SplitModal({ jobs, target, onClose, onDone }: Props) {
   const [proportions, setProportions] = useState<SplitProportions>({ train: 70, valid: 20, test: 10 });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const imageCount = jobs.reduce((sum, job) => sum + job.image_count, 0);
+  const totalCount = jobs.reduce((sum, job) => sum + job.image_count, 0);
+  const annotatedCount = jobs.reduce((sum, job) => sum + job.annotated_count, 0);
+  const imageCount = target === "dataset" ? annotatedCount : totalCount;
+  const pendingCount = totalCount - imageCount;
+  const nothingToAdd = target === "dataset" && !annotatedCount;
   const confirm = async () => {
     setBusy(true);
     setError("");
     try {
       for (const job of jobs) {
+        if (target === "dataset" && !job.annotated_count) continue;
         await api(`/api/jobs/${job.id}`, {
           method: "PATCH",
           body: JSON.stringify(keep
@@ -45,7 +50,8 @@ export default function SplitModal({ jobs, target, onClose, onDone }: Props) {
       <SplitSlider proportions={proportions} disabled={busy} onBoundary={(handle, value) => setProportions((current) => applyBoundary(current, handle, value))} />
       <div className="distribution-note"><span>El reparto siempre suma 100%. Las imágenes se eligen aleatoriamente dentro de cada split.</span></div>
     </>}
+    {nothingToAdd ? <div className="distribution-note"><span>No hay imágenes etiquetadas que agregar al dataset.</span></div> : pendingCount > 0 && <div className="distribution-note"><span>Solo se {imageCount === 1 ? "agregará la imagen etiquetada" : `agregarán las ${imageCount} etiquetadas`}. {pendingCount === 1 ? "La que queda sin etiquetar pasará" : `Las ${pendingCount} sin etiquetar pasarán`} a un job aparte en etiquetado.</span></div>}
     {error && <div className="error-message">{error}</div>}
-    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !jobs.length} onClick={() => void confirm()}>{busy ? "Distribuyendo…" : keep ? "Continuar" : "Repartir y continuar"}</button></div>
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !jobs.length || nothingToAdd} onClick={() => void confirm()}>{busy ? "Distribuyendo…" : keep ? "Continuar" : "Repartir y continuar"}</button></div>
   </section></div>;
 }

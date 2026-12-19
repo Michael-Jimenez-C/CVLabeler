@@ -1,21 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { ArrowLeft, Ban, Check, ChevronLeft, ChevronRight, Crosshair, Maximize, Minus, MousePointer2, Pentagon, Plus, Save, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, Ban, Bot, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, Point, PolygonAnnotation, TaskDetail } from "../types";
+import type { Annotation, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, Point, PolygonAnnotation, TaskData, TaskDetail } from "../types";
 import { skeletonFor } from "../types";
+import { usePrelabelModels } from "../components/PrelabelModels";
+import TaskPrelabelModal from "../components/TaskPrelabelModal";
 
 interface Props { taskId: string; navigate: (path: string) => void }
 type Corner = "nw" | "ne" | "sw" | "se";
 type Edge = "n" | "e" | "s" | "w";
 type ResizeHandle = Corner | Edge;
 type Tool = "draw" | "select" | "polygon" | "keypoints";
-type Interaction =
+type Interaction = { recorded?: boolean } & (
   | { kind: "draw"; pointerId: number; start: Point }
-  | { kind: "move"; pointerId: number; start: Point; annotation: Annotation }
+  | { kind: "move"; pointerId: number; start: Point; annotations: Annotation[]; clickedId: string }
+  | { kind: "marquee"; pointerId: number; start: Point; base: string[]; toggleId?: string; moved?: boolean }
   | { kind: "resize"; pointerId: number; box: BoxAnnotation | KeypointAnnotation; handle: ResizeHandle }
   | { kind: "vertex"; pointerId: number; polygon: PolygonAnnotation; vertexIndex: number }
-  | { kind: "keypoint"; pointerId: number; annotationId: string; pointIndex: number };
+  | { kind: "keypoint"; pointerId: number; annotationId: string; pointIndex: number });
+/** Cómo se guardará la imagen: "auto" cuenta como etiquetada si tiene contenido, "null" es nula explícita y "pending" está sin confirmar. */
+type Mark = "auto" | "null" | "pending";
+interface Snapshot { annotations: Annotation[]; caption: string; mark: Mark; polygonDraft: Point[] }
+interface History { past: Snapshot[]; future: Snapshot[] }
+interface Clipboard { projectId: number; annotations: Annotation[]; caption: string }
+
+const EMPTY_HISTORY: History = { past: [], future: [] };
+const HISTORY_LIMIT = 100;
+const TYPING_GROUP_MS = 800;
+// Vive fuera del componente para conservarse al cambiar de imagen o pasar por la vista del job.
+let sharedClipboard: Clipboard | undefined;
 
 const MIN_BOX_SIZE = 0.005;
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
@@ -29,13 +43,34 @@ const annotationBounds = (annotation: Annotation) => {
   const ys = annotation.points.map((point) => point.y);
   return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
 };
+const shiftPoint = (point: Point, dx: number, dy: number): Point => ({ x: Math.max(0, Math.min(1, point.x + dx)), y: Math.max(0, Math.min(1, point.y + dy)) });
+const shiftAnnotation = (annotation: Annotation, dx: number, dy: number): Annotation => {
+  if (annotation.type === "classification") return annotation;
+  if (annotation.type === "polygon") return { ...annotation, points: annotation.points.map((point) => shiftPoint(point, dx, dy)) };
+  const position = { x: Math.max(0, Math.min(1 - annotation.width, annotation.x + dx)), y: Math.max(0, Math.min(1 - annotation.height, annotation.y + dy)) };
+  return annotation.type === "keypoints" ? { ...annotation, ...position, keypoints: annotation.keypoints.map((point) => shiftPoint(point, dx, dy)) } : { ...annotation, ...position };
+};
+const toggleId = (ids: string[], id: string) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];
+/** Identifica la forma sin su id: permite no pegar dos veces la misma anotación en el mismo sitio. */
+const annotationSignature = (annotation: Annotation) => JSON.stringify([
+  annotation.type || "box",
+  annotation.class_id,
+  annotation.type === "polygon" ? annotation.points.map((point) => [point.x, point.y]) : annotation.type === "classification" ? [] : [annotation.x, annotation.y, annotation.width, annotation.height],
+  annotation.type === "keypoints" ? annotation.keypoints.map((point) => [point.x, point.y]) : [],
+]);
+const isTyping = (event: KeyboardEvent) => event.target instanceof HTMLElement && !!event.target.closest("input, textarea, select, [contenteditable]");
+const countLabel = (count: number) => `${count} ${count === 1 ? "anotación" : "anotaciones"}`;
 
 export default function Annotator({ taskId, navigate }: Props) {
   const [task, setTask] = useState<TaskDetail>();
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [caption, setCaption] = useState("");
   const [selectedClass, setSelectedClass] = useState(0);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Los tiradores, los keypoints y el selector de etiqueta solo actúan con una única forma seleccionada.
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : undefined;
+  const setSelectedId = (id?: string) => setSelectedIds(id ? [id] : []);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number }>();
   const [labelEditorId, setLabelEditorId] = useState<string>();
   const [tool, setTool] = useState<Tool>("draw");
   const [selectModifier, setSelectModifier] = useState(false);
@@ -47,6 +82,15 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [saving, setSaving] = useState(false);
   const [nullConfirm, setNullConfirm] = useState(false);
   const [error, setError] = useState("");
+  const [mark, setMark] = useState<Mark>("pending");
+  const [history, setHistory] = useState<History>(EMPTY_HISTORY);
+  const [clipboard, setClipboard] = useState(sharedClipboard);
+  const [notice, setNotice] = useState("");
+  const [prelabelOpen, setPrelabelOpen] = useState(false);
+  const { models, selected: prelabelModel, setSelected: setPrelabelModel } = usePrelabelModels(task?.project_id);
+  const latest = useRef<Snapshot>({ annotations, caption, mark, polygonDraft });
+  latest.current = { annotations, caption, mark, polygonDraft };
+  const lastTyping = useRef(0);
   const interaction = useRef<Interaction | undefined>(undefined);
   const draftRef = useRef<BoxAnnotation | undefined>(undefined);
   const canvas = useRef<HTMLDivElement>(null);
@@ -54,9 +98,13 @@ export default function Annotator({ taskId, navigate }: Props) {
   const projectType = task?.project_type_id;
   const metadataMode = projectType === 2 || projectType === 4;
   const keypointMode = projectType === 3;
-  const incompleteKeypoints = keypointMode && annotations.some((annotation) => annotation.type === "keypoints" && annotation.keypoints.length !== task?.classes.find((item) => item.id === annotation.class_id)?.keypoints?.length);
+  const isComplete = (annotation: Annotation) => annotation.type !== "keypoints" || annotation.keypoints.length === (task?.classes.find((item) => item.id === annotation.class_id)?.keypoints?.length || 0);
+  const incompleteKeypoints = keypointMode && !annotations.every(isComplete);
+  const hasContent = projectType === 4 ? !!caption.trim() : annotations.length > 0;
+  const unconfirmed = mark === "pending" && hasContent;
 
   useEffect(() => {
+    setPrelabelOpen(false);
     api<TaskDetail>(`/api/tasks/${taskId}`).then((data) => {
       setTask(data);
       setAnnotations(data.annotations);
@@ -68,10 +116,32 @@ export default function Annotator({ taskId, navigate }: Props) {
       setPolygonCursor(undefined);
       setTool("draw");
       setDirty(false);
+      setMark(!data.done ? "pending" : (data.project_type_id === 1 || data.project_type_id === 3) && !data.annotations.length ? "null" : "auto");
+      setHistory(EMPTY_HISTORY);
+      lastTyping.current = 0;
     }).catch((reason) => setError(reason.message));
   }, [taskId]);
 
-  const save = useCallback(async () => {
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  /** Guarda el estado actual en el historial; debe llamarse justo antes de cada cambio. Una edición manual confirma la imagen. */
+  const remember = useCallback((manual = true) => {
+    const snapshot = latest.current;
+    lastTyping.current = 0;
+    setHistory(({ past }) => ({ past: [...past.slice(1 - HISTORY_LIMIT), snapshot], future: [] }));
+    if (manual) setMark("auto");
+  }, []);
+  const cancelPolygon = useCallback(() => {
+    if (latest.current.polygonDraft.length) remember(false);
+    setPolygonDraft([]);
+    setPolygonCursor(undefined);
+  }, [remember]);
+
+  const save = useCallback(async (confirm = false) => {
     if (!task) return false;
     if (polygonDraft.length) {
       setError("Cierra o cancela el polígono antes de guardar");
@@ -81,24 +151,22 @@ export default function Annotator({ taskId, navigate }: Props) {
       setError("Coloca todos los keypoints antes de guardar");
       return false;
     }
-    if (task.project_type_id === 2 && annotations.length !== 1) {
-      setError("Selecciona una clase antes de guardar");
-      return false;
-    }
-    if (task.project_type_id === 4 && !caption.trim()) {
-      setError("Escribe una descripción antes de guardar");
-      return false;
-    }
+    const nextMark = confirm && mark === "pending" ? "auto" : mark;
+    const done = nextMark === "null" || (nextMark === "auto" && hasContent);
     setSaving(true);
     setError("");
     try {
-      await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, caption: task.project_type_id === 4 ? caption : undefined, done: true }) });
-      setDirty(false);
-      setTask((current) => current ? { ...current, done: true } : current);
+      await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, caption: task.project_type_id === 4 ? caption : undefined, done }) });
+      // Si hubo cambios mientras se guardaba, siguen pendientes para el próximo autoguardado.
+      if (latest.current.annotations === annotations && latest.current.caption === caption && latest.current.mark === mark) {
+        setDirty(false);
+        setMark(nextMark);
+      }
+      setTask((current) => current?.id === task.id ? { ...current, done } : current);
       return true;
     } catch (reason) { setError((reason as Error).message); return false; }
     finally { setSaving(false); }
-  }, [annotations, caption, incompleteKeypoints, polygonDraft.length, task]);
+  }, [annotations, caption, hasContent, incompleteKeypoints, mark, polygonDraft.length, task]);
 
   useEffect(() => {
     if (!dirty || reviewMode || polygonDraft.length || incompleteKeypoints) return;
@@ -126,6 +194,8 @@ export default function Annotator({ taskId, navigate }: Props) {
     setError("");
     try {
       await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations: [], done: true }) });
+      remember(false);
+      setMark("null");
       setAnnotations([]);
       setSelectedId(undefined);
       setLabelEditorId(undefined);
@@ -134,7 +204,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       setTask((current) => current ? { ...current, done: true } : current);
     } catch (reason) { setError((reason as Error).message); }
     finally { setSaving(false); }
-  }, [task]);
+  }, [remember, task]);
 
   const requestNull = useCallback(() => {
     if (!task) return;
@@ -145,34 +215,52 @@ export default function Annotator({ taskId, navigate }: Props) {
   const selectClassification = useCallback((classId: number) => {
     if (projectType !== 2) return;
     const annotation: ClassificationAnnotation = { id: annotations[0]?.id || crypto.randomUUID(), class_id: classId, type: "classification" };
+    remember();
     setAnnotations([annotation]);
     setSelectedClass(classId);
     setDirty(true);
-  }, [annotations, projectType]);
+  }, [annotations, projectType, remember]);
 
   const assignClass = useCallback((classId: number) => {
     if (!labelEditorId) return;
     const annotation = annotations.find((item) => item.id === labelEditorId);
     if (annotation && annotation.class_id !== classId) {
       const sameTemplate = annotation.type !== "keypoints" || JSON.stringify(task?.classes.find((item) => item.id === annotation.class_id)?.keypoints) === JSON.stringify(task?.classes.find((item) => item.id === classId)?.keypoints);
+      remember();
       setAnnotations((items) => items.map((item) => item.id === labelEditorId ? { ...item, class_id: classId, ...(item.type === "keypoints" && !sameTemplate ? { keypoints: [] } : {}) } : item));
       if (annotation.type === "keypoints" && !sameTemplate) setTool("keypoints");
       setDirty(true);
     }
     setSelectedClass(classId);
     setLabelEditorId(undefined);
-  }, [annotations, labelEditorId, task]);
+  }, [annotations, labelEditorId, remember, task]);
 
+  // Sin lista de dependencias: los atajos cierran sobre el estado de cada render.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (reviewMode) return;
+      if (reviewMode || nullConfirm || prelabelOpen) return;
       if (event.key === "Control") setSelectModifier(true);
       if (event.key === "Escape") {
         setLabelEditorId(undefined);
-        setPolygonDraft([]);
-        setPolygonCursor(undefined);
+        cancelPolygon();
+        if (!incompleteKeypoints) setSelectedId(undefined);
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === "s") { event.preventDefault(); void save(); }
+      const typing = isTyping(event);
+      if (event.ctrlKey || event.metaKey) {
+        const key = event.key.toLowerCase();
+        if (key === "s") { event.preventDefault(); if (!saving) void save(true); }
+        else if (key === "z") { event.preventDefault(); restore(event.shiftKey ? "future" : "past"); }
+        else if (key === "y") { event.preventDefault(); restore("future"); }
+        else if (key === "a" && !typing && !metadataMode && !interaction.current) {
+          event.preventDefault();
+          activateTool("select");
+          setSelectedIds(annotations.map((item) => item.id));
+        }
+        else if (key === "c" && !typing && !window.getSelection()?.toString()) { event.preventDefault(); copyAnnotations(); }
+        else if (key === "v" && !typing) { event.preventDefault(); pasteAnnotations(); }
+        if (/^[a-z]$/.test(key)) return;
+      }
+      if (event.key === "s" && !typing && !event.repeat) { void skip(); return; }
       if (metadataMode) {
         const classIndex = Number(event.key) - 1;
         if (projectType === 2 && task?.classes[classIndex]) selectClassification(task.classes[classIndex].id);
@@ -180,23 +268,22 @@ export default function Annotator({ taskId, navigate }: Props) {
       }
       if (event.key === "Backspace" && polygonDraft.length) {
         event.preventDefault();
+        remember(false);
         setPolygonDraft((points) => points.slice(0, -1));
         return;
       }
-      if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
-        setAnnotations((items) => items.filter((item) => item.id !== selectedId));
-        setSelectedId(undefined);
-        setLabelEditorId(undefined);
-        setDirty(true);
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
+        removeSelected();
       }
-      if (event.key === "b") { setTool("draw"); setLabelEditorId(undefined); setPolygonDraft([]); }
+      if (event.key === "b") { setTool("draw"); setLabelEditorId(undefined); cancelPolygon(); }
       if (event.key === "p" && !keypointMode) { setTool("polygon"); setLabelEditorId(undefined); }
-      if (event.key === "k" && keypointMode) { setTool("keypoints"); setLabelEditorId(undefined); setPolygonDraft([]); }
-      if (event.key === "v") { setTool("select"); setPolygonDraft([]); setPolygonCursor(undefined); }
+      if (event.key === "k" && keypointMode) { setTool("keypoints"); setLabelEditorId(undefined); cancelPolygon(); }
+      if (event.key === "v") { setTool("select"); cancelPolygon(); }
       if (event.key === "n") requestNull();
       const classIndex = Number(event.key) - 1;
       if (task?.classes[classIndex]) {
         if (labelEditorId) assignClass(task.classes[classIndex].id);
+        else if (selectedIds.length > 1) assignGroupClass(task.classes[classIndex].id);
         else {
           setSelectedClass(task.classes[classIndex].id);
           setTool((current) => current === "polygon" ? "polygon" : "draw");
@@ -215,7 +302,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [assignClass, keypointMode, labelEditorId, metadataMode, polygonDraft.length, projectType, requestNull, reviewMode, save, selectClassification, selectedId, task]);
+  });
 
   const selectionActive = tool === "select" || selectModifier;
   const pointFromEvent = (event: { clientX: number; clientY: number }): Point => {
@@ -225,6 +312,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const closePolygon = () => {
     if (polygonDraft.length < 3) return;
     const polygon: PolygonAnnotation = { id: crypto.randomUUID(), class_id: selectedClass, type: "polygon", points: polygonDraft };
+    remember();
     setAnnotations((items) => [...items, polygon]);
     setSelectedId(polygon.id);
     setLabelEditorId(polygon.id);
@@ -239,6 +327,14 @@ export default function Annotator({ taskId, navigate }: Props) {
     const x = bounds.left + first.x * bounds.width;
     const y = bounds.top + first.y * bounds.height;
     return Math.hypot(event.clientX - x, event.clientY - y) <= 12;
+  };
+  /** Recuadro de selección; con Shift suma a lo ya seleccionado y, sin arrastrar, agrega o quita la forma pulsada. */
+  const startMarquee = (event: PointerEvent<Element>, pressedId?: string) => {
+    canvas.current?.setPointerCapture(event.pointerId);
+    const base = event.shiftKey ? selectedIds : [];
+    setSelectedIds(base);
+    setLabelEditorId(undefined);
+    interaction.current = { kind: "marquee", pointerId: event.pointerId, start: pointFromEvent(event), base, toggleId: pressedId };
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || reviewMode) return;
@@ -257,6 +353,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         setError(`«${names[annotation.keypoints.length]}» debe quedar dentro de la caja`);
         return;
       }
+      remember();
       setAnnotations((items) => items.map((item) => item.id === annotation.id && item.type === "keypoints" ? { ...item, keypoints: [...item.keypoints, point] } : item));
       setError("");
       setDirty(true);
@@ -264,7 +361,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       return;
     }
     if (selectionActive || event.ctrlKey) {
-      setSelectedId(undefined);
+      startMarquee(event);
       return;
     }
     if (tool === "polygon") {
@@ -272,6 +369,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       else {
         const point = pointFromEvent(event);
         setSelectedId(undefined);
+        remember(false);
         setPolygonDraft((points) => [...points, point]);
         setPolygonCursor(point);
       }
@@ -289,10 +387,12 @@ export default function Annotator({ taskId, navigate }: Props) {
     if (event.button !== 0 || (!selectionActive && !event.ctrlKey)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.shiftKey) { startMarquee(event, annotation.id); return; }
     canvas.current?.setPointerCapture(event.pointerId);
-    setSelectedId(annotation.id);
-    setLabelEditorId(annotation.id);
-    interaction.current = { kind: "move", pointerId: event.pointerId, start: pointFromEvent(event), annotation: { ...annotation } };
+    const group = selectedIds.length > 1 && selectedIds.includes(annotation.id);
+    if (!group) setSelectedId(annotation.id);
+    setLabelEditorId(group ? undefined : annotation.id);
+    interaction.current = { kind: "move", pointerId: event.pointerId, start: pointFromEvent(event), annotations: group ? annotations.filter((item) => selectedIds.includes(item.id)) : [annotation], clickedId: annotation.id };
   };
   const resizeBox = (event: PointerEvent<HTMLButtonElement>, box: BoxAnnotation | KeypointAnnotation, handle: ResizeHandle) => {
     if (event.button !== 0) return;
@@ -335,6 +435,24 @@ export default function Annotator({ taskId, navigate }: Props) {
       setDraft(box);
       return;
     }
+    if (active.kind === "marquee") {
+      const area = { x: Math.min(active.start.x, point.x), y: Math.min(active.start.y, point.y), width: Math.abs(point.x - active.start.x), height: Math.abs(point.y - active.start.y) };
+      if (!active.moved && area.width < MIN_BOX_SIZE && area.height < MIN_BOX_SIZE) return;
+      active.moved = true;
+      setMarquee(area);
+      const inside = annotations.filter((item) => {
+        const bounds = annotationBounds(item);
+        return bounds.left <= area.x + area.width && bounds.right >= area.x && bounds.top <= area.y + area.height && bounds.bottom >= area.y;
+      }).map((item) => item.id);
+      setSelectedIds([...new Set([...active.base, ...inside])]);
+      return;
+    }
+    if (active.kind === "move" && !active.recorded && point.x === active.start.x && point.y === active.start.y) return;
+    if (!active.recorded) {
+      // Todo el arrastre cuenta como un único paso del historial.
+      remember();
+      active.recorded = true;
+    }
     if (active.kind === "vertex") {
       setAnnotations((items) => items.map((item) => item.id === active.polygon.id && item.type === "polygon" ? { ...item, points: item.points.map((vertex, index) => index === active.vertexIndex ? point : vertex) } : item));
       setDirty(true);
@@ -351,24 +469,13 @@ export default function Annotator({ taskId, navigate }: Props) {
       return;
     }
     if (active.kind === "move") {
-      const { annotation, start } = active;
-      if (annotation.type === "classification") return;
-      if (annotation.type === "polygon") {
-        const bounds = annotationBounds(annotation);
-        const dx = Math.max(-bounds.left, Math.min(1 - bounds.right, point.x - start.x));
-        const dy = Math.max(-bounds.top, Math.min(1 - bounds.bottom, point.y - start.y));
-        setAnnotations((items) => items.map((item) => item.id === annotation.id && item.type === "polygon" ? { ...item, points: annotation.points.map((vertex) => ({ x: vertex.x + dx, y: vertex.y + dy })) } : item));
-      } else {
-        const x = Math.max(0, Math.min(1 - annotation.width, annotation.x + point.x - start.x));
-        const y = Math.max(0, Math.min(1 - annotation.height, annotation.y + point.y - start.y));
-        const dx = x - annotation.x;
-        const dy = y - annotation.y;
-        setAnnotations((items) => items.map((item) => {
-          if (item.id !== annotation.id) return item;
-          if (item.type === "keypoints" && annotation.type === "keypoints") return { ...item, x, y, keypoints: annotation.keypoints.map((keypoint) => ({ x: keypoint.x + dx, y: keypoint.y + dy })) };
-          return { ...item, x, y };
-        }));
-      }
+      const { start } = active;
+      // El grupo se detiene entero en el borde para no deformar su disposición.
+      const bounds = active.annotations.map(annotationBounds);
+      const dx = Math.max(-Math.min(...bounds.map((item) => item.left)), Math.min(1 - Math.max(...bounds.map((item) => item.right)), point.x - start.x));
+      const dy = Math.max(-Math.min(...bounds.map((item) => item.top)), Math.min(1 - Math.max(...bounds.map((item) => item.bottom)), point.y - start.y));
+      const moved = new Map(active.annotations.map((item) => [item.id, shiftAnnotation(item, dx, dy)]));
+      setAnnotations((items) => items.map((item) => moved.get(item.id) || item));
     } else {
       const { box, handle } = active;
       let left = box.x;
@@ -399,13 +506,21 @@ export default function Annotator({ taskId, navigate }: Props) {
     const box = draftRef.current;
     if (active.kind === "draw" && box && box.width > MIN_BOX_SIZE && box.height > MIN_BOX_SIZE) {
       const created: Annotation = keypointMode ? { ...box, type: "keypoints", keypoints: [] } : box;
+      remember();
       setAnnotations((items) => [...items, created]);
       setSelectedId(created.id);
       setLabelEditorId(keypointMode ? undefined : created.id);
       if (keypointMode) setTool("keypoints");
       setDirty(true);
     }
+    if (active.kind === "marquee" && !active.moved && active.toggleId) setSelectedIds(toggleId(active.base, active.toggleId));
+    // Pulsar sin arrastrar una forma del grupo la deja como única selección.
+    if (active.kind === "move" && !active.recorded && active.annotations.length > 1) {
+      setSelectedId(active.clickedId);
+      setLabelEditorId(active.clickedId);
+    }
     interaction.current = undefined;
+    setMarquee(undefined);
     draftRef.current = undefined;
     setDraft(undefined);
   };
@@ -416,14 +531,29 @@ export default function Annotator({ taskId, navigate }: Props) {
     const next = task.task_ids[index + direction];
     if (next) navigate(`/tasks/${next}`);
   };
+  /** Deja la imagen pendiente (fuera del dataset), conserva lo dibujado y pasa a la siguiente. */
+  const skip = async () => {
+    if (!task || task.id !== taskId || !canSkip || saving || interaction.current) return;
+    if (dirty || task.done) {
+      setSaving(true);
+      setError("");
+      try {
+        await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations: annotations.filter(isComplete), caption: projectType === 4 ? caption : undefined, done: false }) });
+        setDirty(false);
+      } catch (reason) { setError((reason as Error).message); return; }
+      finally { setSaving(false); }
+    }
+    const next = task.task_ids[task.task_ids.indexOf(task.id) + 1];
+    navigate(next ? `/tasks/${next}` : `/jobs/${task.job_id}`);
+  };
   // Sin lista de dependencias: goToTask cierra sobre el estado de cada render.
   useEffect(() => {
     const onArrow = (event: KeyboardEvent) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (isTyping(event)) return;
       // Evita saltos durante un arrastre, un guardado, el modal o la carga de la siguiente imagen.
-      if (interaction.current || saving || nullConfirm || task?.id !== taskId) return;
+      if (interaction.current || saving || nullConfirm || prelabelOpen || task?.id !== taskId) return;
       event.preventDefault();
       void goToTask(event.key === "ArrowLeft" ? -1 : 1);
     };
@@ -431,38 +561,102 @@ export default function Annotator({ taskId, navigate }: Props) {
     return () => window.removeEventListener("keydown", onArrow);
   });
   const removeSelected = () => {
-    if (!selectedId) return;
-    setAnnotations((items) => items.filter((item) => item.id !== selectedId));
+    if (!selectedIds.length || interaction.current) return;
+    remember();
+    setAnnotations((items) => items.filter((item) => !selectedIds.includes(item.id)));
     setSelectedId(undefined);
     setLabelEditorId(undefined);
     setDirty(true);
+  };
+  const assignGroupClass = (classId: number) => {
+    const template = (id: number) => JSON.stringify(classFor(id)?.keypoints);
+    const changed = new Set(annotations.filter((item) => selectedIds.includes(item.id) && item.class_id !== classId && (item.type !== "keypoints" || template(item.class_id) === template(classId))).map((item) => item.id));
+    if (!changed.size) { setNotice("Ninguna de las seleccionadas puede cambiar a esa clase"); return; }
+    remember();
+    setAnnotations((items) => items.map((item) => changed.has(item.id) ? { ...item, class_id: classId } : item));
+    setDirty(true);
+    setNotice(`${countLabel(changed.size)} → ${classFor(classId)?.name}`);
   };
   const activateTool = (next: Tool) => {
     setTool(next);
     setLabelEditorId(undefined);
-    if (next !== "polygon") {
-      setPolygonDraft([]);
-      setPolygonCursor(undefined);
-    }
+    if (next !== "polygon") cancelPolygon();
   };
-  const undo = () => {
-    if (polygonDraft.length) {
-      setPolygonDraft((points) => points.slice(0, -1));
-      setPolygonCursor(polygonDraft[polygonDraft.length - 2]);
+  const restore = (from: keyof History) => {
+    const snapshot = history[from][history[from].length - 1];
+    if (!snapshot || interaction.current) return;
+    const present = latest.current;
+    setHistory(from === "past"
+      ? { past: history.past.slice(0, -1), future: [...history.future, present] }
+      : { past: [...history.past, present], future: history.future.slice(0, -1) });
+    lastTyping.current = 0;
+    setAnnotations(snapshot.annotations);
+    setCaption(snapshot.caption);
+    setMark(snapshot.mark);
+    setPolygonDraft(snapshot.polygonDraft);
+    setPolygonCursor(undefined);
+    setLabelEditorId(undefined);
+    setError("");
+    if (snapshot.annotations !== present.annotations || snapshot.caption !== present.caption || snapshot.mark !== present.mark) setDirty(true);
+    const incomplete = snapshot.annotations.find((item) => !isComplete(item));
+    if (incomplete) {
+      setSelectedId(incomplete.id);
+      setTool("keypoints");
       return;
     }
-    const selected = annotations.find((item) => item.id === selectedId);
-    if (selected?.type === "keypoints" && selected.keypoints.length) {
-      setAnnotations((items) => items.map((item) => item.id === selected.id && item.type === "keypoints" ? { ...item, keypoints: item.keypoints.slice(0, -1) } : item));
-      setTool("keypoints");
+    setSelectedIds((ids) => ids.filter((id) => snapshot.annotations.some((item) => item.id === id)));
+    if (snapshot.polygonDraft.length) setTool("polygon");
+    else if (tool === "keypoints") setTool("draw");
+  };
+  const copyAnnotations = (all = false) => {
+    if (!task) return;
+    const selected = all ? [] : annotations.filter((item) => selectedIds.includes(item.id));
+    const copied = (selected.length ? selected : annotations).filter(isComplete);
+    if (projectType === 4 ? !caption.trim() : !copied.length) { setNotice("No hay nada que copiar en esta imagen"); return; }
+    sharedClipboard = { projectId: task.project_id, annotations: copied, caption };
+    setClipboard(sharedClipboard);
+    setNotice(projectType === 4 ? "Descripción copiada" : projectType === 2 ? "Clase copiada" : `${countLabel(copied.length)} en el portapapeles`);
+  };
+  const pasteAnnotations = () => {
+    if (!task || task.id !== taskId || interaction.current) return;
+    if (!clipboard) { setNotice("Primero copia las anotaciones de una imagen"); return; }
+    if (clipboard.projectId !== task.project_id) { setError("Lo copiado pertenece a otro proyecto"); return; }
+    if (polygonDraft.length || incompleteKeypoints) { setError("Termina la forma en curso antes de pegar"); return; }
+    if (projectType === 4) {
+      remember();
+      setCaption(clipboard.caption);
       setDirty(true);
       return;
     }
-    if (!annotations.length) return;
-    setAnnotations((items) => items.slice(0, -1));
+    // Las clases pudieron cambiar desde que se copió.
+    const valid = clipboard.annotations.filter((item) => classFor(item.class_id) && isComplete(item));
+    if (!valid.length) { setError("Las clases copiadas ya no existen en el proyecto"); return; }
+    if (projectType === 2) { selectClassification(valid[0].class_id); return; }
+    const present = new Set(annotations.map(annotationSignature));
+    const pasted = valid.filter((item) => !present.has(annotationSignature(item))).map((item) => ({ ...item, id: crypto.randomUUID() }));
+    if (!pasted.length) { setNotice("Esta imagen ya tiene esas anotaciones"); return; }
+    remember();
+    setAnnotations([...annotations, ...pasted]);
+    activateTool("select");
+    setSelectedIds(pasted.map((item) => item.id));
+    setDirty(true);
+    setError("");
+    setNotice(pasted.length === 1 ? "1 anotación pegada" : `${pasted.length} anotaciones pegadas`);
+  };
+  const applyPrelabel = (data: TaskData) => {
+    remember(false);
+    setAnnotations(data.annotations);
+    setCaption(data.caption || "");
+    setMark("pending");
+    setPolygonDraft([]);
+    setPolygonCursor(undefined);
     setSelectedId(undefined);
     setLabelEditorId(undefined);
+    setTool("select");
     setDirty(true);
+    setError("");
+    setPrelabelOpen(false);
+    setNotice("Resultado del modelo aplicado. Revísalo y confírmalo.");
   };
   const classFor = (id: number) => task?.classes.find((item) => item.id === id);
   const openAnnotation = (annotation: Annotation) => {
@@ -473,25 +667,47 @@ export default function Annotator({ taskId, navigate }: Props) {
   };
   const currentIndex = task?.task_ids.indexOf(task.id) ?? 0;
   const selectedAnnotation = annotations.find((annotation) => annotation.id === selectedId);
-  const isNull = (projectType === 1 || projectType === 3) && !!task?.done && !annotations.length;
+  const isNull = mark === "null" && !annotations.length;
+  const editableJob = task?.job_status === "unassigned" || task?.job_status === "in_progress";
+  const canSkip = editableJob;
   const isEditing = dirty || polygonDraft.length > 0;
   const selectedBox = selectedAnnotation?.type === "box" || selectedAnnotation?.type === "keypoints" || (selectedAnnotation && !selectedAnnotation.type) ? selectedAnnotation as BoxAnnotation | KeypointAnnotation : undefined;
   const selectedBounds = selectedAnnotation && selectedAnnotation.type !== "classification" ? annotationBounds(selectedAnnotation) : undefined;
   const editorAlignRight = !!selectedBounds && selectedBounds.right > 0.6;
   const editorAlignAbove = !!selectedBounds && selectedBounds.bottom > 0.7;
 
-  const header = <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span className={`save-status${saving ? " saving" : !dirty && !polygonDraft.length && !reviewMode ? " saved" : ""}`}>{reviewMode ? (task?.done ? "Aprobada" : "Rechazada") : saving ? "Guardando…" : polygonDraft.length ? "Polígono sin cerrar" : incompleteKeypoints ? "Keypoints incompletos" : dirty ? "Cambios sin guardar" : isNull ? "Marcada como nula · Guardado" : "Guardado"}</span></div></div><div className="task-pagination"><button className="icon-button" title="Imagen anterior (←)" aria-label="Imagen anterior" disabled={currentIndex <= 0} onClick={() => void goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" title="Imagen siguiente (→)" aria-label="Imagen siguiente" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => void goToTask(1)}><ChevronRight size={18} /></button></div>{reviewMode ? <span /> : <button className="primary save-button" disabled={saving || (!dirty && !polygonDraft.length) || incompleteKeypoints || (projectType === 2 && annotations.length !== 1) || (projectType === 4 && !caption.trim())} onClick={() => void save()}>{saving ? "Guardando…" : <><Save size={16} /> Guardar <kbd>Ctrl S</kbd></>}</button>}</header>;
+  const header = <header className="annotator-header"><div className="annotator-file"><button className="icon-button" onClick={() => navigate(`/jobs/${task?.job_id}`)}><ArrowLeft size={19} /></button><div><strong>{task?.name || "Cargando…"}</strong><span className={`save-status${saving ? " saving" : !dirty && !polygonDraft.length && !reviewMode && task?.done ? " saved" : ""}`}>{reviewMode ? (task?.done ? "Aprobada" : "Rechazada") : saving ? "Guardando…" : polygonDraft.length ? "Polígono sin cerrar" : incompleteKeypoints ? "Keypoints incompletos" : dirty ? "Cambios sin guardar" : isNull ? "Marcada como nula · Guardado" : unconfirmed ? "Sin confirmar" : task?.done ? "Guardado" : "Pendiente"}</span></div></div><div className="task-pagination"><button className="icon-button" title="Imagen anterior (←)" aria-label="Imagen anterior" disabled={currentIndex <= 0} onClick={() => void goToTask(-1)}><ChevronLeft size={18} /></button><span>{currentIndex + 1} / {task?.task_ids.length || 1}</span><button className="icon-button" title="Imagen siguiente (→)" aria-label="Imagen siguiente" disabled={!task || currentIndex >= task.task_ids.length - 1} onClick={() => void goToTask(1)}><ChevronRight size={18} /></button></div>{reviewMode ? <span /> : <div className="annotator-actions">{canSkip && <button className="secondary skip-button" title="Dejar pendiente y pasar a la siguiente (S). No se agregará al dataset." disabled={saving} onClick={() => void skip()}><SkipForward size={16} /> Omitir <kbd>S</kbd></button>}<button className="primary save-button" disabled={saving || (!dirty && !polygonDraft.length && !unconfirmed) || incompleteKeypoints} onClick={() => void save(true)}>{saving ? "Guardando…" : <><Save size={16} /> {unconfirmed ? "Confirmar" : "Guardar"} <kbd>Ctrl S</kbd></>}</button></div>}</header>;
   const reviewPanel = reviewMode && task && <aside className="review-panel"><span className="eyebrow">REVISIÓN</span><h2>¿Está bien etiquetada?</h2><p>{projectType === 4 ? caption || "Sin descripción." : projectType === 2 ? `Clase: ${classFor(annotations[0]?.class_id ?? -1)?.name || "sin seleccionar"}.` : annotations.length ? `${annotations.length} ${annotations.length === 1 ? "anotación" : "anotaciones"} en esta imagen.` : "Imagen marcada como nula, sin detecciones."}</p><div className="review-panel-actions"><button className="review-approve" disabled={saving} onClick={() => void reviewTask(true)}><Check size={17} /> Aprobar</button><button className="review-reject" disabled={saving} onClick={() => void reviewTask(false)}><X size={17} /> Rechazar</button></div><small>{task.done ? "Aprobada" : "Rechazada o pendiente"}</small></aside>;
+
+  const editActions = <>
+    <button title="Deshacer (Ctrl+Z)" aria-label="Deshacer" disabled={!history.past.length} onClick={() => restore("past")}><Undo2 size={20} /></button>
+    <button title="Rehacer (Ctrl+Y o Ctrl+Shift+Z)" aria-label="Rehacer" disabled={!history.future.length} onClick={() => restore("future")}><Redo2 size={20} /></button>
+    <button title={metadataMode ? "Copiar para otra imagen" : "Copiar todas las anotaciones (Ctrl+C copia la selección, o todas si no hay ninguna)"} aria-label="Copiar anotaciones" disabled={!hasContent} onClick={() => copyAnnotations(true)}><Copy size={20} /></button>
+    <button title="Pegar lo copiado en esta imagen (Ctrl+V)" aria-label="Pegar anotaciones" disabled={!clipboard} onClick={pasteAnnotations}><ClipboardPaste size={20} /></button>
+    {editableJob && models.length > 0 && <button title="Preetiquetar esta imagen con un modelo" aria-label="Preetiquetar esta imagen" disabled={saving} onClick={() => setPrelabelOpen(true)}><Bot size={20} /></button>}
+  </>;
+  const overlays = <>
+    {notice && <div className="annotator-notice" role="status">{notice}</div>}
+    {prelabelOpen && task && <TaskPrelabelModal key={task.id} taskId={task.id} models={models} selected={prelabelModel} onSelect={setPrelabelModel} hasContent={hasContent || polygonDraft.length > 0} onResult={applyPrelabel} onClose={() => setPrelabelOpen(false)} />}
+  </>;
 
   if (metadataMode) return <div className={`annotator metadata-mode${reviewMode ? " review-mode" : ""}`}>
     {header}
     <main className="metadata-stage"><div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : <strong>{classFor(annotations[0]?.class_id ?? -1)?.name || "Sin clase"}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
-    {!reviewMode && <aside className="metadata-editor">{projectType === 2 ? <><span className="eyebrow">CLASIFICACIÓN</span><h2>Elige una clase</h2><p>Asigna una única clase a la imagen completa.</p><div className="classification-options">{task?.classes.map((item, index) => <button key={item.id} className={annotations[0]?.class_id === item.id ? "selected" : ""} aria-pressed={annotations[0]?.class_id === item.id} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd>{annotations[0]?.class_id === item.id && <Check size={15} />}</button>)}</div></> : <><span className="eyebrow">IMAGE CAPTIONING</span><h2>Describe la imagen</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => { setCaption(event.target.value); setDirty(true); }} placeholder="Escribe una descripción clara del contenido…" maxLength={2000} rows={9} autoFocus /><small>{caption.length} / 2000 caracteres</small></>}</aside>}
+    {!reviewMode && <aside className="metadata-editor"><div className="metadata-tools">{editActions}</div>{projectType === 2 ? <><span className="eyebrow">CLASIFICACIÓN</span><h2>Elige una clase</h2><p>Asigna una única clase a la imagen completa.</p><div className="classification-options">{task?.classes.map((item, index) => <button key={item.id} className={annotations[0]?.class_id === item.id ? "selected" : ""} aria-pressed={annotations[0]?.class_id === item.id} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd>{annotations[0]?.class_id === item.id && <Check size={15} />}</button>)}</div></> : <><span className="eyebrow">IMAGE CAPTIONING</span><h2>Describe la imagen</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {
+      // Una ráfaga de escritura se deshace de una vez.
+      const now = Date.now();
+      if (now - lastTyping.current > TYPING_GROUP_MS) remember();
+      lastTyping.current = now;
+      setCaption(event.target.value);
+      setDirty(true);
+    }} placeholder="Escribe una descripción clara del contenido…" maxLength={2000} rows={9} autoFocus /><small>{caption.length} / 2000 caracteres</small></>}</aside>}
+    {overlays}
   </div>;
 
   return <div className={`annotator${reviewMode ? " review-mode" : ""}`}>
     {header}
-    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { setSelectedClass(item.id); setLabelEditorId(undefined); setTool("draw"); setPolygonDraft([]); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedId === annotation.id ? "selected" : ""} onClick={() => openAnnotation(annotation)}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : "Dibuja una caja o agrega vértices para crear un polígono."}</p>}</div><div className="shortcut-help"><span><kbd>B</kbd> Caja</span>{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <span><kbd>P</kbd> Polígono</span>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
+    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { setSelectedClass(item.id); setLabelEditorId(undefined); setTool("draw"); cancelPolygon(); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS{selectedIds.length > 1 ? ` · ${selectedIds.length} SELECCIONADOS` : ""}</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedIds.includes(annotation.id) ? "selected" : ""} title="Shift + clic para seleccionar varias" onClick={(event) => { if (event.shiftKey) { activateTool("select"); setSelectedIds(toggleId(selectedIds, annotation.id)); } else openAnnotation(annotation); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : "Dibuja una caja o agrega vértices para crear un polígono."}</p>}</div><div className="shortcut-help"><span><kbd>B</kbd> Caja</span>{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <span><kbd>P</kbd> Polígono</span>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Arrastrar / Shift</kbd> Varias</span><span><kbd>Ctrl A</kbd> Todas</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>Ctrl Z / Y</kbd> Deshacer / rehacer</span><span><kbd>Ctrl C / V</kbd> Copiar / pegar</span><span><kbd>S</kbd> Omitir</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
     <main className={`annotation-stage tool-${selectionActive ? "select" : tool}`}>
       <div className="canvas-scroll"><div className="canvas-document" ref={canvas} style={{ width: `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (!interaction.current) setPolygonCursor(undefined); }}>
         {task && <img src={task.image_url} alt={task.name} draggable={false} onLoad={() => setError("")} onError={() => setError("No se pudo cargar la imagen")} />}
@@ -499,7 +715,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
           {annotations.filter((annotation): annotation is Exclude<Annotation, ClassificationAnnotation> => annotation.type !== "classification").map((annotation) => {
             const style = { stroke: classFor(annotation.class_id)?.color || "#a78bfa" };
-            const className = selectedId === annotation.id ? "selected-annotation" : "";
+            const className = selectedIds.includes(annotation.id) ? "selected-annotation" : "";
             return annotation.type === "polygon"
               ? <polygon key={annotation.id} className={className} points={pointsAttribute(annotation.points)} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />
               : <g key={annotation.id}><rect className={className} x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />{annotation.type === "keypoints" && skeletonFor(classFor(annotation.class_id) || { id: annotation.class_id, name: "", color: "" }).map(([from, to]) => {
@@ -509,6 +725,7 @@ export default function Annotator({ taskId, navigate }: Props) {
               })}</g>;
           })}
           {draft && <rect x={draft.x} y={draft.y} width={draft.width} height={draft.height} style={{ stroke: classFor(draft.class_id)?.color || "#a78bfa" }} />}
+          {marquee && <rect className="selection-marquee" {...marquee} />}
           {polygonDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttribute([...polygonDraft, ...(polygonCursor ? [polygonCursor] : [])])} style={{ stroke: classFor(selectedClass)?.color || "#a78bfa" }} />}
         </svg>
         {tool === "polygon" && polygonDraft.map((point, index) => index === 0
@@ -532,7 +749,8 @@ export default function Annotator({ taskId, navigate }: Props) {
       {reviewPanel}
       <div className="zoom-controls"><button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button onClick={() => setZoom(Math.min(3, zoom + 0.25))}><Plus size={16} /></button><button onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
     </main>
-    {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl)" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button><button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button>{keypointMode ? <button className={tool === "keypoints" ? "active" : ""} title="Colocar keypoints (K)" onClick={() => activateTool("keypoints")}><Crosshair size={20} /></button> : <button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button>}<button title="Eliminar selección" disabled={!selectedId} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span /><button title="Deshacer último vértice o anotación" disabled={!polygonDraft.length && !annotations.length} onClick={undo}><Undo2 size={20} /></button><button className="tool-confirm" title="Guardar" disabled={incompleteKeypoints} onClick={() => void save()}><Check size={20} /></button></aside>}
+    {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl). Arrastra un recuadro para elegir varias; Shift suma a la selección" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button><button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button>{keypointMode ? <button className={tool === "keypoints" ? "active" : ""} title="Colocar keypoints (K)" onClick={() => activateTool("keypoints")}><Crosshair size={20} /></button> : <button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button>}<button title="Eliminar selección" disabled={!selectedIds.length} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span />{editActions}<button className="tool-confirm" title="Guardar y confirmar" disabled={saving || incompleteKeypoints} onClick={() => void save(true)}><Check size={20} /></button></aside>}
+    {overlays}
     {nullConfirm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setNullConfirm(false); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="null-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={() => setNullConfirm(false)}><X size={18} /></button><span className="eyebrow">SIN DETECCIONES</span><h2 id="null-title">Marcar como nula</h2><p>Esta imagen tiene {annotations.length} {annotations.length === 1 ? "anotación" : "anotaciones"}. Marcarla como nula las borrará y la contará como etiquetada sin detecciones relevantes.</p><div className="modal-actions"><button className="secondary" onClick={() => setNullConfirm(false)}>Cancelar</button><button className="primary" disabled={saving} onClick={() => void markAsNull()}>{saving ? "Guardando…" : "Borrar y marcar nula"}</button></div></section></div>}
   </div>;
 }

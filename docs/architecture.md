@@ -37,8 +37,10 @@ cvlabeler/
 │   │   │   ├── FileDropzone.tsx        # Zona de arrastrar y soltar común a los formularios que suben archivos
 │   │   │   ├── Layout.tsx              # Marca, menú de cuenta, sidebar del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
+│   │   │   ├── PrelabelModels.tsx      # Modelos utilizables del proyecto y su selector (job y editor)
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
-│   │   │   └── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
+│   │   │   ├── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
+│   │   │   └── TaskPrelabelModal.tsx   # Preetiquetado de una sola imagen desde el editor
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación

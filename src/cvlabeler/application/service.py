@@ -539,16 +539,34 @@ def assign_task_splits(tasks: list[Task], proportions: SplitProportionsInput) ->
         task.split = mapping[task.id]
 
 
+def move_unfinished_tasks(db: Session, job: LabelingJob, label: str) -> LabelingJob | None:
+    """Pasa las tasks sin terminar de `job` a un job nuevo en etiquetado; devuelve None si no había ninguna."""
+    if not db.scalar(select(func.count(Task.id)).where(Task.labeling_job_id == job.id, Task.done.is_(False))):
+        return None
+    suffix = f" · {label}"
+    pending = LabelingJob(
+        tag=f"{job.tag[:100 - len(suffix)]}{suffix}",
+        project_id=job.project_id,
+        status=int(JobStatus.IN_PROGRESS),
+        assigned_id=job.assigned_id,
+    )
+    db.add(pending)
+    db.flush()
+    db.execute(update(Task).where(Task.labeling_job_id == job.id, Task.done.is_(False)).values(labeling_job_id=pending.id))
+    db.expire(job, ["tasks"])
+    return pending
+
+
 def preview_augmentation(db: Session, project: Project, data: AugmentationPreviewInput) -> bytes:
     task = db.scalar(
         select(Task)
         .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
-        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET))
+        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET), Task.done.is_(True))
         .options(joinedload(Task.resource))
         .order_by(Task.id)
     )
     if task is None:
-        raise ValueError("No hay imágenes en estado dataset para previsualizar")
+        raise ValueError("No hay imágenes etiquetadas en estado dataset para previsualizar")
     image, _ = storage.download_image(task.resource.prefix)
     if data.original:
         with Image.open(BytesIO(image)) as source:
@@ -564,12 +582,12 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
     tasks = list(db.scalars(
         select(Task)
         .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
-        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET))
+        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET), Task.done.is_(True))
         .options(joinedload(Task.resource))
         .order_by(Task.id)
     ).unique())
     if not tasks:
-        raise ValueError("No hay imágenes en estado dataset para versionar")
+        raise ValueError("No hay imágenes etiquetadas en estado dataset para versionar")
     if data.keep_splits:
         splits = {task.id: task.split or "train" for task in tasks}
     else:

@@ -273,3 +273,13 @@ export interface PrelabelSummary {
 export interface PrelabelResponse extends PredictionRequest {
   summary: PrelabelSummary | null;
 }
+
+export interface TaskData {
+  annotations: Annotation[];
+  caption?: string;
+}
+
+export interface TaskPrelabel extends PredictionRequest {
+  summary?: PrelabelSummary | null;
+  prediction: TaskData | null;
+}

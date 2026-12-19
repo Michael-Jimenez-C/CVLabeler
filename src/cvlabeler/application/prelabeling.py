@@ -170,6 +170,12 @@ def request_dict(db: Session, request: PredictionRequest) -> dict:
     }
 
 
+def task_request_dict(db: Session, request: PredictionRequest, task: Task) -> dict:
+    """Estado de la solicitud y, si ya llegó, el resultado del modelo para esa imagen."""
+    prediction = db.scalar(select(Prediction.data).where(Prediction.request_id == request.id, Prediction.task_id == task.id))
+    return {**request_dict(db, request), "prediction": prediction}
+
+
 def weights_keys(models: list[ModelRecord]) -> list[str]:
     return [model.config["weights_key"] for model in models if (model.config or {}).get("weights_key")]
 
@@ -197,7 +203,8 @@ def delete_job_predictions(db: Session, job_id: int) -> None:
     db.execute(delete(Prediction).where(Prediction.task_id.in_(select(Task.id).where(Task.labeling_job_id == job_id))))
 
 
-def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User) -> tuple[PredictionRequest, str, list[Task]]:
+def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User, task: Task | None = None) -> tuple[PredictionRequest, str, list[Task]]:
+    """Crea la solicitud para las tasks pendientes del job o, si se indica `task`, solo para esa imagen aunque esté terminada."""
     if job.project_id != model.project_id:
         raise ValueError("El modelo no pertenece al proyecto del job")
     if job.status not in EDITABLE_JOB_STATUSES:
@@ -208,7 +215,7 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
         raise ValueError("El método del modelo no admite este tipo de proyecto")
     if model.method == "yolo" and not (model.config or {}).get("weights_key"):
         raise ValueError("Sube los pesos .pt del modelo antes de preetiquetar")
-    tasks = list(db.scalars(
+    tasks = [task] if task else list(db.scalars(
         select(Task)
         .where(Task.labeling_job_id == job.id, Task.done.is_(False))
         .options(joinedload(Task.resource))

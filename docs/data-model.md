@@ -71,7 +71,7 @@ El preetiquetado admite el método `api` en los cuatro tipos de proyecto, `llm` 
 - El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.
 - Cada polígono tiene entre 3 y 1000 vértices `{x, y}` normalizados y no incluye dimensiones de caja.
 - `class_id` debe existir en `project_metadata.classes`; no es el ID del proyecto ni un índice arbitrario del cliente. Las clases se gestionan como mapeo del proyecto (nombre y color editables sin tocar anotaciones); los ids de clase eliminados no se reutilizan. Una clase usada solo puede eliminarse fusionándola explícitamente con otra o autorizando el borrado de sus anotaciones; las versiones conservan sus propios datos.
-- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. En bounding boxes y keypoints, una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones.
+- `Task.done` se persiste junto con las anotaciones y alimenta los contadores de progreso. En bounding boxes y keypoints, una imagen nula (sin detecciones relevantes) es una task con `done=true` y lista `annotations` vacía: cuenta como etiquetada y el export COCO la incluye como imagen de fondo sin anotaciones. Solo las tasks con `done=true` entran al dataset y a sus versiones; omitir una imagen en el editor la deja con `done=false`, sin un estado propio.
 - El editor usa SVG `viewBox="0 0 1 1"` y `preserveAspectRatio="none"`; conserva la misma normalización al convertir coordenadas o exportar datos.
 
 ## Exportación JSON del timeline de video

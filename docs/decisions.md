@@ -46,3 +46,9 @@ Las API keys salientes no se pueden guardar como hash porque hay que enviarlas a
 Alembic (dependencia nueva) sustituye a `create_all` y a la lista manual de `ALTER TABLE`. Las revisiones viven dentro del paquete (`infrastructure/migrations/`) y la app ejecuta `upgrade head` al iniciar, así que actualizar sigue sin requerir pasos manuales. Cada actualización va en una transacción, con un bloqueo consultivo para que varias instancias no migren a la vez.
 
 La revisión `0001` parte de una base vacía. No se adoptan bases anteriores porque el proyecto aún no estaba desplegado, y así se corrigieron los tipos reales, que no coincidían con `database.sql`: `UUID` en lugar de `VARCHAR(36)`, `JSONB` en lugar de `JSON`, `BIGINT` para recursos y `TIMESTAMPTZ` en todas las fechas. Cuándo revisarla: si una migración tarda tanto que no conviene ejecutarla en el arranque, o si un despliegue con varias réplicas necesita migrar en un paso previo.
+
+## 2026-12-19 — Solo las imágenes etiquetadas entran al dataset
+
+Al pasar un job a `dataset`, las tasks con `done=false` se separan en un job nuevo en etiquetado, igual que hacía «Finalizar revisión» con las rechazadas, en lugar de bloquear la transición o dejarlas dentro sin exportar: así se puede entregar lo terminado sin perder el resto. Omitir no añade un estado a la base: una imagen omitida es una pendiente. Para que esto sea fiable, vaciar una imagen en el editor ya no la marca como nula; hay que hacerlo con `N`.
+
+El preetiquetado de una sola imagen devuelve el resultado al editor, que lo aplica como un paso reversible, y mantiene la regla de que el servidor nunca sobrescribe trabajo humano. Cuándo revisarla: si hace falta filtrar las omitidas aparte de las pendientes, o si las solicitudes de una imagen esperan demasiado detrás de lotes grandes en la cola.

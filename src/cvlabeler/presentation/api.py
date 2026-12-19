@@ -27,6 +27,7 @@ from cvlabeler.application.service import (
     get_valid_invitation,
     job_dict,
     merge_projects,
+    move_unfinished_tasks,
     project_dict,
     register_user,
     sanitize_image,
@@ -890,6 +891,12 @@ async def update_job(job_id: int, data: JobStatusInput, db: Session = Depends(ge
             current = JobStatus(job.status)
             if data.status != current and data.status not in ALLOWED_JOB_TRANSITIONS[current]:
                 raise HTTPException(status_code=409, detail=f"No se puede mover un job de {JOB_STATUS_NAMES[current]} a {JOB_STATUS_NAMES[data.status]}")
+            if data.status == JobStatus.DATASET and current != JobStatus.DATASET:
+                if not any(task.done for task in job.tasks):
+                    raise HTTPException(status_code=409, detail="El job no tiene imágenes etiquetadas para agregar al dataset")
+                if not job.assigned_id:
+                    job.assigned_id = user.id
+                move_unfinished_tasks(db, job, "rechazadas" if current == JobStatus.REVIEW else "sin etiquetar")
             job.status = int(data.status)
             if data.status in (JobStatus.REVIEW, JobStatus.DATASET) and not data.keep_splits:
                 assign_task_splits(job.tasks, data.split_proportions)
@@ -1072,24 +1079,11 @@ async def finish_review(job_id: int, db: Session = Depends(get_db), user: User =
         job = user_job(db, user, job_id, workspace_id)
         if job.status != int(JobStatus.REVIEW):
             raise HTTPException(status_code=409, detail="El job no está en revisión")
-        rejected = [task for task in job.tasks if not task.done]
-        if rejected and len(rejected) < len(job.tasks):
-            rework = LabelingJob(
-                tag=f"{job.tag} · rechazadas",
-                project_id=job.project_id,
-                status=int(JobStatus.IN_PROGRESS),
-                assigned_id=job.assigned_id,
-            )
-            db.add(rework)
-            db.flush()
-            for task in rejected:
-                db.execute(update(Task).where(Task.id == task.id).values(labeling_job_id=rework.id))
-            db.flush()
-            db.expire(job, ["tasks"])
-        if len(rejected) == len(job.tasks):
-            job.status = int(JobStatus.IN_PROGRESS)
-        else:
+        if any(task.done for task in job.tasks):
+            move_unfinished_tasks(db, job, "rechazadas")
             job.status = int(JobStatus.DATASET)
+        else:
+            job.status = int(JobStatus.IN_PROGRESS)
         db.commit()
         return job_dict(db, job)
     return await to_thread(work)
@@ -1240,6 +1234,18 @@ async def list_prediction_requests(project_id: int, db: Session = Depends(get_db
     return await to_thread(work)
 
 
+def start_prelabel(db: Session, user: User, model: ModelRecord, job: LabelingJob, base_url: str, task: Task | None = None) -> tuple[PredictionRequest, dict | None]:
+    """Crea la solicitud; el método API se ejecuta en el acto y LLM/YOLO quedan en cola para el worker."""
+    try:
+        prediction_request, token, tasks = prelabeling.create_request(db, model, job, user, task)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if model.method != "api":
+        return prediction_request, None
+    payload = prelabeling.build_payload(model, prediction_request, token, job.project, tasks, base_url)
+    return prediction_request, prelabeling.run_request(db, prediction_request, model, payload)
+
+
 @router.post("/jobs/{job_id}/prelabel", status_code=201)
 async def prelabel_job(job_id: int, data: PrelabelInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     base_url = PUBLIC_URL or str(request.base_url).rstrip("/")
@@ -1247,15 +1253,31 @@ async def prelabel_job(job_id: int, data: PrelabelInput, request: Request, db: S
     def work():
         job = user_job(db, user, job_id, workspace_id)
         model = user_model(db, user, data.model_id, workspace_id)
-        try:
-            prediction_request, token, tasks = prelabeling.create_request(db, model, job, user)
-        except ValueError as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
-        if model.method != "api":
-            return {**prelabeling.request_dict(db, prediction_request), "summary": None}
-        payload = prelabeling.build_payload(model, prediction_request, token, job.project, tasks, base_url)
-        summary = prelabeling.run_request(db, prediction_request, model, payload)
+        prediction_request, summary = start_prelabel(db, user, model, job, base_url)
         return {**prelabeling.request_dict(db, prediction_request), "summary": summary}
+    return await to_thread(work)
+
+
+@router.post("/tasks/{task_id}/prelabel", status_code=201)
+async def prelabel_task(task_id: UuidStr, data: PrelabelInput, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    base_url = PUBLIC_URL or str(request.base_url).rstrip("/")
+
+    def work():
+        task = user_task(db, user, task_id, workspace_id)
+        model = user_model(db, user, data.model_id, workspace_id)
+        prediction_request, summary = start_prelabel(db, user, model, task.job, base_url, task)
+        return {**prelabeling.task_request_dict(db, prediction_request, task), "summary": summary}
+    return await to_thread(work)
+
+
+@router.get("/tasks/{task_id}/prelabel/{request_id}")
+async def get_task_prelabel(task_id: UuidStr, request_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        task = user_task(db, user, task_id, workspace_id)
+        prediction_request = db.get(PredictionRequest, request_id)
+        if prediction_request is None or prediction_request.project_id != task.project_id or task.id not in prediction_request.task_ids:
+            raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+        return prelabeling.task_request_dict(db, prediction_request, task)
     return await to_thread(work)
 
 

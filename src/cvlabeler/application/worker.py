@@ -84,7 +84,7 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
                 logger.info("Solicitud %s cancelada o eliminada durante el proceso", request_id)
                 return
             task = db.scalar(select(Task).where(Task.id == task_id).options(joinedload(Task.resource)))
-            if task is None or task.done or task.project_id != request.project_id:
+            if task is None or (task.done and len(request.task_ids) > 1) or task.project_id != request.project_id:
                 continue
             try:
                 image, _ = storage.download_image(task.resource.prefix)

@@ -26,7 +26,7 @@ export default function Versions({ projectId, navigate }: Props) {
   }, [selectedId]);
 
   const datasetJobs = project?.jobs.filter((job) => job.status === "dataset") || [];
-  const datasetImages = datasetJobs.reduce((sum, job) => sum + job.image_count, 0);
+  const datasetImages = datasetJobs.reduce((sum, job) => sum + job.annotated_count, 0);
   const unannotated = datasetJobs.reduce((sum, job) => sum + (job.image_count - job.annotated_count), 0);
 
   const [deleting, setDeleting] = useState<DatasetVersion>();
@@ -144,7 +144,7 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     <span className="eyebrow">NUEVA VERSIÓN</span><h2 id="create-version-title">Crear versión</h2>
     <p>Congela las imágenes en estado dataset con sus anotaciones raw canónicas y un reparto train/valid/test. COCO o YOLO se generan al descargar.</p>
     <label className="version-name-field"><span>Nombre de la versión</span><input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} disabled={busy} /></label>
-    <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{classesCount}</strong> · Sin anotar: <strong>{unannotated}</strong></span></div>
+    <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{classesCount}</strong> · Sin etiquetar (no se incluyen): <strong>{unannotated}</strong></span></div>
     {canKeep && <SplitModeSelector keep={keep} disabled={busy} onChange={setKeep} />}
     {!keep && <>
       <h3 className="version-section-title">Train/Test split</h3>
