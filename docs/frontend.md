@@ -59,6 +59,7 @@ El formulario de `Models` cambia según el método: API (URL, API key, vigencia 
 - Autoguardado: 2 s después del último cambio en las anotaciones, y también al navegar a otra imagen del job (si el guardado falla, la navegación se cancela y se muestra el error). Un polígono sin cerrar bloquea el guardado automático y la navegación.
 - Indicador de estado junto al nombre de la imagen ("Guardando…", "Guardado", "Cambios sin guardar").
 - Guardado con `Ctrl+S` o `Cmd+S`; caja con `B`, polígono con `P`, seleccionar con `V` o `Ctrl`, eliminar con `Delete`/`Backspace`, clases con teclas numéricas y cierre del selector con `Escape`.
+- Navegación entre imágenes del job con `←` (anterior) y `→` (siguiente), también en revisión, con el mismo guardado y validación que los botones del encabezado. Las flechas no navegan mientras se escribe en un campo de texto (caption), se arrastra una forma, se guarda, se carga otra imagen o está abierto el modal de imagen nula.
 - Marcado de imagen nula (sin detecciones relevantes) con `N` o el botón del rail: guarda la lista de anotaciones vacía con `done=true`, por lo que cuenta como etiquetada en los contadores. Si la imagen ya tiene anotaciones, un modal confirma que se borrarán antes de marcarla.
 - Durante el dibujo de un polígono, `Backspace` elimina el último vértice y `Escape` cancela el borrador; no se puede guardar hasta cerrarlo o cancelarlo.
 
