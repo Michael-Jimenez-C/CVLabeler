@@ -1,8 +1,9 @@
-"""Worker de preetiquetado: procesa en background las solicitudes LLM y YOLO en cola.
+"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola.
 
 Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
 (`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
-un UPDATE condicional y las que dejan de latir durante STALE_AFTER se vuelven a reclamar.
+un UPDATE condicional y las que dejan de latir durante STALE_AFTER se vuelven a reclamar (las
+importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
 import logging
 import threading
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
+from cvlabeler.application import importers
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
 from cvlabeler.infrastructure import storage
@@ -118,15 +120,20 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
 def run_once(stop: threading.Event) -> bool:
     with SessionLocal() as db:
         request = claim_next(db)
-        if request is None:
+        if request is not None:
+            logger.info("Procesando solicitud de preetiquetado %s (%s imágenes)", request.id, len(request.task_ids))
+            process(db, request, stop)
+            return True
+        job = importers.claim_next_import(db)
+        if job is None:
             return False
-        logger.info("Procesando solicitud de preetiquetado %s (%s imágenes)", request.id, len(request.task_ids))
-        process(db, request, stop)
+        logger.info("Procesando importación %s desde %s", job.id, job.source)
+        importers.process_import(db, job, stop)
         return True
 
 
 def run_worker(stop: threading.Event) -> None:
-    logger.info("Worker de preetiquetado iniciado")
+    logger.info("Worker de preetiquetado e importaciones iniciado")
     while not stop.is_set():
         try:
             worked = run_once(stop)
@@ -135,4 +142,4 @@ def run_worker(stop: threading.Event) -> None:
             worked = False
         if not worked:
             stop.wait(POLL_SECONDS)
-    logger.info("Worker de preetiquetado detenido")
+    logger.info("Worker de preetiquetado e importaciones detenido")

@@ -57,3 +57,18 @@ PREDICTION_REQUEST_STATUSES = ("pending", "received", "queued", "running", "comp
 
 # Permisos de las API keys: consultar y descargar, crear/subir/etiquetar y crear versiones del dataset.
 API_KEY_CAPABILITIES = ("read", "write", "versions")
+
+# Importación desde otras apps. `roboflow` usa los workspaces de las API keys conectadas;
+# `roboflow_universe` clona proyectos públicos ajenos con cualquiera de esas keys.
+IMPORT_SOURCES = ("roboflow", "roboflow_universe")
+# `clone` copia el tablero actual (batches, jobs y dataset); `version` importa el export de una versión generada.
+IMPORT_MODES = ("clone", "version")
+IMPORT_STATUSES = ("queued", "running", "completed", "failed")
+
+# Tipo de proyecto de Roboflow -> (tipo de CVLabeler, formato de export que se descarga).
+ROBOFLOW_PROJECT_TYPES = {
+    "object-detection": (ProjectType.BOUNDING_BOXES, "coco"),
+    "instance-segmentation": (ProjectType.BOUNDING_BOXES, "coco-segmentation"),
+    "classification": (ProjectType.CLASSIFICATION, "folder"),
+    "keypoint-detection": (ProjectType.KEYPOINTS, "coco"),
+}

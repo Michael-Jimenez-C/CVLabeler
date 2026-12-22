@@ -298,3 +298,70 @@ export interface TaskPrelabel extends PredictionRequest {
   summary?: PrelabelSummary | null;
   prediction: TaskData | null;
 }
+
+export interface RoboflowConnection {
+  id: number;
+  provider: "roboflow";
+  workspace: string;
+  name: string;
+  created_at: string;
+}
+
+export interface RoboflowProject {
+  id: string;
+  workspace: string | null;
+  name: string;
+  type: string;
+  project_type_id: ProjectTypeId | null;
+  project_type: string | null;
+  supported: boolean;
+  unsupported_reason: string | null;
+  images: number;
+  versions: number;
+  classes: number;
+  public: boolean;
+}
+
+export interface RoboflowVersion {
+  number: number;
+  name: string;
+  images: number;
+  splits: Partial<Record<DatasetSplit, number>>;
+  created: number | null;
+  generating: boolean;
+}
+
+export interface RoboflowProjectDetail {
+  project: RoboflowProject;
+  versions: RoboflowVersion[];
+}
+
+export interface UniverseProjectDetail extends RoboflowProjectDetail {
+  workspace: string;
+  requested_version: number | null;
+}
+
+export type ImportSource = "roboflow" | "roboflow_universe";
+export type ImportMode = "clone" | "version";
+export type ImportStatus = "queued" | "running" | "completed" | "failed";
+
+export interface ImportJob {
+  id: string;
+  source: ImportSource;
+  mode: ImportMode;
+  status: ImportStatus;
+  workspace: string;
+  project: string;
+  version: number | null;
+  external_name: string;
+  project_type: string | null;
+  project_name: string;
+  target_project_id: number | null;
+  labeling_job_id: number | null;
+  total: number;
+  processed: number;
+  skipped: number;
+  message: string | null;
+  error: string | null;
+  created_at: string;
+}

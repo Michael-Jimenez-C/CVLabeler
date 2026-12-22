@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import exporters, prelabeling
+from cvlabeler.application import exporters, importers, prelabeling
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.yolo_prelabel import read_class_names
 from cvlabeler.application.service import (
@@ -40,8 +40,8 @@ from cvlabeler.application.service import (
 )
 from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
 from cvlabeler.domain import API_KEY_CAPABILITIES, ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
-from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import ApiKey, DatasetVersion, LabelingJob, ModelRecord, PredictionRequest, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
+from cvlabeler.infrastructure import roboflow, storage
+from cvlabeler.infrastructure.database import ApiKey, DatasetVersion, ImportJob, IntegrationCredential, LabelingJob, ModelRecord, PredictionRequest, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
     AccountDeleteInput,
     AccountUpdateInput,
@@ -49,6 +49,7 @@ from cvlabeler.presentation.schemas import (
     ApiKeyInput,
     AugmentationPreviewInput,
     AssignmentInput,
+    ImportInput,
     ClassesUpdateInput,
     JobInput,
     JobMergeInput,
@@ -66,7 +67,9 @@ from cvlabeler.presentation.schemas import (
     ProjectMergeInput,
     RegisterInput,
     ResourceDeleteInput,
+    RoboflowConnectInput,
     TaskReviewInput,
+    UniverseResolveInput,
     UuidStr,
     VersionInput,
     WorkspaceCreateInput,
@@ -1457,4 +1460,122 @@ async def prelabel_results(request_id: UuidStr, data: PredictionResultsInput, re
             raise HTTPException(status_code=401, detail="Token no válido o caducado")
         summary = prelabeling.apply_results(db, prediction_request, data.results)
         return {**summary, "status": prediction_request.status}
+    return await to_thread(work)
+
+
+def user_credential(db: Session, user: User, credential_id: int, workspace_id: str) -> IntegrationCredential:
+    require_admin(db, user, workspace_id)
+    credential = db.scalar(select(IntegrationCredential).where(IntegrationCredential.id == credential_id, IntegrationCredential.workspace_id == workspace_id))
+    if not credential:
+        raise HTTPException(status_code=404, detail="Conexión de Roboflow no encontrada")
+    return credential
+
+
+def roboflow_http_error(error: roboflow.RoboflowError) -> HTTPException:
+    if error.status in (401, 403):
+        return HTTPException(status_code=422, detail=str(error))
+    if error.status == 404:
+        return HTTPException(status_code=404, detail=str(error))
+    return HTTPException(status_code=502, detail=str(error))
+
+
+@router.get("/integrations/roboflow")
+async def list_roboflow_connections(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        credentials = db.scalars(
+            select(IntegrationCredential)
+            .where(IntegrationCredential.workspace_id == workspace_id, IntegrationCredential.provider == "roboflow")
+            .order_by(IntegrationCredential.name)
+        )
+        return [importers.credential_dict(credential) for credential in credentials]
+    return await to_thread(work)
+
+
+@router.post("/integrations/roboflow", status_code=201)
+async def connect_roboflow(data: RoboflowConnectInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        try:
+            credential = importers.connect_roboflow(db, workspace_id, user, data.api_key)
+        except roboflow.RoboflowError as error:
+            raise roboflow_http_error(error) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return importers.credential_dict(credential)
+    return await to_thread(work)
+
+
+@router.delete("/integrations/roboflow/{credential_id}", status_code=204)
+async def disconnect_roboflow(credential_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        credential = user_credential(db, user, credential_id, workspace_id)
+        db.delete(credential)
+        db.commit()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
+@router.get("/integrations/roboflow/{credential_id}/projects")
+async def list_roboflow_projects(credential_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        credential = user_credential(db, user, credential_id, workspace_id)
+        try:
+            return importers.list_projects(credential)
+        except roboflow.RoboflowError as error:
+            raise roboflow_http_error(error) from error
+        except importers.ImportFailure as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+    return await to_thread(work)
+
+
+@router.get("/integrations/roboflow/{credential_id}/projects/{project}")
+async def get_roboflow_project(credential_id: int, project: str, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        credential = user_credential(db, user, credential_id, workspace_id)
+        try:
+            return importers.project_detail(importers.credential_key(credential), credential.external_workspace, project)
+        except roboflow.RoboflowError as error:
+            raise roboflow_http_error(error) from error
+        except (importers.ImportFailure, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+    return await to_thread(work)
+
+
+@router.post("/integrations/roboflow/universe/resolve")
+async def resolve_universe_project(data: UniverseResolveInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        credential = user_credential(db, user, data.credential_id, workspace_id)
+        try:
+            workspace, project, version = importers.parse_universe_reference(data.reference)
+            detail = importers.project_detail(importers.credential_key(credential), workspace, project)
+        except roboflow.RoboflowError as error:
+            raise roboflow_http_error(error) from error
+        except (importers.ImportFailure, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {**detail, "workspace": workspace, "requested_version": version}
+    return await to_thread(work)
+
+
+@router.get("/imports")
+async def list_imports(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        require_admin(db, user, workspace_id)
+        jobs = db.scalars(select(ImportJob).where(ImportJob.workspace_id == workspace_id).order_by(ImportJob.created_at.desc()).limit(20))
+        return [importers.import_dict(job) for job in jobs]
+    return await to_thread(work)
+
+
+@router.post("/imports", status_code=201)
+async def create_import(data: ImportInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        credential = user_credential(db, user, data.credential_id, workspace_id)
+        target = user_project(db, user, data.target_project_id, workspace_id) if data.target_project_id is not None else None
+        try:
+            job = importers.create_import(db, user, workspace_id, credential, data.source, data.mode, data.workspace, data.project, data.version, target, data.project_name)
+        except roboflow.RoboflowError as error:
+            raise roboflow_http_error(error) from error
+        except (importers.ImportFailure, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return importers.import_dict(job)
     return await to_thread(work)

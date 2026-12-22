@@ -113,8 +113,8 @@ uv run uvicorn main:app --app-dir src
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
 | `YOLO_DEVICE` | `none`, `cpu` o `cuda`: habilita el preetiquetado con pesos YOLO y, en Compose, la variante de PyTorch de la imagen. |
-| `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
-| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado dentro de la app; Compose usa el servicio `worker`. |
+| `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos y de Roboflow. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
+| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado e importaciones dentro de la app; Compose usa el servicio `worker`. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
@@ -154,6 +154,20 @@ La pestaña **Modelos** del proyecto permite a los admins registrar modelos para
 - **Pesos YOLO `.pt`** (bounding boxes y clasificación): subes un modelo de Ultralytics y un worker lo ejecuta en background. Al subirlo se muestran las clases que reconoce y las que selecciones se agregan al proyecto. Requiere `YOLO_DEVICE=cpu` o `cuda` (ver configuración); con `none` la opción no aparece.
 
 LLM y YOLO se procesan en una cola: el worker corre dentro de la app en desarrollo (`EMBEDDED_WORKER=true`) y como servicio `worker` en Compose. Para usar YOLO fuera de Docker instala `uv sync --extra yolo-cpu` (o `yolo-cuda`).
+
+## Importar desde Roboflow
+
+El botón **Importar** de la lista de proyectos (solo admins) abre dos páginas:
+
+- **Roboflow**: pegas la API key privada de un workspace de Roboflow (Settings → API Keys). Se guarda cifrada con `ENCRIPTION_SECRET_KEY` y no se vuelve a mostrar. Cada key da acceso a un solo workspace, así que conectas una por cada workspace que quieras ver. Al elegir un workspace aparecen sus proyectos; eliges uno, qué importar (clonarlo o una de sus versiones) y el destino: un proyecto nuevo del tipo equivalente o uno existente del mismo tipo.
+- **Roboflow Universe**: pegas la URL de un proyecto público (`https://universe.roboflow.com/workspace/proyecto`) para clonarlo aunque no sea de tus workspaces. Roboflow exige una API key también para descargar proyectos públicos, por lo que se usa la de un workspace ya conectado.
+
+Detección de objetos y segmentación de instancias se importan como bounding boxes (cajas o polígonos), clasificación como clasificación y detección de keypoints como keypoints; la clasificación multietiqueta y la segmentación semántica no tienen equivalente. Hay dos modos:
+
+- **Clonar proyecto**: copia el estado actual con las imágenes originales. Los batches quedan sin asignar, los jobs en etiquetado o revisión y lo que ya está en el dataset, en el dataset con su split. No necesita versiones, pero lee imagen por imagen y tarda más. En keypoints conviene que haya una versión reciente: la API de Roboflow omite algunos puntos y se recuperan de ahí; los que falten quedan en el centro de su caja y la importación indica qué imágenes revisar. En Universe normalmente solo se obtiene el dataset, porque Roboflow no muestra los jobs de proyectos ajenos.
+- **Desde una versión**: descarga el export de una versión generada, con sus splits, su preprocesado y sus aumentos, y lo deja en un único job en etiquetado.
+
+La importación corre en el worker de background; su avance aparece en **Importaciones recientes**.
 
 ## Versiones y exportación del dataset
 
