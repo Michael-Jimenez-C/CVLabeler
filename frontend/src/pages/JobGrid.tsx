@@ -19,7 +19,7 @@ function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]
       const start = annotation.keypoints[from - 1];
       const end = annotation.keypoints[to - 1];
       return start && end && <line key={`${from}-${to}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} />;
-    })}{annotation.keypoints.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={0.008} />)}</>}</g>)}
+    })}{annotation.keypoints.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={0.008} style={{ fill: classes.find((item) => item.id === annotation.class_id)?.keypoint_colors?.[index] ?? undefined }} />)}</>}</g>)}
   </svg>;
 }
 

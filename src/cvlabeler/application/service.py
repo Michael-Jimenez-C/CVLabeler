@@ -272,6 +272,14 @@ def normalize_skeleton_positions(values: list[list[float]] | None, keypoint_coun
     return positions
 
 
+def normalize_keypoint_colors(values: list[str | None] | None, keypoint_count: int) -> list[str | None]:
+    """Un color por keypoint; `None` hereda el color de la clase."""
+    colors = values if values is not None else [None] * keypoint_count
+    if len(colors) != keypoint_count:
+        raise ValueError("Indica un color (o null) por cada keypoint")
+    return colors
+
+
 def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:
     if not db.get(UserWorkspace, (workspace_id, user.id)):
         raise ValueError("El usuario no pertenece a ese workspace")
@@ -333,11 +341,14 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
             normalized_keypoints = normalize_keypoints(keypoints or DEFAULT_KEYPOINTS)
             skeleton = item.skeleton if item.skeleton is not None else current.get("skeleton")
             positions = item.skeleton_positions if item.skeleton_positions is not None else current.get("skeleton_positions")
+            colors = item.keypoint_colors
+            if colors is None and len(current.get("keypoint_colors") or []) == len(normalized_keypoints):
+                colors = current["keypoint_colors"]
             classes.append({
                 **current,
                 "name": name,
                 "color": item.color or current["color"],
-                **({"keypoints": normalized_keypoints, "skeleton": normalize_skeleton(skeleton, len(normalized_keypoints)), "skeleton_positions": normalize_skeleton_positions(positions, len(normalized_keypoints))} if project_type == ProjectType.KEYPOINTS else {}),
+                **({"keypoints": normalized_keypoints, "skeleton": normalize_skeleton(skeleton, len(normalized_keypoints)), "skeleton_positions": normalize_skeleton_positions(positions, len(normalized_keypoints)), "keypoint_colors": normalize_keypoint_colors(colors, len(normalized_keypoints))} if project_type == ProjectType.KEYPOINTS else {}),
             })
         else:
             keypoints = normalize_keypoints(item.keypoints or DEFAULT_KEYPOINTS) if project_type == ProjectType.KEYPOINTS else None
@@ -345,7 +356,7 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
                 "id": next_id,
                 "name": name,
                 "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)],
-                **({"keypoints": keypoints, "skeleton": normalize_skeleton(item.skeleton, len(keypoints)), "skeleton_positions": normalize_skeleton_positions(item.skeleton_positions, len(keypoints))} if keypoints else {}),
+                **({"keypoints": keypoints, "skeleton": normalize_skeleton(item.skeleton, len(keypoints)), "skeleton_positions": normalize_skeleton_positions(item.skeleton_positions, len(keypoints)), "keypoint_colors": normalize_keypoint_colors(item.keypoint_colors, len(keypoints))} if keypoints else {}),
             })
             next_id += 1
     if not classes:

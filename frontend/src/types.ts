@@ -47,6 +47,11 @@ export interface LabelClass {
   keypoints?: string[];
   skeleton?: number[][];
   skeleton_positions?: number[][];
+  keypoint_colors?: (string | null)[]; // null: hereda el color de la clase
+}
+
+export function keypointColor(item: LabelClass | undefined, index: number): string {
+  return item?.keypoint_colors?.[index] || item?.color || "#a78bfa";
 }
 
 export function skeletonFor(item: LabelClass): number[][] {

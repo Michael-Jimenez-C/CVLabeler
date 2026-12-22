@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from cvlabeler.application.service import (
     CLASS_COLORS,
+    normalize_keypoint_colors,
     normalize_keypoints,
     normalize_skeleton,
     normalize_skeleton_positions,
@@ -37,6 +38,7 @@ def new_class(name: str, definition: LabelClassInput | None, position: int, proj
         klass["keypoints"] = keypoints
         klass["skeleton"] = normalize_skeleton(definition.skeleton, len(keypoints))
         klass["skeleton_positions"] = normalize_skeleton_positions(definition.skeleton_positions, len(keypoints))
+        klass["keypoint_colors"] = normalize_keypoint_colors(definition.keypoint_colors, len(keypoints))
     return klass
 
 

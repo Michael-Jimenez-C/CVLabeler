@@ -226,7 +226,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .status-review { background: #fbbf24; }
 .status-dataset { background: #34d399; }
 .job-options { margin-left: auto; }
-.job-card h3 { font-size: 12px; margin: 13px 0 5px; }
+.job-card h3 { font-size: 12px; margin: 13px 0 5px; overflow-wrap: anywhere; }
 .job-card p, .job-card small { font-size: 9px; color: #7996b7; }
 .progress-track { height: 4px; border-radius: 4px; overflow: hidden; background: #18212d; }
 .progress-track i { display: block; height: 100%; background: #8b5cf6; border-radius: inherit; }
@@ -429,9 +429,9 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .classes-head { padding: 0 6px; color: #59799e; font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; }
 .classes-row { padding: 5px 6px; border: 1px solid transparent; border-radius: 8px; }
 .classes-row:hover { border-color: #2d3a4d; background: #1b2531; }
-.classes-row input[type="color"] { width: 24px; height: 24px; padding: 0; border: 1px solid #394e6b; border-radius: 6px; background: none; cursor: pointer; justify-self: center; }
-.classes-row input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
-.classes-row input[type="color"]::-webkit-color-swatch { border: none; border-radius: 4px; }
+.classes-row input[type="color"], .keypoint-colors input[type="color"] { width: 24px; height: 24px; padding: 0; border: 1px solid #394e6b; border-radius: 6px; background: none; cursor: pointer; justify-self: center; }
+.classes-row input[type="color"]::-webkit-color-swatch-wrapper, .keypoint-colors input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+.classes-row input[type="color"]::-webkit-color-swatch, .keypoint-colors input[type="color"]::-webkit-color-swatch { border: none; border-radius: 4px; }
 .classes-row input:not([type="color"]) { height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #dce7f3; font-size: 12px; }
 .classes-row:hover input:not([type="color"]), .classes-row input:not([type="color"]):focus { border-color: #394e6b; background: #101823; }
 .classes-row input:not([type="color"]):focus { outline: none; border-color: #a78bfa; }
@@ -726,6 +726,12 @@ a.primary { text-decoration: none; }
 .skeleton-node:active { cursor: grabbing; }
 .skeleton-node:hover, .skeleton-node.selected { border-color: #c4b5fd; background: #8b5cf6; box-shadow: 0 0 0 5px #8b5cf62b; }
 .skeleton-node small { position: absolute; top: 42px; max-width: 100px; overflow: hidden; color: #d1dae6; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.keypoint-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 14px; }
+.keypoint-colors > div { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 8px; border: 1px solid #2d3a4d; border-radius: 8px; }
+.keypoint-colors input[type="color"] { flex: 0 0 auto; }
+.keypoint-colors span { flex: 1; min-width: 0; overflow: hidden; color: #d1dae6; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.keypoint-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border: 1px solid #f5f7fa; border-radius: 50%; vertical-align: -1px; }
+.annotation-canvas .keypoint-dot { stroke-width: 8px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .annotation-canvas .keypoint-skeleton { fill: none; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .keypoint-handle { position: absolute; z-index: 3; width: 14px; height: 14px; padding: 0; border: 3px solid #a78bfa; border-radius: 50%; background: #f5f7fa; box-shadow: 0 1px 5px #000a; transform: translate(-50%, -50%); cursor: move; }
 .keypoint-handle::after { content: attr(data-label); position: absolute; left: 11px; top: -8px; padding: 3px 5px; border-radius: 4px; background: #18212de8; color: #f5f7fa; font-size: 9px; line-height: 1; white-space: nowrap; pointer-events: none; }

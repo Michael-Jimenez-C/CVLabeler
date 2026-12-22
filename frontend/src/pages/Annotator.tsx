@@ -3,7 +3,7 @@ import type { PointerEvent } from "react";
 import { ArrowLeft, Ban, Bot, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
 import type { Annotation, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, Point, PolygonAnnotation, TaskData, TaskDetail } from "../types";
-import { skeletonFor } from "../types";
+import { keypointColor, skeletonFor } from "../types";
 import { usePrelabelModels } from "../components/PrelabelModels";
 import TaskPrelabelModal from "../components/TaskPrelabelModal";
 
@@ -723,7 +723,7 @@ export default function Annotator({ taskId, navigate }: Props) {
                 const start = annotation.keypoints[from - 1];
                 const end = annotation.keypoints[to - 1];
                 return start && end && <line key={`${from}-${to}`} className="keypoint-skeleton" x1={start.x} y1={start.y} x2={end.x} y2={end.y} style={style} />;
-              })}</g>;
+              })}{annotation.type === "keypoints" && annotation.keypoints.map((point, index) => <line key={`point-${index}`} className="keypoint-dot" x1={point.x} y1={point.y} x2={point.x} y2={point.y} style={{ stroke: keypointColor(classFor(annotation.class_id), index) }} />)}</g>;
           })}
           {draft && <rect x={draft.x} y={draft.y} width={draft.width} height={draft.height} style={{ stroke: classFor(draft.class_id)?.color || "#a78bfa" }} />}
           {marquee && <rect className="selection-marquee" {...marquee} />}
@@ -738,14 +738,14 @@ export default function Annotator({ taskId, navigate }: Props) {
           return <button key={handle} type="button" className={`resize-handle resize-${handle}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} title="Arrastra para redimensionar" aria-label="Redimensionar caja" onPointerDown={(event) => resizeBox(event, selectedBox, handle)} />;
         })}
         {selectionActive && selectedAnnotation?.type === "polygon" && selectedAnnotation.points.map((point, index) => <button key={index} type="button" className="resize-handle polygon-edit-handle" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title="Arrastra para mover el vértice" aria-label={`Mover vértice ${index + 1}`} onPointerDown={(event) => moveVertex(event, selectedAnnotation, index)} />)}
-        {(selectionActive || tool === "keypoints") && selectedAnnotation?.type === "keypoints" && selectedAnnotation.keypoints.map((point, index) => <button key={index} type="button" className="keypoint-handle" data-label={classFor(selectedAnnotation.class_id)?.keypoints?.[index]} style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%`, borderColor: classFor(selectedAnnotation.class_id)?.color }} title={`Mover ${classFor(selectedAnnotation.class_id)?.keypoints?.[index] || `punto ${index + 1}`}`} aria-label={`Mover keypoint ${index + 1}`} onPointerDown={(event) => moveKeypoint(event, selectedAnnotation, index)} />)}
+        {(selectionActive || tool === "keypoints") && selectedAnnotation?.type === "keypoints" && selectedAnnotation.keypoints.map((point, index) => <button key={index} type="button" className="keypoint-handle" data-label={classFor(selectedAnnotation.class_id)?.keypoints?.[index]} style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%`, borderColor: keypointColor(classFor(selectedAnnotation.class_id), index) }} title={`Mover ${classFor(selectedAnnotation.class_id)?.keypoints?.[index] || `punto ${index + 1}`}`} aria-label={`Mover keypoint ${index + 1}`} onPointerDown={(event) => moveKeypoint(event, selectedAnnotation, index)} />)}
         {selectedAnnotation && selectedBounds && labelEditorId === selectedAnnotation.id && <div className={`label-editor${editorAlignRight ? " align-right" : ""}${editorAlignAbove ? " align-above" : ""}`} style={{ left: `${(editorAlignRight ? selectedBounds.left : selectedBounds.right) * 100}%`, top: `${(editorAlignAbove ? selectedBounds.top : selectedBounds.bottom) * 100}%` }} role="dialog" aria-label="Etiqueta del objeto" onPointerDown={(event) => event.stopPropagation()}>
           <div className="label-editor-heading"><span>Etiqueta del objeto</span><button type="button" aria-label="Cerrar selector de etiqueta" onClick={() => setLabelEditorId(undefined)}><X size={14} /></button></div>
           <div className="label-editor-options">{task?.classes.map((item, index) => <button type="button" key={item.id} className={selectedAnnotation.class_id === item.id ? "selected" : ""} aria-pressed={selectedAnnotation.class_id === item.id} onClick={() => assignClass(item.id)}><kbd>{index + 1}</kbd><i style={{ background: item.color }} /><span>{item.name}</span>{selectedAnnotation.class_id === item.id && <Check size={14} />}</button>)}</div>
         </div>}
       </div></div>
       {tool === "polygon" && <div className="polygon-hint">{polygonDraft.length >= 3 ? "Pulsa el primer vértice para cerrar el polígono" : "Haz clic en la imagen para agregar vértices"}</div>}
-      {tool === "keypoints" && <div className="polygon-hint">{selectedAnnotation?.type === "keypoints" ? `Siguiente: ${classFor(selectedAnnotation.class_id)?.keypoints?.[selectedAnnotation.keypoints.length] || "completo"} · ${selectedAnnotation.keypoints.length}/${classFor(selectedAnnotation.class_id)?.keypoints?.length || 0}. Haz clic dentro de la caja.` : "Selecciona una caja de keypoints o dibuja una nueva"}</div>}
+      {tool === "keypoints" && <div className="polygon-hint">{selectedAnnotation?.type === "keypoints" && selectedAnnotation.keypoints.length < (classFor(selectedAnnotation.class_id)?.keypoints?.length || 0) && <i className="keypoint-swatch" style={{ background: keypointColor(classFor(selectedAnnotation.class_id), selectedAnnotation.keypoints.length) }} />}{selectedAnnotation?.type === "keypoints" ? `Siguiente: ${classFor(selectedAnnotation.class_id)?.keypoints?.[selectedAnnotation.keypoints.length] || "completo"} · ${selectedAnnotation.keypoints.length}/${classFor(selectedAnnotation.class_id)?.keypoints?.length || 0}. Haz clic dentro de la caja.` : "Selecciona una caja de keypoints o dibuja una nueva"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       {reviewPanel}
       <div className="zoom-controls"><button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button onClick={() => setZoom(Math.min(3, zoom + 0.25))}><Plus size={16} /></button><button onClick={() => setZoom(1)}><Maximize size={16} /></button></div>

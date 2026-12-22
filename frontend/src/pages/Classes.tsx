@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { Bot, FolderKanban, GitMerge, History, Network, Plus, Tags, Trash2, X } from "lucide-react";
+import { Bot, FolderKanban, GitMerge, History, Network, Plus, RotateCcw, Tags, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { LabelClass, ProjectDetail } from "../types";
 import { skeletonFor, skeletonPositionsFor } from "../types";
 import { ProjectLayout } from "../components/Layout";
 
-interface Row { id?: number; name: string; color: string; keypoints: string; skeleton: number[][]; skeletonPositions: number[][]; count: number }
+interface Row { id?: number; name: string; color: string; keypoints: string; skeleton: number[][]; skeletonPositions: number[][]; keypointColors: (string | null)[]; count: number }
 interface Removal { index: number; mode: "delete" | "merge" }
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -24,7 +24,7 @@ export default function Classes({ projectId, navigate }: Props) {
   const skeletonDrag = useRef<{ index: number; moved: boolean } | undefined>(undefined);
   const load = () => api<ProjectDetail>(`/api/projects/${projectId}`).then((data) => {
     setProject(data);
-    setRows(data.classes.map((item: LabelClass) => ({ ...item, keypoints: (item.keypoints || []).join(", "), skeleton: skeletonFor(item), skeletonPositions: skeletonPositionsFor(item), count: data.class_counts[item.id] || 0 })));
+    setRows(data.classes.map((item: LabelClass) => ({ ...item, keypoints: (item.keypoints || []).join(", "), skeleton: skeletonFor(item), skeletonPositions: skeletonPositionsFor(item), keypointColors: (item.keypoints || []).map((_, index) => item.keypoint_colors?.[index] ?? null), count: data.class_counts[item.id] || 0 })));
   }).catch((reason) => setError(reason.message));
   useEffect(() => { void load(); }, [projectId]);
 
@@ -36,12 +36,15 @@ export default function Classes({ projectId, navigate }: Props) {
     const names = value.split(",").map((item) => item.trim());
     const skeleton = row.skeleton.map(([from, to]) => [names.indexOf(oldNames[from - 1]) + 1, names.indexOf(oldNames[to - 1]) + 1]).filter(([from, to]) => from > 0 && to > 0 && from !== to);
     const skeletonPositions = names.map((name, index) => row.skeletonPositions[oldNames.indexOf(name)] || [50 + 40 * Math.cos(index * 2 * Math.PI / names.length - Math.PI / 2), 50 + 40 * Math.sin(index * 2 * Math.PI / names.length - Math.PI / 2)]);
-    update(index, { keypoints: value, skeleton, skeletonPositions });
+    // Al renombrar sin cambiar la cantidad, cada nodo conserva su color por posición; al reordenar, añadir o quitar, por nombre.
+    const renamed = names.length === oldNames.length && !oldNames.every((name) => names.includes(name));
+    const keypointColors = names.map((name, position) => row.keypointColors[renamed ? position : oldNames.indexOf(name)] ?? null);
+    update(index, { keypoints: value, skeleton, skeletonPositions, keypointColors });
   };
   const add = () => setRows((items) => {
     if (!items) return items;
     const keypoints = items[0]?.keypoints || "lt, rt, rb, lb";
-    return [...items, { name: "", color: PALETTE[items.length % PALETTE.length], keypoints, skeleton: items[0]?.skeleton.map((edge) => [...edge]) || [[1, 2], [2, 3], [3, 4]], skeletonPositions: items[0]?.skeletonPositions.map((position) => [...position]) || [[50, 10], [90, 50], [50, 90], [10, 50]], count: 0 }];
+    return [...items, { name: "", color: PALETTE[items.length % PALETTE.length], keypoints, skeleton: items[0]?.skeleton.map((edge) => [...edge]) || [[1, 2], [2, 3], [3, 4]], skeletonPositions: items[0]?.skeletonPositions.map((position) => [...position]) || [[50, 10], [90, 50], [50, 90], [10, 50]], keypointColors: items[0] ? [...items[0].keypointColors] : [null, null, null, null], count: 0 }];
   });
   const openRemoval = (index: number, mode: Removal["mode"]) => {
     const row = rows?.[index];
@@ -62,7 +65,7 @@ export default function Classes({ projectId, navigate }: Props) {
       await api(`/api/projects/${projectId}/classes`, {
         method: "PATCH",
         body: JSON.stringify({
-          classes: keptRows.map(({ id, name, color, keypoints, skeleton, skeletonPositions }) => ({ id, name, color, keypoints: project?.project_type_id === 3 ? keypoints.split(",").map((item) => item.trim()).filter(Boolean) : undefined, skeleton: project?.project_type_id === 3 ? skeleton : undefined, skeleton_positions: project?.project_type_id === 3 ? skeletonPositions : undefined })),
+          classes: keptRows.map(({ id, name, color, keypoints, skeleton, skeletonPositions, keypointColors }) => ({ id, name, color, keypoints: project?.project_type_id === 3 ? keypoints.split(",").map((item) => item.trim()).filter(Boolean) : undefined, skeleton: project?.project_type_id === 3 ? skeleton : undefined, skeleton_positions: project?.project_type_id === 3 ? skeletonPositions : undefined, keypoint_colors: project?.project_type_id === 3 ? keypointColors : undefined })),
           merges: source && action?.mode === "merge" ? { [source.id!]: targetId } : {},
           delete_annotations: source && action?.mode === "delete" ? [source.id] : [],
         }),
@@ -91,6 +94,10 @@ export default function Classes({ projectId, navigate }: Props) {
     skeletonDrag.current = undefined;
     if (drag && !drag.moved) toggleSkeletonEdge(drag.index + 1);
   };
+  const setKeypointColor = (position: number, color: string | null) => {
+    if (skeletonIndex === undefined || !rows) return;
+    update(skeletonIndex, { keypointColors: rows[skeletonIndex].keypointColors.map((item, index) => index === position ? color : item) });
+  };
   const toggleSkeletonEdge = (target: number) => {
     if (skeletonIndex === undefined || !rows) return;
     if (skeletonStart === undefined) { setSkeletonStart(target); return; }
@@ -109,7 +116,7 @@ export default function Classes({ projectId, navigate }: Props) {
     <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button className="active"><Tags size={16} /> Clases</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button onClick={() => navigate(`/projects/${projectId}/models`)}><Bot size={16} /> Modelos</button></div>
     <div className="classes-content">
       {error && !removal && <div className="error-message board-error">{error}</div>}
-      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints y abre Esqueleto para elegir las conexiones entre puntos. En clases con anotaciones solo puedes renombrarlos o reordenarlos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
+      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints y abre Esqueleto para elegir las conexiones y el color de cada punto. En clases con anotaciones solo puedes renombrarlos o reordenarlos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
       <div className={`classes-table${isKeypoints ? " keypoint-classes" : ""}`}>
         <div className="classes-head"><span>Color</span><span>Nombre</span>{isKeypoints && <span>Keypoints</span>}<span>Anotaciones</span><span /><span /></div>
         {(rows || []).map((row, index) => <div className="classes-row" key={row.id ?? `new-${index}`}>
@@ -124,15 +131,23 @@ export default function Classes({ projectId, navigate }: Props) {
       </div>
       {isKeypoints && skeletonIndex !== undefined && rows?.[skeletonIndex] && <section className="skeleton-panel">
         <div className="panel-heading"><span>Esqueleto de {rows[skeletonIndex].name || "clase"}</span><button type="button" className="icon-button" aria-label="Cerrar esqueleto" onClick={() => { setSkeletonIndex(undefined); setSkeletonStart(undefined); }}><X size={16} /></button></div>
-        <p className="skeleton-help">Arrastra los nodos para acomodar el grafo. Pulsa dos nodos para conectarlos o desconectarlos, o pulsa una línea para quitarla.</p>
+        <p className="skeleton-help">Arrastra los nodos para acomodar el grafo. Pulsa dos nodos para conectarlos o desconectarlos, o pulsa una línea para quitarla. Los nodos sin color propio usan el de la clase.</p>
         <div className="skeleton-graph">
           <svg viewBox="0 0 100 100" aria-hidden="true">{rows[skeletonIndex].skeleton.map(([from, to]) => {
             const start = rows[skeletonIndex].skeletonPositions[from - 1];
             const end = rows[skeletonIndex].skeletonPositions[to - 1];
             return start && end && <g key={`${from}-${to}`}><line x1={start[0]} y1={start[1]} x2={end[0]} y2={end[1]} /><line className="skeleton-graph-hit" x1={start[0]} y1={start[1]} x2={end[0]} y2={end[1]} onClick={() => update(skeletonIndex, { skeleton: rows[skeletonIndex].skeleton.filter((edge) => edge[0] !== from || edge[1] !== to) })} /></g>;
           })}</svg>
-          {rows[skeletonIndex].keypoints.split(",").map((item) => item.trim()).filter(Boolean).map((name, index) => <button type="button" key={index} className={`skeleton-node${skeletonStart === index + 1 ? " selected" : ""}`} style={{ left: `${rows[skeletonIndex].skeletonPositions[index]?.[0] ?? 50}%`, top: `${rows[skeletonIndex].skeletonPositions[index]?.[1] ?? 50}%` }} aria-pressed={skeletonStart === index + 1} title={`${index + 1}. ${name}`} onPointerDown={(event) => startSkeletonDrag(event, index)} onPointerMove={moveSkeletonNode} onPointerUp={endSkeletonDrag} onPointerCancel={() => { skeletonDrag.current = undefined; }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleSkeletonEdge(index + 1); } }}><span>{index + 1}</span><small>{name}</small></button>)}
+          {rows[skeletonIndex].keypoints.split(",").map((item) => item.trim()).filter(Boolean).map((name, index) => <button type="button" key={index} className={`skeleton-node${skeletonStart === index + 1 ? " selected" : ""}`} style={{ left: `${rows[skeletonIndex].skeletonPositions[index]?.[0] ?? 50}%`, top: `${rows[skeletonIndex].skeletonPositions[index]?.[1] ?? 50}%`, borderColor: rows[skeletonIndex].keypointColors[index] || rows[skeletonIndex].color }} aria-pressed={skeletonStart === index + 1} title={`${index + 1}. ${name}`} onPointerDown={(event) => startSkeletonDrag(event, index)} onPointerMove={moveSkeletonNode} onPointerUp={endSkeletonDrag} onPointerCancel={() => { skeletonDrag.current = undefined; }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleSkeletonEdge(index + 1); } }}><span>{index + 1}</span><small>{name}</small></button>)}
         </div>
+        <div className="keypoint-colors">{rows[skeletonIndex].keypoints.split(",").map((item) => item.trim()).filter(Boolean).map((name, index) => {
+          const color = rows[skeletonIndex].keypointColors[index];
+          return <div key={index}>
+            <input type="color" value={color || rows[skeletonIndex].color} aria-label={`Color de ${name}`} onChange={(event) => setKeypointColor(index, event.target.value)} />
+            <span title={name}>{index + 1}. {name}</span>
+            {color && <button type="button" className="icon-button" aria-label={`Usar el color de la clase en ${name}`} title="Usar el color de la clase" onClick={() => setKeypointColor(index, null)}><RotateCcw size={13} /></button>}
+          </div>;
+        })}</div>
         <button type="button" className="secondary" onClick={() => { update(skeletonIndex, { skeleton: rows[skeletonIndex].keypoints.split(",").map((item) => item.trim()).filter(Boolean).slice(1).map((_, index) => [index + 1, index + 2]) }); setSkeletonStart(undefined); }}>Restaurar cadena</button>
       </section>}
     </div>

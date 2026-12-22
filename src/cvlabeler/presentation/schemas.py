@@ -78,6 +78,9 @@ class AccountDeleteInput(BaseModel):
     confirmation: str = Field(min_length=1, max_length=20)
 
 
+HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
 class ProjectInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     project_type: ProjectType = ProjectType.BOUNDING_BOXES
@@ -92,6 +95,7 @@ class ClassInput(BaseModel):
     keypoints: list[str] | None = Field(default=None, max_length=50)
     skeleton: list[list[int]] | None = Field(default=None, max_length=1225)
     skeleton_positions: list[list[float]] | None = Field(default=None, max_length=50)
+    keypoint_colors: list[HexColor | None] | None = Field(default=None, max_length=50)
 
 
 class ClassesUpdateInput(BaseModel):
@@ -345,6 +349,7 @@ class LabelClassInput(BaseModel):
     keypoints: list[str] | None = Field(default=None, max_length=50)
     skeleton: list[list[int]] | None = Field(default=None, max_length=1225)
     skeleton_positions: list[list[float]] | None = Field(default=None, max_length=50)
+    keypoint_colors: list[HexColor | None] | None = Field(default=None, max_length=50)
 
 
 class LabelImageInput(BaseModel):
