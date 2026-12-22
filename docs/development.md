@@ -81,12 +81,12 @@ podman compose up --build
 Alembic es la única vía para cambiar el esquema; la app ejecuta `upgrade head` al arrancar. Tras modificar un modelo en `infrastructure/database.py`:
 
 ```bash
-uv run alembic revision --autogenerate --rev-id 0003 -m "descripcion corta"
+uv run alembic revision --autogenerate --rev-id 0004 -m "descripcion corta"
 uv run alembic upgrade head
 uv run alembic check      # falla si los modelos y la base no coinciden
 ```
 
-- Numera las revisiones de forma consecutiva y revisa siempre el archivo generado: el autogenerado no detecta renombrados (los convierte en borrar y crear) ni migra datos. Las columnas `NOT NULL` nuevas necesitan un valor para las filas existentes.
+- Numera las revisiones de forma consecutiva. Si dos ramas crearon el mismo número, renumera la que se integra después (archivo, `revision` y `down_revision`): una base que ya tenga ese número da la migración por aplicada y sus tablas nunca se crean. Revisa siempre el archivo generado: el autogenerado no detecta renombrados (los convierte en borrar y crear) ni migra datos. Las columnas `NOT NULL` nuevas necesitan un valor para las filas existentes.
 - No edites una revisión ya publicada; crea otra. Actualiza `database.sql` en el mismo cambio.
 - `0001` crea el esquema completo sobre una base vacía; las bases anteriores a Alembic no se adoptan. No admite `downgrade`, porque borraría todos los datos.
 - La CLI usa el `DATABASE_URL` de `.env`: comprueba a qué base apunta antes de ejecutarla.

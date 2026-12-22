@@ -18,11 +18,14 @@ cvlabeler/
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
-│       │   └── worker.py               # Cola de preetiquetado en background (hilo embebido o proceso aparte)
+│       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
+│       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
+│       │   └── worker.py               # Cola de preetiquetado e importaciones en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
-│       │   ├── secrets.py              # Cifrado AES-256-GCM de las API keys de modelos
+│       │   ├── secrets.py              # Cifrado AES-256-GCM de las API keys de modelos y de Roboflow
+│       │   ├── roboflow.py             # Cliente HTTP de la API REST de Roboflow (urllib)
 │       │   └── storage.py              # Objetos S3, streams y caché de exports mediante subida multipart
 │       └── presentation/
 │           ├── api.py                  # Endpoints, autorización y composición de respuestas
@@ -36,6 +39,7 @@ cvlabeler/
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
 │   │   │   ├── FileDropzone.tsx        # Zona de arrastrar y soltar común a los formularios que suben archivos
+│   │   │   ├── ImportShared.tsx        # Layout de importación, selector de versión/destino e importaciones recientes
 │   │   │   ├── Layout.tsx              # Marca, menú de cuenta, sidebar del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
 │   │   │   ├── PrelabelModels.tsx      # Modelos utilizables del proyecto y su selector (job y editor)
@@ -53,6 +57,8 @@ cvlabeler/
 │   │       ├── Annotator.tsx           # Editores de cajas, polígonos, keypoints, clasificación y captions
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
 │   │       ├── Account.tsx             # Perfil, contraseña, workspaces y cierre de cuenta
+│   │       ├── RoboflowImport.tsx      # Conexión de API keys de Roboflow e importación de proyectos de sus workspaces
+│   │       ├── RoboflowUniverseImport.tsx # Clonado de proyectos públicos de Roboflow Universe
 │   │       └── Organization.tsx        # Ajustes, miembros, roles, invitaciones y borrado del workspace
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend
@@ -97,7 +103,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 ## Arranque y entrega del frontend
 
 - `initialize_database()` aplica las migraciones de Alembic pendientes (`run_migrations()`, en una transacción y con un bloqueo de PostgreSQL que serializa arranques simultáneos), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
-- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado en un hilo daemon y lo detiene al cerrar; las solicitudes que queden a medias vuelven a la cola.
+- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado e importaciones en un hilo daemon y lo detiene al cerrar; las solicitudes de preetiquetado que queden a medias vuelven a la cola, y las importaciones vuelven a la cola si aún no habían creado nada (si no, quedan `failed` conservando lo importado).
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.

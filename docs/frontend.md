@@ -9,6 +9,8 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/organization` | `Organization` |
 | `/account`, `/account/{password,workspaces,api-keys,danger}` | `Account`, con una sección por ruta |
 | `/resources` | `Resources` |
+| `/import/roboflow` | `RoboflowImport` (conexión de API keys de Roboflow, workspaces conectados, proyectos y versiones a importar; solo admins) |
+| `/import/roboflow-universe` | `RoboflowUniverseImport` (clonado de un proyecto público de Roboflow Universe por URL o `workspace/proyecto`; solo admins) |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
@@ -24,6 +26,12 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 `AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/account/api-keys`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces, API keys y Danger zone. API keys (`components/ApiKeys.tsx`) lista, crea y revoca las keys propias, y muestra el token una sola vez al crearlo. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
 
 `Organization` concentra la administración del workspace activo: edición de nombre, lista de miembros con selector de rol, eliminación de miembros, invitaciones y **Danger zone**. Los miembros sin rol admin solo consultan la lista. El borrado exige escribir exactamente `ELIMINAR`, advierte que se borran proyectos y archivos y recarga la SPA para adoptar otro workspace disponible o el estado sin workspace. En `Projects`, solo los admins ven las acciones para crear, eliminar, fusionar proyectos o copiar etiquetas; todos los miembros pueden abrirlos y etiquetar. El menú de cada tarjeta abre `ProjectMergeModal` (elige proyectos del mismo tipo para fusionarlos en el de la tarjeta, indica las clases que se crearán y recarga la lista) y, salvo en image captioning, `CopyLabelsModal` (proyecto destino del mismo tipo, clases a copiar con su clase destino —por defecto la homónima o “Crear”, y en keypoints solo las de igual número de puntos—, opción de incluir imágenes sin esas clases y nombre del job; al terminar navega al job creado).
+
+## Importación desde Roboflow
+
+En `Projects`, los admins ven **Importar**, que abre `/import/roboflow`. Las dos páginas de importación comparten `components/ImportShared.tsx`: cabecera con pestañas Roboflow / Roboflow Universe, `ImportForm` (modo «Clonar proyecto» o «Desde una versión» con la lista de versiones listas para exportar, destino «Crear un proyecto nuevo» o un proyecto existente del mismo tipo y nombre del proyecto nuevo) e «Importaciones recientes» (`GET /api/imports`, que se refresca cada 3 s mientras hay alguna en cola o en curso, con barra de progreso, avisos, errores y un botón al job creado o, al clonar, al proyecto).
+
+`RoboflowImport` permite pegar una API key (campo de contraseña con botón para mostrarla; nunca se vuelve a leer del servidor), lista los workspaces conectados con la opción de desconectarlos y, al elegir uno, sus proyectos: los de tipo sin equivalente aparecen deshabilitados con el motivo. Al elegir un proyecto carga sus versiones y muestra `ImportForm`. `RoboflowUniverseImport` pide una URL de Universe o `workspace/proyecto`, elige con qué workspace conectado descargar si hay varios (sin ninguno remite a la otra página), resuelve el proyecto con `POST /api/integrations/roboflow/universe/resolve` y preselecciona la versión de la URL si la tenía.
 
 ## Convenciones de interfaz
 
@@ -54,7 +62,7 @@ El formulario de `Models` cambia según el método: API (URL, API key, vigencia 
 - Clasificación presenta las clases como opciones de selección única para toda la imagen; image captioning presenta un textarea de hasta 2000 caracteres. Ambos conservan autoguardado, navegación, atajo `Ctrl+S` y el flujo de revisión.
 - Selección y movimiento de formas espaciales; redimensionado de cajas por esquinas y bordes y edición de vértices individuales en polígonos.
 - Tamaño mínimo normalizado `0.005` para cajas y límites de imagen para ambas formas.
-- Zoom entre 50 % y 300 %.
+- Zoom entre 50 % y 300 %; al 100 % la imagen cabe entera en la ventana. `.canvas-document` debe medir exactamente lo mismo que la imagen visible, porque las coordenadas se dibujan y se leen respecto a él: su ancho sale de la proporción real de la imagen, y no se debe limitar el `<img>` con `max-height` u `object-fit`.
 - Cambio de clase, lista de objetos, borrado y navegación entre tasks del mismo job.
 - Historial de hasta 100 pasos por imagen (`remember()` antes de cada cambio, `restore()` para moverse): `Ctrl+Z` deshace y `Ctrl+Y`/`Ctrl+Shift+Z` rehace en los cuatro tipos de proyecto. Un arrastre o una ráfaga de escritura cuentan como un paso, y también se deshacen vértices, keypoints, pegados, preetiquetados y la marca de nula. Se reinicia al cambiar de imagen.
 - Selección múltiple (`selectedIds`): con la herramienta de selección (`V`, o `Ctrl` mantenido), arrastrar desde una zona vacía dibuja un recuadro que selecciona las formas cuyo rectángulo envolvente toca. `Shift` suma a la selección, permite empezar el recuadro encima de una forma y, sin arrastrar, agrega o quita la pulsada (también en la lista de objetos); `Ctrl+A` selecciona todas. Copiar, eliminar, mover y cambiar de clase con las teclas numéricas actúan sobre todo el grupo como un único paso del historial; al mover, el grupo se detiene entero en el borde. Redimensionar, editar vértices o keypoints y el selector de etiqueta requieren una sola forma. En keypoints, el cambio de clase en grupo omite las que no comparten plantilla.
