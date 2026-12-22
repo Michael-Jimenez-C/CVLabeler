@@ -81,7 +81,7 @@ podman compose up --build
 Alembic es la única vía para cambiar el esquema; la app ejecuta `upgrade head` al arrancar. Tras modificar un modelo en `infrastructure/database.py`:
 
 ```bash
-uv run alembic revision --autogenerate --rev-id 0002 -m "descripcion corta"
+uv run alembic revision --autogenerate --rev-id 0003 -m "descripcion corta"
 uv run alembic upgrade head
 uv run alembic check      # falla si los modelos y la base no coinciden
 ```

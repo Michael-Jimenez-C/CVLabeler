@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Building2, Check, KeyRound, Plus, ShieldAlert, Trash2, UserRound, Users } from "lucide-react";
+import { ArrowLeft, Building2, Check, KeyRound, KeySquare, Plus, ShieldAlert, Trash2, UserRound, Users } from "lucide-react";
 import { api } from "../api";
 import type { User, Workspace } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
+import ApiKeys from "../components/ApiKeys";
 
-interface Props { user: User; navigate: (path: string) => void; onLogout: () => void }
-type Section = "profile" | "password" | "workspaces" | "danger";
+export type AccountSection = "profile" | "password" | "workspaces" | "api-keys" | "danger";
+interface Props { section: AccountSection; user: User; navigate: (path: string) => void; onLogout: () => void }
 
-export default function Account({ user, navigate, onLogout }: Props) {
-  const [section, setSection] = useState<Section>("profile");
+export default function Account({ section, user, navigate, onLogout }: Props) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -74,8 +74,8 @@ export default function Account({ user, navigate, onLogout }: Props) {
     });
   };
 
-  const selectSection = (next: Section) => {
-    setSection(next);
+  const selectSection = (next: AccountSection) => {
+    navigate(next === "profile" ? "/account" : `/account/${next}`);
     setError("");
   };
 
@@ -89,6 +89,7 @@ export default function Account({ user, navigate, onLogout }: Props) {
           <button className={section === "profile" ? "active" : ""} onClick={() => selectSection("profile")}><UserRound size={17} /> Perfil</button>
           <button className={section === "password" ? "active" : ""} onClick={() => selectSection("password")}><KeyRound size={17} /> Contraseña</button>
           <button className={section === "workspaces" ? "active" : ""} onClick={() => selectSection("workspaces")}><Building2 size={17} /> Workspaces <span>{workspaces.length}</span></button>
+          <button className={section === "api-keys" ? "active" : ""} onClick={() => selectSection("api-keys")}><KeySquare size={17} /> API keys</button>
           <button className={section === "danger" ? "active danger" : "danger"} onClick={() => selectSection("danger")}><ShieldAlert size={17} /> Danger zone</button>
         </nav>
         <div>
@@ -125,6 +126,7 @@ export default function Account({ user, navigate, onLogout }: Props) {
               <button className="primary" disabled={busy || !newWorkspace.trim()}><Plus size={16} /> Crear workspace</button>
             </form>
           </section>}
+          {section === "api-keys" && <ApiKeys workspaces={workspaces} activeWorkspaceId={user.workspace_id} />}
           {section === "danger" && <section className="organization-card danger-zone">
             <div className="organization-card-heading"><ShieldAlert size={18} /><h2>Danger zone</h2></div>
             <p>Elimina tu acceso y anonimiza tu cuenta. Se borrarán permanentemente los workspaces donde seas la única persona, incluidos sus proyectos y archivos. En los workspaces compartidos tus jobs quedarán sin asignar; si eres la única admin, primero debes transferir ese rol.</p>

@@ -25,6 +25,21 @@ export interface Invitation {
   expires_at: string;
 }
 
+export type ApiCapability = "read" | "write" | "versions";
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  workspace_id: string;
+  workspace_name: string;
+  token_hint: string;
+  capabilities: ApiCapability[];
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  token?: string; // solo en la respuesta de creación
+}
+
 export interface LabelClass {
   id: number;
   name: string;

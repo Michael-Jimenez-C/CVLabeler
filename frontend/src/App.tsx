@@ -14,7 +14,7 @@ import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
 import Resources from "./pages/Resources";
 import Organization from "./pages/Organization";
-import Account from "./pages/Account";
+import Account, { type AccountSection } from "./pages/Account";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -52,13 +52,14 @@ export default function App() {
   const classesMatch = path.match(/^\/projects\/(\d+)\/classes$/);
   const modelsMatch = path.match(/^\/projects\/(\d+)\/models$/);
   const uploadMatch = path.match(/^\/projects\/(\d+)\/upload$/);
+  const accountMatch = path.match(/^\/account(?:\/(password|workspaces|api-keys|danger))?$/);
   const jobMatch = path.match(/^\/jobs\/(\d+)$/);
   const taskMatch = path.match(/^\/tasks\/([\w-]+)$/);
   const common = { navigate, onLogout: async () => { await api("/api/auth/logout", { method: "POST" }); setUser(null); navigate("/"); } };
 
   if (path === "/resources") return <Resources {...common} user={user} />;
   if (path === "/organization") return <Organization {...common} user={user} />;
-  if (path === "/account") return <Account {...common} user={user} />;
+  if (accountMatch) return <Account {...common} user={user} section={(accountMatch[1] || "profile") as AccountSection} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (classesMatch) return <Classes {...common} projectId={Number(classesMatch[1])} />;

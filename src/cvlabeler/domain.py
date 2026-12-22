@@ -54,3 +54,6 @@ MODEL_METHOD_PROJECT_TYPES = {
 
 # pending/received: flujo API con token. queued/running: cola del worker (LLM y YOLO).
 PREDICTION_REQUEST_STATUSES = ("pending", "received", "queued", "running", "completed", "failed")
+
+# Permisos de las API keys: consultar y descargar, crear/subir/etiquetar y crear versiones del dataset.
+API_KEY_CAPABILITIES = ("read", "write", "versions")

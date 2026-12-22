@@ -120,7 +120,7 @@ export default function Classes({ projectId, navigate }: Props) {
           <button type="button" className="icon-button" aria-label={`Fusionar ${row.name || "clase"}`} title="Fusionar con otra clase" disabled={busy || row.id === undefined || targets.length === 0} onClick={() => openRemoval(index, "merge")}><GitMerge size={15} /></button>
           <button type="button" className="icon-button" aria-label={`Eliminar ${row.name || "clase"}`} title="Eliminar clase" disabled={busy || (rows?.length === 1 && row.id !== undefined)} onClick={() => openRemoval(index, "delete")}><Trash2 size={15} /></button>
         </div>)}
-        <button type="button" className="secondary classes-add" disabled={!rows || rows.length >= 30} onClick={add}><Plus size={15} /> Añadir clase</button>
+        <button type="button" className="secondary classes-add" disabled={!rows} onClick={add}><Plus size={15} /> Añadir clase</button>
       </div>
       {isKeypoints && skeletonIndex !== undefined && rows?.[skeletonIndex] && <section className="skeleton-panel">
         <div className="panel-heading"><span>Esqueleto de {rows[skeletonIndex].name || "clase"}</span><button type="button" className="icon-button" aria-label="Cerrar esqueleto" onClick={() => { setSkeletonIndex(undefined); setSkeletonStart(undefined); }}><X size={16} /></button></div>

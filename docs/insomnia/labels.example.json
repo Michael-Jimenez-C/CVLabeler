@@ -1,0 +1,14 @@
+{
+  "job": "Dataset de ejemplo",
+  "classes": [{ "name": "grieta", "color": "#38bdf8" }],
+  "images": [
+    {
+      "file_name": "001.jpg",
+      "split": "train",
+      "annotations": [
+        { "class_name": "grieta", "type": "box", "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4 },
+        { "class_name": "corrosión", "type": "polygon", "points": [{ "x": 0.5, "y": 0.5 }, { "x": 0.9, "y": 0.5 }, { "x": 0.7, "y": 0.9 }] }
+      ]
+    }
+  ]
+}

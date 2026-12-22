@@ -22,6 +22,7 @@ from cvlabeler.domain import (
 )
 from cvlabeler.infrastructure import secrets, storage
 from cvlabeler.infrastructure.database import (
+    ApiKey,
     DatasetVersion,
     LabelingJob,
     ModelRecord,
@@ -205,6 +206,7 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     db.execute(delete(Project).where(Project.workspace_id == workspace_id))
     db.execute(delete(Resource).where(Resource.workspace_id == workspace_id))
     db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.workspace_id == workspace_id))
+    db.execute(delete(ApiKey).where(ApiKey.workspace_id == workspace_id))
     db.execute(delete(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id))
     db.delete(workspace)
     db.flush()
@@ -227,6 +229,7 @@ def close_account(db: Session, user: User) -> list[str]:
         keys.extend(delete_workspace(db, workspace_id))
     db.execute(update(LabelingJob).where(LabelingJob.assigned_id == user.id).values(assigned_id=None))
     db.execute(delete(WorkspaceInvitation).where(WorkspaceInvitation.created_by == user.id))
+    db.execute(delete(ApiKey).where(ApiKey.user_id == user.id))
     db.execute(delete(UserWorkspace).where(UserWorkspace.user_id == user.id))
     user.name = "Cuenta eliminada"
     user.email = f"deleted-{user.id}@deleted.invalid"
@@ -390,7 +393,6 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
     return classes
 
 
-MAX_PROJECT_CLASSES = 30
 ACTIVE_REQUEST_STATUSES = ("pending", "received", "queued", "running")
 
 
@@ -399,8 +401,6 @@ def transfer_class(classes: list[dict], source_class: dict, project_type: Projec
     name = source_class["name"].strip().lower()
     match = next((item for item in classes if item["name"].strip().lower() == name), None)
     if match is None:
-        if len(classes) >= MAX_PROJECT_CLASSES:
-            raise ValueError(f"El proyecto destino superaría el máximo de {MAX_PROJECT_CLASSES} clases")
         match = {**source_class, "id": max((item["id"] for item in classes), default=-1) + 1}
         classes.append(match)
     check_keypoint_template(match, source_class, project_type)

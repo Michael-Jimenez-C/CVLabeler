@@ -11,10 +11,12 @@ import time
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import exporters, prelabeling
+from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.yolo_prelabel import read_class_names
 from cvlabeler.application.service import (
     assign_task_splits,
@@ -37,13 +39,14 @@ from cvlabeler.application.service import (
     version_dict,
 )
 from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
-from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
+from cvlabeler.domain import API_KEY_CAPABILITIES, ALLOWED_JOB_TRANSITIONS, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import DatasetVersion, LabelingJob, ModelRecord, PredictionRequest, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
+from cvlabeler.infrastructure.database import ApiKey, DatasetVersion, LabelingJob, ModelRecord, PredictionRequest, Project, Resource, Task, User, UserWorkspace, VersionItem, Workspace, WorkspaceInvitation, get_db
 from cvlabeler.presentation.schemas import (
     AccountDeleteInput,
     AccountUpdateInput,
     AnnotationsInput,
+    ApiKeyInput,
     AugmentationPreviewInput,
     AssignmentInput,
     ClassesUpdateInput,
@@ -51,6 +54,7 @@ from cvlabeler.presentation.schemas import (
     JobMergeInput,
     JobStatusInput,
     LabelCopyInput,
+    LabelsInput,
     LoginInput,
     MemberRoleInput,
     ModelInput,
@@ -123,7 +127,58 @@ def stream_s3_image(key: str) -> StreamingResponse:
     return StreamingResponse(stream(), media_type=content_type, headers=IMAGE_HEADERS)
 
 
+API_KEY_PREFIX = "cvl_"
+API_KEY_USE_INTERVAL = timedelta(minutes=1)
+# Únicas operaciones que aceptan API keys, por nombre de función; None admite cualquier key válida.
+# El resto (cuenta, organización, modelos, borrados, fusiones...) exige sesión.
+API_KEY_OPERATIONS = {
+    "me": None,
+    "list_projects": "read",
+    "get_project": "read",
+    "list_versions": "read",
+    "get_version": "read",
+    "version_thumb": "read",
+    "download_version": "read",
+    "list_resources": "read",
+    "get_resource_image": "read",
+    "get_job": "read",
+    "get_task": "read",
+    "get_image": "read",
+    "add_project": "write",
+    "add_job": "write",
+    "update_job": "write",
+    "upload_tasks": "write",
+    "upload_labels": "write",
+    "update_annotations": "write",
+    "add_version": "versions",
+}
+
+
+def api_key_user(request: Request, db: Session, token: str) -> User:
+    """Autentica la API key y comprueba que cubre la operación y el workspace solicitados."""
+    now = datetime.now(timezone.utc)
+    key = db.scalar(select(ApiKey).where(ApiKey.token_hash == hash_token(token)))
+    if key is None or (key.expires_at and key.expires_at <= now) or not db.get(UserWorkspace, (key.workspace_id, key.user_id)):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key no válida o caducada")
+    operation = request.scope["endpoint"].__name__
+    if operation not in API_KEY_OPERATIONS:
+        raise HTTPException(status_code=403, detail="Esta operación no admite API keys")
+    capability = API_KEY_OPERATIONS[operation]
+    if capability and capability not in key.capabilities:
+        raise HTTPException(status_code=403, detail=f"La API key no tiene el permiso «{capability}»")
+    if request.path_params.get("workspace_id", key.workspace_id) != key.workspace_id:
+        raise HTTPException(status_code=403, detail="La API key pertenece a otro workspace")
+    if key.last_used_at is None or now - key.last_used_at > API_KEY_USE_INTERVAL:
+        db.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=now))
+        db.commit()
+    request.state.api_key = key
+    return db.get(User, key.user_id)
+
+
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        return api_key_user(request, db, token.strip())
     user_id = request.session.get("user_id")
     user = db.get(User, user_id) if user_id else None
     if not user or not user.password_hash:
@@ -132,6 +187,9 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def current_workspace_id(request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)) -> str:
+    api_key = getattr(request.state, "api_key", None)
+    if api_key:
+        return api_key.workspace_id
     workspace_id = request.session.get("workspace_id")
     if workspace_id and db.get(UserWorkspace, (workspace_id, user.id)):
         return workspace_id
@@ -311,6 +369,7 @@ async def remove_member(member_id: UuidStr, db: Session = Depends(get_db), user:
             admins = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == workspace_id, UserWorkspace.role == "admin"))
             if admins <= 1:
                 raise HTTPException(status_code=409, detail="El workspace debe conservar al menos un admin")
+        db.execute(delete(ApiKey).where(ApiKey.workspace_id == workspace_id, ApiKey.user_id == member_id))
         db.delete(target)
         db.commit()
         return Response(status_code=204)
@@ -409,6 +468,9 @@ async def logout(request: Request):
 @router.get("/auth/me")
 async def me(request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
     def work():
+        api_key = getattr(request.state, "api_key", None)
+        if api_key:
+            return {"id": user.id, "email": user.email, "name": user.name, "workspace_id": api_key.workspace_id, "capabilities": api_key.capabilities}
         workspace_id = request.session.get("workspace_id")
         if not workspace_id or not db.get(UserWorkspace, (workspace_id, user.id)):
             membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
@@ -441,6 +503,61 @@ async def update_password(data: PasswordUpdateInput, request: Request, db: Sessi
         user.password_hash = hash_password(data.new_password)
         db.commit()
         request.session.clear()
+        return Response(status_code=204)
+    return await to_thread(work)
+
+
+def api_key_dict(key: ApiKey) -> dict:
+    return {
+        "id": key.id,
+        "name": key.name,
+        "workspace_id": key.workspace_id,
+        "workspace_name": key.workspace.name,
+        "token_hint": key.token_hint,
+        "capabilities": key.capabilities,
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+        "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
+        "created_at": key.created_at.isoformat(),
+    }
+
+
+@router.get("/account/api-keys")
+async def list_api_keys(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        keys = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id).options(joinedload(ApiKey.workspace)).order_by(ApiKey.id.desc()))
+        return [api_key_dict(key) for key in keys]
+    return await to_thread(work)
+
+
+@router.post("/account/api-keys", status_code=201)
+async def create_api_key(data: ApiKeyInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        if not db.get(UserWorkspace, (data.workspace_id, user.id)):
+            raise HTTPException(status_code=404, detail="Workspace no encontrado")
+        token = API_KEY_PREFIX + secrets.token_urlsafe(32)
+        key = ApiKey(
+            user_id=user.id,
+            workspace_id=data.workspace_id,
+            name=data.name,
+            token_hash=hash_token(token),
+            token_hint=token[:len(API_KEY_PREFIX) + 6],
+            capabilities=[item for item in API_KEY_CAPABILITIES if item in data.capabilities],
+            expires_at=datetime.now(timezone.utc) + timedelta(days=data.expires_in_days) if data.expires_in_days else None,
+        )
+        db.add(key)
+        db.commit()
+        return {**api_key_dict(key), "token": token}
+    return await to_thread(work)
+
+
+@router.delete("/account/api-keys/{key_id}", status_code=204)
+async def revoke_api_key(key_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def work():
+        key = db.scalar(select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id))
+        if not key:
+            raise HTTPException(status_code=404, detail="API key no encontrada")
+        db.delete(key)
+        db.commit()
         return Response(status_code=204)
     return await to_thread(work)
 
@@ -549,6 +666,37 @@ async def copy_labels(project_id: int, data: LabelCopyInput, db: Session = Depen
         except (ClientError, BotoCoreError, OSError) as error:
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
         return {"job": job_dict(db, job), "copied": copied}
+    return await to_thread(work)
+
+
+@router.post("/workspaces/{workspace_id}/projects/{project_id}/labels", status_code=201)
+async def upload_labels(
+    workspace_id: UuidStr,
+    project_id: int,
+    labels: UploadFile = File(..., description="JSON con el esquema `LabelsInput`"),
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        raw = labels.file.read(MAX_LABELS_BYTES + 1)
+        if len(raw) > MAX_LABELS_BYTES:
+            raise HTTPException(status_code=413, detail=f"`labels` supera el límite de {MAX_LABELS_BYTES // (1024 * 1024)} MB")
+        try:
+            data = LabelsInput.model_validate_json(raw)
+        except ValidationError as error:
+            raise HTTPException(status_code=422, detail=error.errors(include_url=False, include_context=False, include_input=False)[:20]) from error
+        images = {file.filename or "": file.file for file in files}
+        try:
+            check_files(data, images, len(files))
+            job, added = import_labels(db, project, user, data, images)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except (ClientError, BotoCoreError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+        return {"job": job_dict(db, job), "imported": len(data.images), "added_classes": added}
     return await to_thread(work)
 
 

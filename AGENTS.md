@@ -44,6 +44,7 @@ No cargues toda la documentación por defecto: lee solo el archivo relevante par
 | `docs/architecture.md` | Distribución del repo, capas del backend, arranque y entrega del frontend | Ubiques dónde va un cambio o muevas módulos |
 | `docs/data-model.md` | Entidades, enums/catálogos y formato de anotaciones | Toques modelos, esquemas, tipos TypeScript o anotaciones |
 | `docs/api.md` | Tabla de endpoints y reglas de flujo de negocio | Agregues o modifiques endpoints, estados de jobs, versiones o exports |
+| `docs/insomnia/` | Colección de Insomnia con los endpoints que aceptan API key y la guía para construir el CLI/SDK externo | Cambies un endpoint accesible con API key o su contrato |
 | `docs/frontend.md` | Rutas de la SPA, cliente `api.ts` y editor Annotator | Trabajes en páginas, enrutamiento o el editor |
 | `docs/configuration.md` | Variables de entorno y servicios de Compose | Cambies configuración, despliegue o servicios |
 | `docs/development.md` | Setup, comandos de desarrollo/build, verificación por tipo de cambio y convenciones de código | Antes de verificar o entregar cualquier cambio |

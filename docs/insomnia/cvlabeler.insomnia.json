@@ -1,0 +1,547 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-12-19T00:00:00.000Z",
+  "__export_source": "cvlabeler",
+  "resources": [
+    {
+      "_id": "wrk_cvlabeler",
+      "_type": "workspace",
+      "parentId": null,
+      "name": "CVLabeler API",
+      "description": "# API de CVLabeler para el CLI/SDK\n\nEsta colección define todo lo necesario para construir, **como proyecto independiente**, un CLI/SDK que importe datasets COCO y YOLO a CVLabeler. No hace falta el código del servidor. Cada petición trae su contrato y una respuesta real de ejemplo (con las listas recortadas a dos elementos).\n\n## Preparación\n\n1. En CVLabeler: menú de usuario → **API keys** → crear una con `read` y `write` (y `versions` si se crearán versiones). Importar etiquetas y crear proyectos exige además ser **admin** del workspace.\n2. Completa el entorno base: `base_url` y `api_key`. Ejecuta **Verificar API key** y copia `workspace_id`. El resto de ids salen de las respuestas.\n3. Nunca guardes la key en el repositorio ni la imprimas en logs.\n\n## Flujo del importador\n\n1. `GET /api/auth/me`: valida la key y obtiene `workspace_id` y `capabilities`.\n2. `GET /api/projects` o `POST /api/projects`: elige o crea el proyecto, cuyo tipo debe corresponder a las anotaciones.\n3. Convierte el dataset al formato de `labels` (abajo).\n4. `POST /api/workspaces/{workspace_id}/projects/{project_id}/labels` en lotes de hasta 100 imágenes, **siempre con el mismo nombre de `job`**: los lotes se acumulan en ese job.\n5. `GET /api/jobs/{job_id}`: compara `image_count` y `annotated_count` con lo enviado.\n6. Opcional: `PATCH /api/jobs/{job_id}` con `{\"status\": 3, \"keep_splits\": true}` y después `POST /api/projects/{project_id}/versions` con `{\"keep_splits\": true}`. Sin `keep_splits` los splits importados se reparten al azar.\n\n## Formato propio (no negociable)\n\n- Coordenadas **normalizadas entre 0 y 1** respecto al ancho y alto de la imagen. `x`, `y` de una caja son la **esquina superior izquierda**.\n- `box`: `x`, `y`, `width`, `height`, con `width` y `height` > 0, `x + width <= 1`, `y + height <= 1`.\n- `polygon`: solo `points`, de 3 a 1000 vértices `{x, y}`.\n- `keypoints`: caja más `keypoints: [{x, y}]`, todos dentro de la caja y en la cantidad y el orden de la clase. No hay visibilidad.\n- `classification`: sin coordenadas; como máximo una por imagen. Captioning: usa `caption` (hasta 2000 caracteres), sin clases ni anotaciones.\n- Tipos de proyecto: `1` bounding boxes (admite `box` y `polygon`), `2` classification, `3` keypoints, `4` image captioning.\n- Clases por nombre (hasta 50 caracteres), sin distinguir mayúsculas y sin límite de cantidad. Las que falten se crean.\n\n## Conversión\n\n**COCO** (JSON con `images`, `annotations`, `categories`)\n- `bbox` es `[x, y, ancho, alto]` en píxeles, con esquina superior izquierda: divide entre `width` y `height` de la imagen.\n- `segmentation` como lista de polígonos `[x1, y1, x2, y2, …]` en píxeles → `polygon`. No hay polígonos multiparte.\n- `category_id` no es un índice: resuélvelo con `categories[].id`.\n\n**YOLO** (`data.yaml` y un `.txt` por imagen)\n- Detección: `clase cx cy ancho alto`, ya normalizado, con el **centro** de la caja → `x = cx - ancho/2`, `y = cy - alto/2`.\n- Segmentación: `clase x1 y1 x2 y2 …` → `polygon`.\n- `clase` es el índice en `names`, que puede ser una lista o un mapa; las claves del mapa pueden ser texto.\n- Estructuras habituales: `train/images` + `train/labels` (Roboflow), `images/train` + `labels/train` (exports de CVLabeler). El split `val` se envía como `valid`.\n\n**Criterios recomendados**\n- Recorta las coordenadas a `[0, 1]` y descarta, avisando, las formas que queden sin área o con menos de 3 vértices.\n- COCO con varias partes: un `polygon` por parte, con aviso. Máscara RLE: usa su `bbox`, con aviso.\n- Simplifica los polígonos de más de 1000 vértices.\n- Crea solo clases con anotaciones: Roboflow suele añadir una categoría vacía.\n- Imagen sin anotaciones: omite `done` para dejarla pendiente. Un `.txt` vacío en YOLO indica fondo: envía `done: true`. En COCO es ambiguo; ofrece una opción.\n- Keypoints: CVLabeler no representa puntos no visibles. Déjalos fuera de la primera versión.\n- Ofrece un modo de prueba que convierta y resuma sin subir nada.\n\n## Límites\n\n100 imágenes por lote · 25 MB por imagen · `labels` de 50 MB · 2000 anotaciones por imagen · nombre de job de 100 caracteres · solo PNG, JPG y WEBP. El servidor recodifica las imágenes y elimina los metadatos, incluida la orientación EXIF.\n\n## Errores\n\n`detail` es un texto, o una lista `[{loc, msg, type}]` cuando falla la validación de campos.\n\n| Código | Significado | Qué hacer |\n| --- | --- | --- |\n| 401 | Key inexistente, caducada o sin membresía | Detenerse |\n| 403 | Falta el permiso o el rol admin, otro workspace u operación sin soporte para keys | Detenerse |\n| 404 | No existe o no es del workspace | Detenerse |\n| 409 | Estado del job incompatible | Revisar el estado |\n| 413 | `labels` supera 50 MB | Lotes más pequeños |\n| 422 | Datos o imagen inválidos | Corregir; no reintentar igual |\n| 503 | S3 no disponible | Reintentar con espera |\n\n**Reintentos:** cada lote se aplica completo o no se aplica, pero repetir uno ya aplicado **duplica las imágenes**. Tras 401, 403, 404, 413, 422 o 503 no se guardó nada. Tras un corte de red o un tiempo agotado el resultado es incierto: consulta el job antes de reenviar. Conviene guardar en local qué lotes se confirmaron.\n\n## Fuera de alcance\n\nLas API keys no permiten borrar, fusionar, gestionar modelos, miembros, la cuenta ni otras keys: responden 403.\n",
+      "scope": "collection"
+    },
+    {
+      "_id": "env_cvlabeler",
+      "_type": "environment",
+      "parentId": "wrk_cvlabeler",
+      "name": "Base Environment",
+      "data": {
+        "base_url": "http://localhost:8000",
+        "api_key": "cvl_REEMPLAZA_ESTA_KEY",
+        "workspace_id": "",
+        "project_id": 0,
+        "job_id": 0,
+        "task_id": "",
+        "version_id": 0,
+        "item_id": 0,
+        "resource_id": 0
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "base_url",
+          "api_key",
+          "workspace_id",
+          "project_id",
+          "job_id",
+          "task_id",
+          "version_id",
+          "item_id",
+          "resource_id"
+        ]
+      },
+      "isPrivate": false
+    },
+    {
+      "_id": "fld_01",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "1. Inicio",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 100
+    },
+    {
+      "_id": "req_01",
+      "_type": "request",
+      "parentId": "fld_01",
+      "name": "Verificar API key",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/auth/me",
+      "description": "**Permiso:** `cualquiera`\n\nDevuelve la persona dueña de la key, su workspace y sus permisos. Úsalo al arrancar para fallar pronto.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": \"933ed8fd-3b3e-49e2-8fd0-8f309fd02a00\",\n  \"email\": \"persona@example.com\",\n  \"name\": \"Persona\",\n  \"workspace_id\": \"9872adde-ae7b-4b33-ad5c-51633a1ddabb\",\n  \"capabilities\": [\n    \"read\",\n    \"write\"\n  ]\n}\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 0
+    },
+    {
+      "_id": "fld_02",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "2. Proyectos",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 200
+    },
+    {
+      "_id": "req_02",
+      "_type": "request",
+      "parentId": "fld_02",
+      "name": "Crear proyecto",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/projects",
+      "description": "**Permiso:** `write` · requiere rol admin\n\n`project_type`: 1 bounding boxes, 2 classification, 3 keypoints, 4 image captioning. `classes` es una lista de nombres, con al menos uno salvo en captioning. En keypoints, `keypoints` es la lista de nombres de puntos común a esas clases. Crea además un job vacío llamado «Lote inicial». Los nombres de proyecto pueden repetirse: busca antes de crear.\n\n## Respuesta 201\n\n```json\n{\n  \"id\": 1,\n  \"name\": \"Inspección de puentes\",\n  \"project_type\": \"Bounding boxes\",\n  \"project_type_id\": 1,\n  \"classes\": [\n    {\n      \"id\": 0,\n      \"name\": \"grieta\",\n      \"color\": \"#a78bfa\"\n    }\n  ],\n  \"class_counts\": {},\n  \"image_count\": 0,\n  \"annotated_count\": 0,\n  \"thumbnail_task_id\": null\n}\n```",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Inspección de puentes\",\n  \"project_type\": 1,\n  \"classes\": [\n    \"grieta\"\n  ]\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 100
+    },
+    {
+      "_id": "req_03",
+      "_type": "request",
+      "parentId": "fld_02",
+      "name": "Listar proyectos",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/projects",
+      "description": "**Permiso:** `read`\n\nProyectos del workspace de la key, sin paginar.\n\n## Respuesta 200\n\n```json\n[\n  {\n    \"id\": 1,\n    \"name\": \"Inspección de puentes\",\n    \"project_type\": \"Bounding boxes\",\n    \"project_type_id\": 1,\n    \"classes\": [\n      {\n        \"id\": 0,\n        \"name\": \"grieta\",\n        \"color\": \"#a78bfa\"\n      }\n    ],\n    \"class_counts\": {},\n    \"image_count\": 0,\n    \"annotated_count\": 0,\n    \"thumbnail_task_id\": null\n  }\n]\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 200
+    },
+    {
+      "_id": "req_04",
+      "_type": "request",
+      "parentId": "fld_02",
+      "name": "Ver proyecto",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/projects/{{ _.project_id }}",
+      "description": "**Permiso:** `read`\n\nAñade `jobs` al proyecto. `classes[].id` es el `class_id` que usan las anotaciones guardadas.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": 1,\n  \"name\": \"Inspección de puentes\",\n  \"project_type\": \"Bounding boxes\",\n  \"project_type_id\": 1,\n  \"classes\": [\n    {\n      \"id\": 0,\n      \"name\": \"grieta\",\n      \"color\": \"#a78bfa\"\n    }\n  ],\n  \"class_counts\": {},\n  \"image_count\": 0,\n  \"annotated_count\": 0,\n  \"thumbnail_task_id\": null,\n  \"jobs\": [\n    {\n      \"id\": 1,\n      \"tag\": \"Lote inicial\",\n      \"status\": \"unassigned\",\n      \"status_id\": 0,\n      \"assigned_id\": null,\n      \"image_count\": 0,\n      \"annotated_count\": 0,\n      \"has_splits\": false\n    }\n  ]\n}\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 300
+    },
+    {
+      "_id": "fld_03",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "3. Importar etiquetas",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 300
+    },
+    {
+      "_id": "req_05",
+      "_type": "request",
+      "parentId": "fld_03",
+      "name": "Subir imágenes etiquetadas",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/workspaces/{{ _.workspace_id }}/projects/{{ _.project_id }}/labels",
+      "description": "**Permiso:** `write` · requiere rol admin\n\n**Petición principal del CLI.** `multipart/form-data` con dos campos, ambos enviados como **archivo** (con `filename`):\n\n- `labels`: un JSON. Usa `labels.example.json`, junto a esta colección.\n- `files`: de 1 a 100 imágenes, repitiendo el campo. Usa `001.jpg`.\n\nEn Insomnia, selecciona ambos archivos antes de enviar.\n\n### Esquema de `labels`\n\n| Campo | Tipo | Notas |\n| --- | --- | --- |\n| `job` | texto, opcional | Hasta 100 caracteres; `Importación` si falta. Reutiliza un job `unassigned` o `in_progress` con ese nombre exacto o crea uno |\n| `classes` | lista, opcional | `name`, `color` (`#rrggbb`), `keypoints`, `skeleton`, `skeleton_positions`. Solo necesaria para crear clases de keypoints o fijar colores. No modifica las existentes; crea también las que no se usen |\n| `images` | lista, 1–100 | Una entrada por archivo |\n| `images[].file_name` | texto | Idéntico al `filename` de su parte en `files`, sin repetirse. Puede incluir carpetas; se guarda solo el nombre final |\n| `images[].split` | `train`, `valid` o `test`, opcional | |\n| `images[].annotations` | lista, hasta 2000 | `class_name`, `type` (`box` si falta) y la forma |\n| `images[].caption` | texto | Solo en captioning |\n| `images[].done` | booleano, opcional | Por defecto, `true` solo si hay anotaciones o caption. `true` sin anotaciones es una imagen nula |\n\n### Respuesta\n\n`job` (con los totales acumulados), `imported` (imágenes de este lote) y `added_classes`. Todo o nada: ante un error no se guarda nada. **Repetir un lote aplicado duplica sus imágenes.**\n\n### Ejemplo con curl\n\n```bash\ncurl -X POST \"$BASE_URL/api/workspaces/$WORKSPACE_ID/projects/$PROJECT_ID/labels\" \\\n  -H \"Authorization: Bearer $CVLABELER_API_KEY\" \\\n  -F \"labels=@labels.example.json;type=application/json\" \\\n  -F \"files=@001.jpg\"\n```\n\n## Respuesta 201\n\n```json\n{\n  \"job\": {\n    \"id\": 2,\n    \"tag\": \"Dataset de ejemplo\",\n    \"status\": \"in_progress\",\n    \"status_id\": 1,\n    \"assigned_id\": \"933ed8fd-3b3e-49e2-8fd0-8f309fd02a00\",\n    \"image_count\": 1,\n    \"annotated_count\": 1,\n    \"has_splits\": true\n  },\n  \"imported\": 1,\n  \"added_classes\": [\n    \"corrosión\"\n  ]\n}\n```",
+      "body": {
+        "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "id": "pair_4_labels",
+            "name": "labels",
+            "type": "file",
+            "fileName": "",
+            "value": "",
+            "description": "Selecciona docs/insomnia/labels.example.json"
+          },
+          {
+            "id": "pair_4_files",
+            "name": "files",
+            "type": "file",
+            "fileName": "",
+            "value": "",
+            "description": "Selecciona docs/insomnia/001.jpg"
+          }
+        ]
+      },
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 400
+    },
+    {
+      "_id": "fld_04",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "4. Jobs e imágenes",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 400
+    },
+    {
+      "_id": "req_06",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Ver job e imágenes",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/jobs/{{ _.job_id }}",
+      "description": "**Permiso:** `read`\n\nVerifica la importación. `tasks` va paginado; `image_count` y `annotated_count` son totales del job. Filtro opcional `done=true|false`.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": 2,\n  \"tag\": \"Dataset de ejemplo\",\n  \"status\": \"in_progress\",\n  \"status_id\": 1,\n  \"assigned_id\": \"933ed8fd-3b3e-49e2-8fd0-8f309fd02a00\",\n  \"image_count\": 1,\n  \"annotated_count\": 1,\n  \"has_splits\": true,\n  \"project\": {\n    \"id\": 1,\n    \"name\": \"Inspección de puentes\",\n    \"project_type\": \"Bounding boxes\",\n    \"project_type_id\": 1,\n    \"classes\": [\n      {\n        \"id\": 0,\n        \"name\": \"grieta\",\n        \"color\": \"#a78bfa\"\n      },\n      {\n        \"id\": 1,\n        \"name\": \"corrosión\",\n        \"color\": \"#38bdf8\"\n      }\n    ],\n    \"class_counts\": {},\n    \"image_count\": 1,\n    \"annotated_count\": 1,\n    \"thumbnail_task_id\": \"67221041-ad2b-4f68-8ccb-3bda16ff2415\"\n  },\n  \"project_id\": 1,\n  \"tasks\": [\n    {\n      \"id\": \"67221041-ad2b-4f68-8ccb-3bda16ff2415\",\n      \"name\": \"001.jpg\",\n      \"done\": true,\n      \"split\": \"train\",\n      \"annotations\": [\n        {\n          \"x\": 0.1,\n          \"y\": 0.2,\n          \"id\": \"2cf2cea5-3711-47ea-8831-2a95ea583c98\",\n          \"type\": \"box\",\n          \"width\": 0.3,\n          \"height\": 0.4,\n          \"class_id\": 0\n        },\n        {\n          \"id\": \"0d315251-6c87-4523-a63e-0683ef7eaad5\",\n          \"type\": \"polygon\",\n          \"points\": [\n            {\n              \"x\": 0.5,\n              \"y\": 0.5\n            },\n            {\n              \"x\": 0.9,\n              \"y\": 0.5\n            }\n          ],\n          \"class_id\": 1\n        }\n      ],\n      \"caption\": \"\",\n      \"image_url\": \"/api/tasks/67221041-ad2b-4f68-8ccb-3bda16ff2415/image\"\n    }\n  ],\n  \"total\": 1,\n  \"page\": 1,\n  \"page_size\": 100,\n  \"pages\": 1\n}\n```",
+      "body": {},
+      "parameters": [
+        {
+          "name": "page",
+          "value": "1",
+          "description": "",
+          "disabled": false
+        },
+        {
+          "name": "page_size",
+          "value": "100",
+          "description": "Máximo 100",
+          "disabled": false
+        },
+        {
+          "name": "done",
+          "value": "true",
+          "description": "Opcional; desactivado",
+          "disabled": true
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 500
+    },
+    {
+      "_id": "req_07",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Ver imagen y anotaciones",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/tasks/{{ _.task_id }}",
+      "description": "**Permiso:** `read`\n\nUna *task* es una imagen dentro de un job. `task_ids` lista en orden todas las del job.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": \"67221041-ad2b-4f68-8ccb-3bda16ff2415\",\n  \"name\": \"001.jpg\",\n  \"done\": true,\n  \"split\": \"train\",\n  \"annotations\": [\n    {\n      \"x\": 0.1,\n      \"y\": 0.2,\n      \"id\": \"2cf2cea5-3711-47ea-8831-2a95ea583c98\",\n      \"type\": \"box\",\n      \"width\": 0.3,\n      \"height\": 0.4,\n      \"class_id\": 0\n    },\n    {\n      \"id\": \"0d315251-6c87-4523-a63e-0683ef7eaad5\",\n      \"type\": \"polygon\",\n      \"points\": [\n        {\n          \"x\": 0.5,\n          \"y\": 0.5\n        },\n        {\n          \"x\": 0.9,\n          \"y\": 0.5\n        }\n      ],\n      \"class_id\": 1\n    }\n  ],\n  \"caption\": \"\",\n  \"image_url\": \"/api/tasks/67221041-ad2b-4f68-8ccb-3bda16ff2415/image\",\n  \"job_id\": 2,\n  \"job_status\": \"in_progress\",\n  \"project_id\": 1,\n  \"project_type_id\": 1,\n  \"classes\": [\n    {\n      \"id\": 0,\n      \"name\": \"grieta\",\n      \"color\": \"#a78bfa\"\n    },\n    {\n      \"id\": 1,\n      \"name\": \"corrosión\",\n      \"color\": \"#38bdf8\"\n    }\n  ],\n  \"task_ids\": [\n    \"67221041-ad2b-4f68-8ccb-3bda16ff2415\"\n  ]\n}\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 600
+    },
+    {
+      "_id": "req_08",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Descargar imagen",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/tasks/{{ _.task_id }}/image",
+      "description": "**Permiso:** `read`\n\nDevuelve los bytes de la imagen con su `Content-Type`.\n\n## Respuesta 200\n\n`Content-Type: image/jpeg`, contenido binario.",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 700
+    },
+    {
+      "_id": "req_09",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Guardar anotaciones",
+      "method": "PUT",
+      "url": "{{ _.base_url }}/api/tasks/{{ _.task_id }}/annotations",
+      "description": "**Permiso:** `write`\n\n**Reemplaza** todas las anotaciones de la imagen. Aquí se usa `class_id` (de `classes[].id`), no `class_name`, y `done` es obligatorio.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": \"67221041-ad2b-4f68-8ccb-3bda16ff2415\",\n  \"name\": \"001.jpg\",\n  \"done\": true,\n  \"split\": \"train\",\n  \"annotations\": [\n    {\n      \"id\": \"28198c97-e103-45a3-a8b8-5e52a6dcfa64\",\n      \"type\": \"box\",\n      \"x\": 0.1,\n      \"y\": 0.2,\n      \"width\": 0.3,\n      \"height\": 0.4,\n      \"class_id\": 0\n    }\n  ],\n  \"caption\": \"\",\n  \"image_url\": \"/api/tasks/67221041-ad2b-4f68-8ccb-3bda16ff2415/image\"\n}\n```",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"annotations\": [\n    {\n      \"class_id\": 0,\n      \"type\": \"box\",\n      \"x\": 0.1,\n      \"y\": 0.2,\n      \"width\": 0.3,\n      \"height\": 0.4\n    }\n  ],\n  \"done\": true\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 800
+    },
+    {
+      "_id": "req_10",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Crear job vacío",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/projects/{{ _.project_id }}/jobs",
+      "description": "**Permiso:** `write`\n\nNo hace falta para importar: la subida de etiquetas crea el job.\n\n## Respuesta 201\n\n```json\n{\n  \"id\": 3,\n  \"tag\": \"Lote manual\",\n  \"status\": \"unassigned\",\n  \"status_id\": 0,\n  \"assigned_id\": null,\n  \"image_count\": 0,\n  \"annotated_count\": 0,\n  \"has_splits\": false\n}\n```",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"tag\": \"Lote manual\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 900
+    },
+    {
+      "_id": "req_11",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Subir imágenes sin etiquetas",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/jobs/{{ _.job_id }}/tasks",
+      "description": "**Permiso:** `write`\n\n`multipart/form-data` con `files` (1–100). Asigna el job a la persona de la key y lo pasa a `in_progress`. 409 si el job está en `review` o `dataset`; 415 si un archivo no es una imagen válida.\n\n## Respuesta 201\n\n```json\n[\n  {\n    \"id\": \"636ece6e-4ea2-4e1c-9812-80a49047cead\",\n    \"name\": \"001.jpg\",\n    \"done\": false,\n    \"split\": null,\n    \"annotations\": [],\n    \"caption\": \"\",\n    \"image_url\": \"/api/tasks/636ece6e-4ea2-4e1c-9812-80a49047cead/image\"\n  }\n]\n```",
+      "body": {
+        "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "id": "pair_10_files",
+            "name": "files",
+            "type": "file",
+            "fileName": "",
+            "value": "",
+            "description": "Selecciona docs/insomnia/001.jpg"
+          }
+        ]
+      },
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1000
+    },
+    {
+      "_id": "req_12",
+      "_type": "request",
+      "parentId": "fld_04",
+      "name": "Pasar job al dataset",
+      "method": "PATCH",
+      "url": "{{ _.base_url }}/api/jobs/{{ _.job_id }}",
+      "description": "**Permiso:** `write`\n\n`status`: 0 unassigned, 1 in_progress, 2 review, 3 dataset. También admite `tag` para renombrar. `keep_splits: true` conserva los splits importados; sin él se reparten al azar según `split_proportions` (`train`, `valid`, `test`, que suman 100). Al pasar a dataset, las imágenes sin terminar se mueven a un job nuevo. 409 si no hay ninguna terminada o la transición no es válida.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": 2,\n  \"tag\": \"Dataset de ejemplo\",\n  \"status\": \"dataset\",\n  \"status_id\": 3,\n  \"assigned_id\": \"933ed8fd-3b3e-49e2-8fd0-8f309fd02a00\",\n  \"image_count\": 1,\n  \"annotated_count\": 1,\n  \"has_splits\": true\n}\n```",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"status\": 3,\n  \"keep_splits\": true\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1100
+    },
+    {
+      "_id": "fld_05",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "5. Versiones",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 500
+    },
+    {
+      "_id": "req_13",
+      "_type": "request",
+      "parentId": "fld_05",
+      "name": "Crear versión",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/projects/{{ _.project_id }}/versions",
+      "description": "**Permiso:** `versions`\n\nCongela las imágenes terminadas de los jobs en estado `dataset`. Con `keep_splits: true`, las imágenes sin split van a `train`. Acepta también `augmentations` y `augmentation_copies`. 422 si no hay imágenes en el dataset. `skipped` lista las imágenes que no se pudieron incluir.\n\n## Respuesta 201\n\n```json\n{\n  \"id\": 1,\n  \"number\": 1,\n  \"name\": \"v1\",\n  \"export_format\": \"raw\",\n  \"download_formats\": [\n    \"coco\",\n    \"raw\",\n    \"yolo\"\n  ],\n  \"compression\": \"zip\",\n  \"created_at\": \"2026-12-19T19:08:25.374500+00:00\",\n  \"created_by\": \"Persona\",\n  \"image_count\": 1,\n  \"splits\": {\n    \"train\": 1,\n    \"valid\": 0,\n    \"test\": 0\n  },\n  \"token\": \"<token>\",\n  \"skipped\": []\n}\n```",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"v1\",\n  \"keep_splits\": true\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1200
+    },
+    {
+      "_id": "req_14",
+      "_type": "request",
+      "parentId": "fld_05",
+      "name": "Listar versiones",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/projects/{{ _.project_id }}/versions",
+      "description": "**Permiso:** `read`\n\nVersiones del proyecto con conteos por split.\n\n## Respuesta 200\n\n```json\n[\n  {\n    \"id\": 1,\n    \"number\": 1,\n    \"name\": \"v1\",\n    \"export_format\": \"raw\",\n    \"download_formats\": [\n      \"coco\",\n      \"raw\",\n      \"yolo\"\n    ],\n    \"compression\": \"zip\",\n    \"created_at\": \"2026-12-19T19:08:25.374500+00:00\",\n    \"created_by\": \"Persona\",\n    \"image_count\": 1,\n    \"splits\": {\n      \"train\": 1,\n      \"valid\": 0,\n      \"test\": 0\n    }\n  }\n]\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1300
+    },
+    {
+      "_id": "req_15",
+      "_type": "request",
+      "parentId": "fld_05",
+      "name": "Ver versión",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/versions/{{ _.version_id }}",
+      "description": "**Permiso:** `read`\n\n`download_formats` indica los formatos disponibles. `token` permite descargar sin API key hasta `token_expires_at`: trátalo como un secreto.\n\n## Respuesta 200\n\n```json\n{\n  \"id\": 1,\n  \"number\": 1,\n  \"name\": \"v1\",\n  \"export_format\": \"raw\",\n  \"download_formats\": [\n    \"coco\",\n    \"raw\",\n    \"yolo\"\n  ],\n  \"compression\": \"zip\",\n  \"created_at\": \"2026-12-19T19:08:25.374500+00:00\",\n  \"created_by\": \"Persona\",\n  \"image_count\": 1,\n  \"splits\": {\n    \"train\": 1,\n    \"valid\": 0,\n    \"test\": 0\n  },\n  \"token\": \"<token>\",\n  \"token_expires_at\": \"2026-12-26T19:08:25.373150+00:00\",\n  \"items\": [\n    {\n      \"task_id\": \"67221041-ad2b-4f68-8ccb-3bda16ff2415\",\n      \"split\": \"train\",\n      \"annotated\": true,\n      \"thumb_url\": \"/api/versions/1/thumbs/1\"\n    }\n  ]\n}\n```",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1400
+    },
+    {
+      "_id": "req_16",
+      "_type": "request",
+      "parentId": "fld_05",
+      "name": "Ver miniatura",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/versions/{{ _.version_id }}/thumbs/{{ _.item_id }}",
+      "description": "**Permiso:** `read`\n\nJPEG. La ruta completa viene en `items[].thumb_url`, que puede ser `null`; `item_id` es su último número.\n\n## Respuesta 200\n\n`Content-Type: image/jpeg`, contenido binario.",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1500
+    },
+    {
+      "_id": "req_17",
+      "_type": "request",
+      "parentId": "fld_05",
+      "name": "Descargar versión",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/versions/{{ _.version_id }}/download",
+      "description": "**Permiso:** `read`\n\nSe transmite en streaming: escríbela a disco por partes. `export_format`: `raw`, `coco` o `yolo` (este solo en bounding boxes y keypoints). `compression`: `zip` o `tgz`.\n\n## Respuesta 200\n\n`Content-Type: application/zip`, contenido binario.",
+      "body": {},
+      "parameters": [
+        {
+          "name": "export_format",
+          "value": "coco",
+          "description": "raw, coco o yolo",
+          "disabled": false
+        },
+        {
+          "name": "compression",
+          "value": "zip",
+          "description": "zip o tgz",
+          "disabled": false
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1600
+    },
+    {
+      "_id": "fld_06",
+      "_type": "request_group",
+      "parentId": "wrk_cvlabeler",
+      "name": "6. Recursos",
+      "description": "",
+      "environment": {},
+      "metaSortKey": 600
+    },
+    {
+      "_id": "req_18",
+      "_type": "request",
+      "parentId": "fld_06",
+      "name": "Listar recursos",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/resources",
+      "description": "**Permiso:** `read`\n\nTodas las imágenes del workspace, paginadas. Filtros opcionales: `project_id` o `orphans_only=true` (imágenes sin proyecto), incompatibles entre sí.\n\n## Respuesta 200\n\n```json\n{\n  \"items\": [\n    {\n      \"id\": 2,\n      \"name\": \"001.jpg\",\n      \"created_at\": \"2026-12-19T19:08:25.326615+00:00\",\n      \"project_id\": 1,\n      \"project_name\": \"Inspección de puentes\",\n      \"image_url\": \"/api/resources/2/image\"\n    },\n    {\n      \"id\": 1,\n      \"name\": \"001.jpg\",\n      \"created_at\": \"2026-12-19T19:08:25.260706+00:00\",\n      \"project_id\": 1,\n      \"project_name\": \"Inspección de puentes\",\n      \"image_url\": \"/api/resources/1/image\"\n    }\n  ],\n  \"total\": 2,\n  \"orphan_total\": 0,\n  \"page\": 1,\n  \"page_size\": 100,\n  \"pages\": 1\n}\n```",
+      "body": {},
+      "parameters": [
+        {
+          "name": "page",
+          "value": "1",
+          "description": "",
+          "disabled": false
+        },
+        {
+          "name": "page_size",
+          "value": "100",
+          "description": "Máximo 100",
+          "disabled": false
+        },
+        {
+          "name": "project_id",
+          "value": "{{ _.project_id }}",
+          "description": "Opcional",
+          "disabled": false
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1700
+    },
+    {
+      "_id": "req_19",
+      "_type": "request",
+      "parentId": "fld_06",
+      "name": "Descargar recurso",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/resources/{{ _.resource_id }}/image",
+      "description": "**Permiso:** `read`\n\nBytes de la imagen original almacenada.\n\n## Respuesta 200\n\n`Content-Type: image/jpeg`, contenido binario.",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.api_key }}"
+      },
+      "metaSortKey": 1800
+    }
+  ]
+}

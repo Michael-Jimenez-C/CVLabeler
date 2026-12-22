@@ -7,7 +7,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/` | Login o `Projects` según la sesión |
 | `/invite?token=...` | Enlace de invitación: sin sesión lleva al registro; con sesión, la SPA consume el token y agrega el workspace (`/register?token=...` sigue aceptándose por compatibilidad) |
 | `/organization` | `Organization` |
-| `/account` | `Account` |
+| `/account`, `/account/{password,workspaces,api-keys,danger}` | `Account`, con una sección por ruta |
 | `/resources` | `Resources` |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
@@ -21,7 +21,7 @@ Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando co
 
 El topbar de `Projects` muestra un botón con el workspace activo; su menú lista los workspaces del usuario (`GET /api/workspaces`, check en el activo, `POST /api/workspaces/switch` y recarga) y una fila "Crear workspace" (`POST /api/workspaces`, queda activo al crearse). El título usa el workspace activo que devuelve `GET /api/auth/me`. Si el usuario elimina su último workspace, `workspace_id` llega nulo y `Projects` muestra un formulario para crear uno nuevo sin volver a registrar la cuenta.
 
-`AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces y Danger zone. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
+`AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/account/api-keys`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces, API keys y Danger zone. API keys (`components/ApiKeys.tsx`) lista, crea y revoca las keys propias, y muestra el token una sola vez al crearlo. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
 
 `Organization` concentra la administración del workspace activo: edición de nombre, lista de miembros con selector de rol, eliminación de miembros, invitaciones y **Danger zone**. Los miembros sin rol admin solo consultan la lista. El borrado exige escribir exactamente `ELIMINAR`, advierte que se borran proyectos y archivos y recarga la SPA para adoptar otro workspace disponible o el estado sin workspace. En `Projects`, solo los admins ven las acciones para crear, eliminar, fusionar proyectos o copiar etiquetas; todos los miembros pueden abrirlos y etiquetar. El menú de cada tarjeta abre `ProjectMergeModal` (elige proyectos del mismo tipo para fusionarlos en el de la tarjeta, indica las clases que se crearán y recarga la lista) y, salvo en image captioning, `CopyLabelsModal` (proyecto destino del mismo tipo, clases a copiar con su clase destino —por defecto la homónima o “Crear”, y en keypoints solo las de igual número de puntos—, opción de incluir imágenes sin esas clases y nombre del job; al terminar navega al job creado).
 

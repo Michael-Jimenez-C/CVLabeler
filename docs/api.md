@@ -1,8 +1,25 @@
 # API HTTP y reglas de flujo
 
-Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, configuración de registro y registro, los endpoints de datos requieren una sesión válida. Las consultas de proyectos, recursos, jobs y tasks deben mantener joins o filtros por membresía del workspace.
+Todas las rutas de backend tienen prefijo `/api`. Salvo login/logout, configuración de registro y registro, los endpoints de datos requieren una sesión válida o, los indicados abajo, una API key. Las consultas de proyectos, recursos, jobs y tasks deben mantener joins o filtros por membresía del workspace.
 
 La documentación interactiva de FastAPI está disponible en `/docs` cuando la aplicación está en ejecución.
+
+## API keys
+
+Además de la sesión, las operaciones de esta tabla aceptan `Authorization: Bearer cvl_…`. Es una lista cerrada (`API_KEY_OPERATIONS` en `presentation/api.py`): un endpoint nuevo no admite keys hasta añadirlo ahí.
+
+| Permiso | Operaciones |
+| --- | --- |
+| cualquiera | `GET /api/auth/me`, que añade `capabilities` y devuelve el workspace de la key |
+| `read` | Listar y consultar proyectos, jobs, tasks, recursos y versiones; ver imágenes y descargar versiones |
+| `write` | Crear proyectos y jobs, editar jobs (`PATCH`), subir imágenes o etiquetas y guardar anotaciones |
+| `versions` | `POST /api/projects/{id}/versions` |
+
+- `docs/insomnia/cvlabeler.insomnia.json` documenta estas operaciones para clientes externos; actualízala en el mismo cambio que altere su contrato.
+- La key actúa como su usuario dentro de un único workspace: los permisos son independientes entre sí y nunca superan el rol (crear proyectos y subir etiquetas sigue exigiendo admin).
+- Responde 401 si la key no existe, caducó o su usuario ya no es miembro, y 403 si la operación no admite keys, falta el permiso o la ruta indica otro workspace. Si llega un `Bearer`, la cookie de sesión se ignora.
+- Cuenta, organización, gestión de keys, modelos, borrados y fusiones exigen sesión.
+- Quitar a un miembro elimina sus keys de ese workspace; borrar el workspace o cerrar la cuenta, todas las suyas. Cambiar la contraseña no las revoca. `last_used_at` se actualiza como mucho una vez por minuto.
 
 ## Endpoints
 
@@ -15,6 +32,9 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `POST /api/auth/register` | Crea una cuenta (siempre con workspace propio) e inicia sesión; con invitación también la agrega como `member` del workspace invitante |
 | `PATCH /api/account` | Actualiza nombre y correo normalizado de la cuenta; 409 si el correo ya existe |
 | `PATCH /api/account/password` | Verifica la contraseña actual, guarda el nuevo hash y cierra la sesión actual |
+| `GET /api/account/api-keys` | Lista las API keys propias (sin el secreto) con workspace, permisos, caducidad y último uso |
+| `POST /api/account/api-keys` | Crea una API key con `name`, `workspace_id` (exige membresía), `capabilities` y `expires_in_days` (1–3650, 90 por defecto, `null` sin caducidad); `token` solo aparece en esta respuesta |
+| `DELETE /api/account/api-keys/{key_id}` | Revoca una API key propia |
 | `DELETE /api/account` | Cierra y anonimiza la cuenta con cuerpo `{"confirmation":"ELIMINAR"}`; elimina sus workspaces personales y exige transferir el rol si es la única admin de uno compartido |
 | `GET /api/workspaces` | Lista los workspaces del usuario con su rol |
 | `POST /api/workspaces` | Crea un workspace propio (rol `admin`) y lo deja activo; 409 si el nombre existe |
@@ -33,6 +53,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `PATCH /api/projects/{project_id}/classes` | Edita clases y plantillas de keypoints (renombrar, recolorear, añadir, eliminar o fusionar); solo admins |
 | `POST /api/projects/{project_id}/merge` | Fusiona en el proyecto los indicados en `project_ids` (mismo tipo): mueve jobs, tasks, versiones, modelos y solicitudes, empareja clases por nombre y elimina los proyectos origen; solo admins |
 | `POST /api/projects/{project_id}/copy-labels` | Copia a `target_project_id` (mismo tipo, no captioning) un job `job_tag` con copias de las imágenes y las anotaciones de las clases de `classes` (`source_id` → `target_id`, o `null` para la homónima o una nueva); `include_unlabeled` incluye imágenes sin esas clases. Devuelve `job` y `copied`; solo admins |
+| `POST /api/workspaces/{workspace_id}/projects/{project_id}/labels` | Sube de 1 a 100 imágenes ya etiquetadas (multipart `files` + `labels` en JSON) a un job indicado por nombre opcional; crea las clases que falten y devuelve `job`, `imported` y `added_classes`; solo admins |
 | `DELETE /api/projects/{project_id}` | Elimina proyecto, jobs y tareas; conserva recursos/imágenes; solo admins |
 | `POST /api/projects/{project_id}/augmentations/preview` | Genera un JPEG temporal de la primera imagen dataset con los pasos y `seed` indicados; no persiste archivos |
 | `POST /api/projects/{project_id}/versions` | Crea una versión raw canónica: congela anotaciones/splits y copia las imágenes junto a `raw/annotations.json` en S3; acepta `augmentations` y `augmentation_copies`. `export_format` y `compression` se conservan por compatibilidad en la creación, pero las versiones nuevas siempre se almacenan como raw; formato y contenedor se eligen al descargar |
@@ -62,7 +83,7 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 | `POST /api/projects/{project_id}/models` | Crea un modelo (`name`, `method` `api`/`llm`/`yolo`, `url`, `api_key`, `token_ttl_minutes` 5–1440 y `config` según el método); 422 si el método no está habilitado o no admite el tipo de proyecto; solo admins |
 | `PATCH /api/models/{model_id}` | Edita el modelo con el mismo cuerpo; el método no puede cambiar; `api_key` omitida conserva la actual y `""` la elimina; los pesos YOLO se conservan; solo admins |
 | `PUT /api/models/{model_id}/weights` | Sube los pesos `.pt` de un modelo YOLO (multipart `file`, máximo 500 MB) a S3 y reemplaza los anteriores; devuelve el modelo con las clases leídas del archivo en `config.class_names` (vacío si no se reconocen); solo admins |
-| `POST /api/models/{model_id}/classes` | Añade al proyecto las clases elegidas (`names`, 1–30) entre las `class_names` de un modelo YOLO y devuelve `classes`; reutiliza las homónimas sin distinguir mayúsculas; 422 si no son del modelo, superan 50 caracteres o el proyecto pasaría de 30 clases; solo admins |
+| `POST /api/models/{model_id}/classes` | Añade al proyecto las clases elegidas (`names`, al menos una) entre las `class_names` de un modelo YOLO y devuelve `classes`; reutiliza las homónimas sin distinguir mayúsculas; 422 si no son del modelo o superan 50 caracteres; solo admins |
 | `DELETE /api/models/{model_id}` | Elimina el modelo, sus pesos en S3, sus solicitudes (revoca tokens) y predicciones guardadas; conserva las anotaciones aplicadas; solo admins |
 | `GET /api/projects/{project_id}/prediction-requests` | Últimas 20 solicitudes de preetiquetado con estado y conteo de resultados |
 | `POST /api/jobs/{job_id}/prelabel` | Crea una solicitud con las tasks sin terminar del job (máximo 1000). En `api` llama al modelo y procesa su respuesta; en `llm` y `yolo` la deja `queued` para el worker y responde de inmediato |
@@ -84,8 +105,29 @@ La documentación interactiva de FastAPI está disponible en `/docs` cuando la a
 - Las imágenes subidas se re-codifican con Pillow (`sanitize_image` en `application/service.py`): solo PNG/JPG/WEBP reales, máximo 25 MB, y el Content-Type lo decide el servidor. Las imágenes se sirven con streaming desde S3 y cabeceras `nosniff` + CSP sin scripts.
 - Crear un proyecto exige elegir `project_type`. Bounding boxes y clasificación exigen al menos una clase; keypoints además aplica una plantilla inicial de nombres a cada clase (editable después); image captioning no usa clases. Siempre crea el job `Lote inicial` sin asignar. El tipo no se puede cambiar después.
 - Las clases se editan en la vista "Clases" del proyecto (`/projects/{id}/classes`, `PATCH /api/projects/{id}/classes`, solo admins) con la lista completa deseada: las entradas con `id` existente se renombran/recolorean sin tocar las anotaciones (que solo guardan `class_id`); las entradas sin `id` reciben el siguiente id libre y los ids eliminados nunca se reutilizan. En keypoints cada clase incluye `keypoints`, una lista de nombres únicos que determina cantidad y orden, y `skeleton`, una lista de pares de índices 1-based que define conexiones arbitrarias sin duplicados ni autoenlaces; al omitirlo se conserva el actual o se usa la cadena secuencial. `skeleton_positions` guarda un par porcentual `[x, y]` por keypoint para la disposición visual del editor. No se puede cambiar el número si la clase ya tiene anotaciones ni fusionar clases con listas de keypoints distintas. No se pueden repetir nombres de clase. Para eliminar una clase usada hay que indicar explícitamente `merges: {id_origen: id_destino}` (reasigna sus anotaciones) o incluir su id en `delete_annotations` (las borra y marca como pendientes las imágenes que queden vacías); sin una de esas instrucciones responde 422. Estos cambios solo afectan las tasks actuales, nunca las versiones congeladas. `project_dict` incluye `class_counts` con el número de anotaciones por clase. Image captioning no expone esta pestaña ni admite clases.
-- Fusionar proyectos (`POST /api/projects/{id}/merge`) exige rol admin, proyectos del mismo workspace y tipo, y que los proyectos origen no tengan solicitudes de preetiquetado activas (`pending`, `received`, `queued` o `running`). Cada clase de origen se asigna a la clase del destino con el mismo nombre (sin distinguir mayúsculas) o se añade con el siguiente id libre, copiando color y plantilla de keypoints; en keypoints las clases emparejadas deben tener el mismo número de puntos y el destino no puede superar 30 clases (422). Las tasks conservan id, recurso, `done` y split, y sus `class_id` se remapean; los jobs se mueven con el prefijo `{proyecto origen} · ` en el nombre; las versiones se renumeran a continuación de las del destino (también con prefijo) y conservan su snapshot y su prefijo S3; los modelos se mueven remapeando el `class_map` YOLO y las solicitudes pasan al destino. Después se eliminan los proyectos origen, ya vacíos. Es irreversible.
-- Copiar etiquetas (`POST /api/projects/{id}/copy-labels`) exige rol admin, que origen y destino sean del mismo workspace y tipo y que no sean image captioning. Cada clase seleccionada se asigna a `target_id` o, si es `null`, a la homónima del destino o a una clase nueva (mismas reglas de keypoints y límite de 30 que la fusión). Toma las tasks del origen que tengan anotaciones de esas clases (o todas con `include_unlabeled`), copia cada imagen en S3 como un recurso nuevo del destino —así borrar el job copiado no afecta al origen— y crea un job `in_progress` asignado a quien copia, con tasks sin split que solo contienen esas anotaciones (con ids nuevos y `class_id` remapeado). `done` se conserva, salvo en clasificación, donde queda `false` si la imagen pierde su clase. Si ninguna imagen califica responde 422 sin crear nada; si falla S3 responde 503 y elimina las copias hechas. Repetir la copia duplica las imágenes.
+- Fusionar proyectos (`POST /api/projects/{id}/merge`) exige rol admin, proyectos del mismo workspace y tipo, y que los proyectos origen no tengan solicitudes de preetiquetado activas (`pending`, `received`, `queued` o `running`). Cada clase de origen se asigna a la clase del destino con el mismo nombre (sin distinguir mayúsculas) o se añade con el siguiente id libre, copiando color y plantilla de keypoints; en keypoints las clases emparejadas deben tener el mismo número de puntos (422). Las tasks conservan id, recurso, `done` y split, y sus `class_id` se remapean; los jobs se mueven con el prefijo `{proyecto origen} · ` en el nombre; las versiones se renumeran a continuación de las del destino (también con prefijo) y conservan su snapshot y su prefijo S3; los modelos se mueven remapeando el `class_map` YOLO y las solicitudes pasan al destino. Después se eliminan los proyectos origen, ya vacíos. Es irreversible.
+- Copiar etiquetas (`POST /api/projects/{id}/copy-labels`) exige rol admin, que origen y destino sean del mismo workspace y tipo y que no sean image captioning. Cada clase seleccionada se asigna a `target_id` o, si es `null`, a la homónima del destino o a una clase nueva (mismas reglas de keypoints que la fusión). Toma las tasks del origen que tengan anotaciones de esas clases (o todas con `include_unlabeled`), copia cada imagen en S3 como un recurso nuevo del destino —así borrar el job copiado no afecta al origen— y crea un job `in_progress` asignado a quien copia, con tasks sin split que solo contienen esas anotaciones (con ids nuevos y `class_id` remapeado). `done` se conserva, salvo en clasificación, donde queda `false` si la imagen pierde su clase. Si ninguna imagen califica responde 422 sin crear nada; si falla S3 responde 503 y elimina las copias hechas. Repetir la copia duplica las imágenes.
+- Subir etiquetas (`POST /api/workspaces/{workspace_id}/projects/{project_id}/labels`) está pensado para clientes externos que convierten COCO, YOLO u otros formatos: el servidor solo acepta el formato propio. Usa el workspace de la ruta, no el activo en la sesión, y exige ser admin en él. `labels` se envía como parte de archivo (máximo 50 MB):
+
+  ```json
+  {
+    "job": "Roboflow v3",
+    "classes": [{ "name": "grieta", "color": "#38bdf8" }],
+    "images": [
+      {
+        "file_name": "train/001.jpg",
+        "split": "train",
+        "annotations": [{ "class_name": "grieta", "type": "box", "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4 }]
+      }
+    ]
+  }
+  ```
+
+  - `file_name` debe coincidir exactamente con el nombre de su parte en `files`; no puede repetirse ni quedar sin pareja. Las formas siguen el formato de `Task.data` (normalizadas, ver `docs/data-model.md`) con `class_name` en lugar de `class_id`; captioning usa `caption`.
+  - `job` es un nombre opcional (`Importación` si falta). Si el proyecto ya tiene un job `unassigned` o `in_progress` con ese nombre se añaden ahí las imágenes, conservando su asignado; si no, se crea uno asignado a quien sube. Así un dataset grande se envía en varios lotes con el mismo nombre.
+  - Las clases se emparejan por nombre sin distinguir mayúsculas y las que falten se crean, sin límite de cantidad. `classes` es opcional, salvo para crear clases de keypoints, que necesitan su plantilla `keypoints`; no modifica las clases existentes.
+  - `done` es opcional: por defecto la imagen queda terminada solo si trae anotaciones o caption. Envía `done: true` sin anotaciones para una imagen nula.
+  - Cada solicitud se aplica completa o no se aplica (422 por datos o imágenes inválidos, 503 si falla S3). Repetir una solicitud ya aplicada duplica las imágenes.
 - Subir imágenes a un job lo asigna al usuario actual y lo pasa a `in_progress`.
 - Solo se pueden subir imágenes a jobs `unassigned` o `in_progress`: el backend rechaza la subida con 409 si el job está en `review` o `dataset`, y el frontend oculta los botones de subida en esos estados.
 - El menú "Subir datos" del sidebar (`/projects/{id}/upload`, página `Upload.tsx`) crea un job nuevo con nombre e imágenes (`createJobWithImages` en `api.ts`, que sube en lotes de 100 por el límite del endpoint) y navega al job creado; admite arrastrar y soltar.

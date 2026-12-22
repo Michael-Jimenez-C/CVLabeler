@@ -14,6 +14,7 @@ cvlabeler/
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
+│       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics

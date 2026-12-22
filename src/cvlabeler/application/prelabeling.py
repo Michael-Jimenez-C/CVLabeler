@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application.service import CLASS_COLORS, MAX_PROJECT_CLASSES, transfer_class, validated_task_data
+from cvlabeler.application.service import CLASS_COLORS, transfer_class, validated_task_data
 from cvlabeler.config import YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
 from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
@@ -125,9 +125,6 @@ def add_model_classes(db: Session, model: ModelRecord, names: list[str]) -> list
     if project_type not in MODEL_METHOD_PROJECT_TYPES["yolo"]:
         raise ValueError("Este método no admite el tipo de proyecto actual")
     classes = [dict(item) for item in project.project_metadata.get("classes", [])]
-    existing = {item["name"].strip().lower() for item in classes}
-    if len(existing | {name.lower() for name in names}) > MAX_PROJECT_CLASSES:
-        raise ValueError(f"El proyecto admite un máximo de {MAX_PROJECT_CLASSES} clases")
     for name in names:
         next_id = max((item["id"] for item in classes), default=-1) + 1
         transfer_class(classes, {"name": name, "color": CLASS_COLORS[next_id % len(CLASS_COLORS)]}, project_type)

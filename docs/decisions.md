@@ -52,3 +52,13 @@ La revisión `0001` parte de una base vacía. No se adoptan bases anteriores por
 Al pasar un job a `dataset`, las tasks con `done=false` se separan en un job nuevo en etiquetado, igual que hacía «Finalizar revisión» con las rechazadas, en lugar de bloquear la transición o dejarlas dentro sin exportar: así se puede entregar lo terminado sin perder el resto. Omitir no añade un estado a la base: una imagen omitida es una pendiente. Para que esto sea fiable, vaciar una imagen en el editor ya no la marca como nula; hay que hacerlo con `N`.
 
 El preetiquetado de una sola imagen devuelve el resultado al editor, que lo aplica como un paso reversible, y mantiene la regla de que el servidor nunca sobrescribe trabajo humano. Cuándo revisarla: si hace falta filtrar las omitidas aparte de las pendientes, o si las solicitudes de una imagen esperan demasiado detrás de lotes grandes en la cola.
+
+## 2026-12-19 — Importar etiquetas: formato propio en el servidor, conversión en el cliente
+
+El servidor recibe imágenes etiquetadas solo en su formato normalizado, con las clases por nombre, y no interpreta COCO ni YOLO: esa conversión corresponde a un CLI/SDK posterior. Así no hay que descomprimir ZIP ajenos en el servidor ni procesarlos en segundo plano, y admitir otro formato no cambia la API. Los lotes de hasta 100 imágenes se agrupan por el nombre del job, sin guardar estado de importación.
+
+Se eliminó el máximo de 30 clases por proyecto en toda la aplicación, porque un dataset externo puede traer más y, con el límite, esos proyectos no podrían volver a guardar sus clases. Cuándo revisarla: si hacen falta reintentos idempotentes o etiquetar imágenes ya subidas.
+
+## 2026-12-19 — API keys por usuario y workspace, con lista cerrada de operaciones
+
+Las API keys pertenecen a una persona y a un workspace, no al workspace en sí: heredan su rol y dejan de servir si pierde la membresía. Los tres permisos (`read`, `write`, `versions`) se asignan por operación en una lista explícita, de modo que un endpoint nuevo queda cerrado a las keys por defecto. Los borrados y las fusiones quedan fuera de `write` por ser irreversibles. Como el token es aleatorio de 256 bits basta guardar su hash SHA-256, sin scrypt. Cuándo revisarla: si se necesitan keys limitadas a un proyecto, cuentas de servicio o permisos para modelos y borrados.

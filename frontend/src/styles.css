@@ -658,6 +658,11 @@ a.primary { text-decoration: none; }
 .account-workspace-name strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .account-workspace-name small { margin-top: 3px; color: #7996b7; font-size: 10px; }
 .account-workspace .secondary { padding: 7px 10px; font-size: 11px; }
+.api-keys-empty { margin: 0; }
+.api-keys-create { margin-top: 18px; }
+.api-capabilities { margin: 19px 0; padding: 0; border: 0; }
+.api-capabilities legend { padding: 0; color: #d1dae6; font-size: 12px; font-weight: 600; }
+.modal .api-capabilities label.checkbox-row { margin: 11px 0 0; }
 .account-workspace-create { width: 100%; margin: 18px 0 0; }
 .organization-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 28px; align-items: start; }
 .organization-card { padding: 20px; border: 1px solid #32435a; border-radius: 12px; background: #232e3d; }
@@ -782,7 +787,7 @@ a.primary { text-decoration: none; }
   .request-row { grid-template-columns: 1fr 1fr; }
 }
 .model-modal { width: min(580px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
-.model-modal select, .model-modal textarea { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid #394e6b; border-radius: 8px; background: #18212d; color: inherit; font: inherit; font-size: 13px; }
+.model-modal select, .model-modal textarea, .api-key-modal select { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid #394e6b; border-radius: 8px; background: #18212d; color: inherit; font: inherit; font-size: 13px; }
 .model-modal textarea { resize: vertical; }
 .model-modal .code-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .model-modal input[type="checkbox"] { display: inline-block; width: auto; margin: 0 6px 0 0; padding: 0; vertical-align: middle; }

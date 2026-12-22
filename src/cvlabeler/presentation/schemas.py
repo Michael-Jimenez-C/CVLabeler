@@ -67,6 +67,13 @@ class PasswordUpdateInput(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class ApiKeyInput(BaseModel):
+    name: Annotated[StorableText, AfterValidator(normalize_name), Field(max_length=100)]
+    workspace_id: UuidStr
+    capabilities: list[Literal["read", "write", "versions"]] = Field(min_length=1, max_length=3)  # domain.API_KEY_CAPABILITIES
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)  # None: no caduca
+
+
 class AccountDeleteInput(BaseModel):
     confirmation: str = Field(min_length=1, max_length=20)
 
@@ -74,7 +81,7 @@ class AccountDeleteInput(BaseModel):
 class ProjectInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     project_type: ProjectType = ProjectType.BOUNDING_BOXES
-    classes: list[str] = Field(default_factory=list, max_length=30)
+    classes: list[str] = Field(default_factory=list)
     keypoints: list[str] | None = Field(default=None, max_length=50)
 
 
@@ -88,9 +95,9 @@ class ClassInput(BaseModel):
 
 
 class ClassesUpdateInput(BaseModel):
-    classes: list[ClassInput] = Field(max_length=30)
-    merges: dict[int, int] = Field(default_factory=dict, max_length=29)
-    delete_annotations: list[int] = Field(default_factory=list, max_length=29)
+    classes: list[ClassInput]
+    merges: dict[int, int] = Field(default_factory=dict)
+    delete_annotations: list[int] = Field(default_factory=list)
 
 
 class ProjectMergeInput(BaseModel):
@@ -104,7 +111,7 @@ class LabelCopyClassInput(BaseModel):
 
 class LabelCopyInput(BaseModel):
     target_project_id: int
-    classes: list[LabelCopyClassInput] = Field(min_length=1, max_length=30)
+    classes: list[LabelCopyClassInput] = Field(min_length=1)
     include_unlabeled: bool = False
     job_tag: str = Field(min_length=1, max_length=100)
 
@@ -276,9 +283,8 @@ class PointInput(BaseModel):
     y: float = Field(ge=0, le=1)
 
 
-class AnnotationInput(BaseModel):
+class AnnotationShapeInput(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
-    class_id: int = Field(ge=0)
     type: Literal["box", "polygon", "keypoints", "classification"] = "box"
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
@@ -316,10 +322,48 @@ class AnnotationInput(BaseModel):
         return self
 
 
+class AnnotationInput(AnnotationShapeInput):
+    class_id: int = Field(ge=0)
+
+
 class AnnotationsInput(BaseModel):
     annotations: list[AnnotationInput] = Field(max_length=2000)
     caption: StorableText | None = Field(default=None, max_length=2000)
     done: bool
+
+
+ClassName = Annotated[StorableText, AfterValidator(normalize_name), Field(max_length=50)]
+
+
+class LabelAnnotationInput(AnnotationShapeInput):
+    class_name: ClassName
+
+
+class LabelClassInput(BaseModel):
+    name: ClassName
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    keypoints: list[str] | None = Field(default=None, max_length=50)
+    skeleton: list[list[int]] | None = Field(default=None, max_length=1225)
+    skeleton_positions: list[list[float]] | None = Field(default=None, max_length=50)
+
+
+class LabelImageInput(BaseModel):
+    file_name: StorableText = Field(min_length=1, max_length=1024)
+    split: Literal["train", "valid", "test"] | None = None
+    annotations: list[LabelAnnotationInput] = Field(default_factory=list, max_length=2000)
+    caption: StorableText | None = Field(default=None, max_length=2000)
+    done: bool | None = None  # None: terminada solo si trae anotaciones o caption
+
+
+class LabelsInput(BaseModel):
+    job: StorableText | None = Field(default=None, max_length=100)
+    classes: list[LabelClassInput] = Field(default_factory=list)
+    images: list[LabelImageInput] = Field(min_length=1, max_length=100)
+
+    @field_validator("job")
+    @classmethod
+    def valid_job(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
 
 class ModelInput(BaseModel):
@@ -369,7 +413,7 @@ class YoloModelConfig(BaseModel):
 
 
 class ModelClassesInput(BaseModel):
-    names: list[str] = Field(min_length=1, max_length=30)
+    names: list[str] = Field(min_length=1)
 
 
 class PrelabelInput(BaseModel):
