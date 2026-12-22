@@ -384,3 +384,22 @@ class PredictionResultInput(BaseModel):
 
 class PredictionResultsInput(BaseModel):
     results: list[PredictionResultInput] = Field(max_length=1000)
+
+
+class RoboflowConnectInput(BaseModel):
+    api_key: str = Field(min_length=8, max_length=255)
+
+
+class UniverseResolveInput(BaseModel):
+    credential_id: int = Field(ge=1)
+    reference: str = Field(min_length=3, max_length=500)
+
+
+class ImportInput(BaseModel):
+    source: Literal["roboflow", "roboflow_universe"]
+    credential_id: int = Field(ge=1)
+    workspace: str = Field(min_length=1, max_length=100)
+    project: str = Field(min_length=1, max_length=100)
+    version: int = Field(ge=1)
+    target_project_id: int | None = None  # None: crea un proyecto nuevo del tipo equivalente
+    project_name: str | None = Field(default=None, max_length=100)

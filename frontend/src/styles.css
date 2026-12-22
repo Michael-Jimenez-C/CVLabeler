@@ -804,3 +804,31 @@ a.primary { text-decoration: none; }
 .method-options > button.selected:not(:disabled):hover { border-color: #8b5cf6; background: #8b5cf614; }
 .method-options span { min-width: 0; }
 .method-options small { overflow-wrap: anywhere; }
+
+/* Importación desde Roboflow */
+.import-tabs { display: flex; gap: 6px; margin-top: 24px; border-bottom: 1px solid #32435a; }
+.import-tabs button { display: inline-flex; align-items: center; gap: 7px; margin-bottom: -1px; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: #7996b7; font-size: 13px; font-weight: 650; }
+.import-tabs button.active { border-bottom-color: #8b5cf6; color: #eaeef4; }
+.import-grid { margin-top: 22px; }
+.import-option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid #2d3a4d; border-radius: 8px; background: #1b2531; color: inherit; text-align: left; }
+.import-option.selected { border-color: #8b5cf677; background: #8b5cf60b; }
+.import-option:disabled { opacity: .55; cursor: not-allowed; }
+.import-option .model-info { flex: 1 1 auto; }
+.import-option .request-status { flex: 0 0 auto; }
+.import-option-main { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+.import-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px; margin-top: 16px; align-items: start; }
+.import-project-list { max-height: 520px; overflow-y: auto; margin-top: 0; }
+.import-form { display: flex; flex-direction: column; gap: 12px; }
+.import-form .nav-label { padding: 8px 0 0; }
+.import-form .model-list { margin-top: 0; }
+.import-form .organization-field { margin: 0; }
+.import-form .organization-field small, .import-search .organization-field small { display: block; margin-top: 6px; color: #7996b7; font-weight: 400; }
+.import-select { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid #394e6b; border-radius: 8px; background: #18212d; color: inherit; font: inherit; font-size: 13px; }
+.import-note { margin: 0; color: #7996b7; font-size: 12px; line-height: 1.6; }
+.import-search { margin-bottom: 14px; }
+.import-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid #2d3a4d; border-radius: 8px; background: #1b2531; }
+.import-row .model-info small { white-space: normal; }
+.import-progress { width: 100%; height: 6px; margin: 6px 0 2px; accent-color: #8b5cf6; }
+@media (max-width: 760px) {
+  .import-columns, .import-row { grid-template-columns: 1fr; }
+}

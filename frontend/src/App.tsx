@@ -15,6 +15,8 @@ import Annotator from "./pages/Annotator";
 import Resources from "./pages/Resources";
 import Organization from "./pages/Organization";
 import Account from "./pages/Account";
+import RoboflowImport from "./pages/RoboflowImport";
+import RoboflowUniverseImport from "./pages/RoboflowUniverseImport";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -59,6 +61,8 @@ export default function App() {
   if (path === "/resources") return <Resources {...common} user={user} />;
   if (path === "/organization") return <Organization {...common} user={user} />;
   if (path === "/account") return <Account {...common} user={user} />;
+  if (path === "/import/roboflow") return <RoboflowImport {...common} user={user} />;
+  if (path === "/import/roboflow-universe") return <RoboflowUniverseImport {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (classesMatch) return <Classes {...common} projectId={Number(classesMatch[1])} />;

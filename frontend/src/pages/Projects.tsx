@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Combine, Copy } from "lucide-react";
+import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Combine, Copy, CloudDownload } from "lucide-react";
 import { api } from "../api";
 import type { Project, ProjectTypeId, User, Workspace } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
@@ -97,7 +97,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
         <AccountMenu user={user} navigate={navigate} onLogout={onLogout} />
       </header>
       <main className="projects-content">
-        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || (user.workspace_id ? "Workspace" : "Crea tu workspace")}</h1><p>Todos los miembros pueden ver los proyectos del workspace.</p></div>{user.workspace_id && <div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Recursos del espacio</button>{isAdmin && <button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button>}</div>}</div>
+        <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || (user.workspace_id ? "Workspace" : "Crea tu workspace")}</h1><p>Todos los miembros pueden ver los proyectos del workspace.</p></div>{user.workspace_id && <div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Recursos del espacio</button>{isAdmin && <button className="secondary" onClick={() => navigate("/import/roboflow")}><CloudDownload size={17} /> Importar</button>}{isAdmin && <button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button>}</div>}</div>
         {error && <div className="error-message">{error}</div>}
         {!user.workspace_id ? <div className="empty-projects workspace-empty"><FolderPlus size={34} /><h2>Empieza con un workspace</h2><p>Tu cuenta se conserva. Crea un espacio para organizar proyectos y equipo.</p><form className="workspace-bootstrap" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} required /><button className="primary" disabled={!newName.trim()}>Crear workspace</button></form></div> : <>
           <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>

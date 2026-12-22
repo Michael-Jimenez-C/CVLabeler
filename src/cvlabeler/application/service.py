@@ -23,6 +23,8 @@ from cvlabeler.domain import (
 from cvlabeler.infrastructure import secrets, storage
 from cvlabeler.infrastructure.database import (
     DatasetVersion,
+    ImportJob,
+    IntegrationCredential,
     LabelingJob,
     ModelRecord,
     Prediction,
@@ -200,6 +202,8 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
         for model in db.scalars(select(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
         if (model.config or {}).get("weights_key")
     )
+    db.execute(delete(ImportJob).where(ImportJob.workspace_id == workspace_id))
+    db.execute(delete(IntegrationCredential).where(IntegrationCredential.workspace_id == workspace_id))
     db.execute(delete(PredictionRequest).where(PredictionRequest.project_id.in_(project_ids)))
     db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
     db.execute(delete(Project).where(Project.workspace_id == workspace_id))

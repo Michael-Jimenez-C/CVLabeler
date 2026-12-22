@@ -9,6 +9,8 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/organization` | `Organization` |
 | `/account` | `Account` |
 | `/resources` | `Resources` |
+| `/import/roboflow` | `RoboflowImport` (conexión de API keys de Roboflow, workspaces conectados, proyectos y versiones a importar; solo admins) |
+| `/import/roboflow-universe` | `RoboflowUniverseImport` (clonado de un proyecto público de Roboflow Universe por URL o `workspace/proyecto`; solo admins) |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
@@ -24,6 +26,12 @@ El topbar de `Projects` muestra un botón con el workspace activo; su menú list
 `AccountMenu` en `Layout.tsx` se comparte entre Proyectos, Recursos, Organización y Cuenta; abre `/account`, `/organization` o cierra sesión. `Account` separa perfil, contraseña, workspaces y Danger zone. El perfil usa `PATCH /api/account`; contraseña usa `PATCH /api/account/password` y vuelve al login porque el backend limpia la sesión. La sección Workspaces reutiliza listado, creación, cambio y Organización. El cierre usa `DELETE /api/account` y un modal que exige exactamente `ELIMINAR`.
 
 `Organization` concentra la administración del workspace activo: edición de nombre, lista de miembros con selector de rol, eliminación de miembros, invitaciones y **Danger zone**. Los miembros sin rol admin solo consultan la lista. El borrado exige escribir exactamente `ELIMINAR`, advierte que se borran proyectos y archivos y recarga la SPA para adoptar otro workspace disponible o el estado sin workspace. En `Projects`, solo los admins ven las acciones para crear, eliminar, fusionar proyectos o copiar etiquetas; todos los miembros pueden abrirlos y etiquetar. El menú de cada tarjeta abre `ProjectMergeModal` (elige proyectos del mismo tipo para fusionarlos en el de la tarjeta, indica las clases que se crearán y recarga la lista) y, salvo en image captioning, `CopyLabelsModal` (proyecto destino del mismo tipo, clases a copiar con su clase destino —por defecto la homónima o “Crear”, y en keypoints solo las de igual número de puntos—, opción de incluir imágenes sin esas clases y nombre del job; al terminar navega al job creado).
+
+## Importación desde Roboflow
+
+En `Projects`, los admins ven **Importar**, que abre `/import/roboflow`. Las dos páginas de importación comparten `components/ImportShared.tsx`: cabecera con pestañas Roboflow / Roboflow Universe, `ImportForm` (lista de versiones listas para exportar, destino «Crear un proyecto nuevo» o un proyecto existente del mismo tipo y nombre del proyecto nuevo) e «Importaciones recientes» (`GET /api/imports`, que se refresca cada 3 s mientras hay alguna en cola o en curso, con barra de progreso, avisos, errores y un botón al job creado).
+
+`RoboflowImport` permite pegar una API key (campo de contraseña con botón para mostrarla; nunca se vuelve a leer del servidor), lista los workspaces conectados con la opción de desconectarlos y, al elegir uno, sus proyectos: los de tipo sin equivalente aparecen deshabilitados con el motivo. Al elegir un proyecto carga sus versiones y muestra `ImportForm`. `RoboflowUniverseImport` pide una URL de Universe o `workspace/proyecto`, elige con qué workspace conectado descargar si hay varios (sin ninguno remite a la otra página), resuelve el proyecto con `POST /api/integrations/roboflow/universe/resolve` y preselecciona la versión de la URL si la tenía.
 
 ## Convenciones de interfaz
 

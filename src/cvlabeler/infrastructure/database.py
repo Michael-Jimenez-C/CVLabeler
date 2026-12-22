@@ -166,6 +166,44 @@ class Prediction(Base):
     data: Mapped[dict] = mapped_column(JSONB)
 
 
+class IntegrationCredential(Base):
+    """API key de otra app conectada a un workspace. En Roboflow cada key pertenece a un único workspace suyo."""
+
+    __tablename__ = "integration_credentials"
+    __table_args__ = (UniqueConstraint("workspace_id", "provider", "external_workspace"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(UuidText, ForeignKey("workspaces.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    external_workspace: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(100))
+    api_key: Mapped[str] = mapped_column(Text)  # cifrada con AES-256-GCM (infrastructure/secrets.py)
+    created_by: Mapped[str] = mapped_column(UuidText, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ImportJob(Base):
+    __tablename__ = "import_jobs"
+
+    id: Mapped[str] = mapped_column(UuidText, primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(UuidText, ForeignKey("workspaces.id"))
+    source: Mapped[str] = mapped_column(String(30))
+    credential_id: Mapped[int | None] = mapped_column(ForeignKey("integration_credentials.id", ondelete="SET NULL"), nullable=True)
+    external: Mapped[dict] = mapped_column(JSONB, default=dict)
+    project_name: Mapped[str] = mapped_column(String(100))
+    target_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    labeling_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(UuidText, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class DatasetVersion(Base):
     __tablename__ = "dataset_versions"
 
