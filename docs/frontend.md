@@ -33,6 +33,18 @@ En `Projects`, los admins ven **Importar**, que abre `/import/roboflow`. Las dos
 
 `RoboflowImport` permite pegar una API key (campo de contraseña con botón para mostrarla; nunca se vuelve a leer del servidor), lista los workspaces conectados con la opción de desconectarlos y, al elegir uno, sus proyectos: los de tipo sin equivalente aparecen deshabilitados con el motivo. Al elegir un proyecto carga sus versiones y muestra `ImportForm`. `RoboflowUniverseImport` pide una URL de Universe o `workspace/proyecto`, elige con qué workspace conectado descargar si hay varios (sin ninguno remite a la otra página), resuelve el proyecto con `POST /api/integrations/roboflow/universe/resolve` y preselecciona la versión de la URL si la tenía.
 
+## Importación de datasets COCO y YOLO
+
+`Upload` acepta archivos sueltos, carpetas (`folders` en `FileDropzone`) y ZIP, incluido ZIP64 (`zip.ts`); no admite `.tar.gz`. Si hay algún `.json`, `.txt`, `.yaml` o `.names`, `parseDataset` (`dataset.ts`) convierte el dataset en el navegador y muestra un resumen; `uploadDataset` (`api.ts`) lo envía a `POST /api/workspaces/{id}/projects/{id}/labels` en lotes de hasta 100 imágenes o 200 MB. Si un lote falla se bloquean los cambios y «Continuar importación» sigue desde el último confirmado, sin duplicar imágenes.
+
+- **Emparejado:** COCO por `file_name` relativo al JSON; YOLO por ruta (`images` → `labels`) o por el mismo nombre. Si la ruta no coincide se busca por nombre, solo cuando no es ambiguo. El split sale de las carpetas (`train`, `val`/`valid`, `test`) o del nombre del JSON. Si hay ambos formatos se usa COCO.
+- **Clases:** solo se crean las que tienen anotaciones. YOLO necesita `names` en `data.yaml`, `classes.txt` o `*.names`; sin ellos no se importa.
+- **Bounding boxes:** los contornos se importan como cajas salvo que se marque «Conservar los polígonos».
+- **Segmentación:** varias partes forman una `mask` en instancias y polígonos separados en semántica. Un contorno de más de 1000 vértices se guarda como `mask`. Los objetos sin polígono, incluidas las máscaras RLE, se importan como su rectángulo.
+- **Keypoints:** la cantidad debe coincidir con la clase del proyecto. Los puntos sin etiquetar quedan en el centro de la caja y se descartan los objetos sin ningún punto etiquetado.
+- **Clasificación y captioning:** solo COCO; se toma la primera etiqueta o caption de cada imagen.
+- **Pendientes y nulas:** una imagen sin anotaciones queda pendiente, salvo con un `.txt` de YOLO vacío, que la marca como nula.
+
 ## Convenciones de interfaz
 
 - **Formularios que suben archivos:** usan siempre el diseño de la página «Subir datos» mediante `components/FileDropzone.tsx` (zona de arrastrar y soltar con icono, título, formatos aceptados y botón «Seleccionar archivo(s)»), seguido de la lista `.upload-list` con los archivos elegidos y la opción de quitarlos. No se usan `<input type="file">` visibles. Lo aplican `Upload` y los pesos `.pt` de `Models`. Los botones de cabecera que abren el selector directamente (por ejemplo «Subir imágenes» en un job) no son formularios y no llevan zona de arrastre.

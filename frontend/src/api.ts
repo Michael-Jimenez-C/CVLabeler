@@ -1,4 +1,6 @@
+import type { Dataset, DatasetImage } from "./dataset";
 import type { Job, Task } from "./types";
+import { baseName } from "./zip";
 
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
@@ -29,13 +31,48 @@ export async function apiBlob(url: string, options: RequestInit = {}): Promise<B
   return response.blob();
 }
 
-export async function createJobWithImages(projectId: number, tag: string, files: File[]): Promise<{ job: Job; tasks: Task[] }> {
+export async function createJobWithImages(projectId: number, tag: string, files: (File | (() => Promise<File>))[]): Promise<{ job: Job; tasks: Task[] }> {
   const job = await api<Job>(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
   const tasks: Task[] = [];
   for (let i = 0; i < files.length; i += 100) {
     const data = new FormData();
-    files.slice(i, i + 100).forEach((file) => data.append("files", file));
+    const batch = await Promise.all(files.slice(i, i + 100).map((file) => file instanceof File ? file : file()));
+    batch.forEach((file) => data.append("files", file));
     tasks.push(...await api<Task[]>(`/api/jobs/${job.id}/tasks`, { method: "POST", body: data }));
   }
   return { job, tasks };
+}
+
+const MAX_BATCH_IMAGES = 100;
+const MAX_BATCH_BYTES = 200 * 1024 * 1024;
+const MAX_BATCH_LABELS = 40 * 1024 * 1024; // el servidor admite 50 MB de `labels`
+
+/**
+ * Sube un dataset convertido desde la imagen `start`, en lotes que se acumulan en el job con ese nombre.
+ * `onProgress` recibe las imágenes ya confirmadas: tras un error se continúa desde ahí para no duplicarlas.
+ */
+export async function uploadDataset(workspaceId: string, projectId: number, job: string, dataset: Dataset, start: number, onProgress: (done: number, job: Job) => void): Promise<void> {
+  const entryOf = ({ source, ...image }: DatasetImage, index: number) => {
+    const file_name = `${index}/${baseName(source.path).replace(/["\\\r\n]/g, "_")}`;
+    return { source, file_name, json: JSON.stringify({ ...image, file_name }) };
+  };
+  for (let at = start; at < dataset.images.length;) {
+    const batch: ReturnType<typeof entryOf>[] = [];
+    let bytes = 0;
+    let labels = 0;
+    while (at + batch.length < dataset.images.length && batch.length < MAX_BATCH_IMAGES) {
+      const entry = entryOf(dataset.images[at + batch.length], at + batch.length);
+      if (batch.length && (bytes + entry.source.size > MAX_BATCH_BYTES || labels + entry.json.length > MAX_BATCH_LABELS)) break;
+      bytes += entry.source.size;
+      labels += entry.json.length;
+      batch.push(entry);
+    }
+    const data = new FormData();
+    data.append("labels", new Blob([`{"job":${JSON.stringify(job)},"classes":${JSON.stringify(dataset.classes)},"images":[${batch.map((entry) => entry.json).join(",")}]}`], { type: "application/json" }), "labels.json");
+    const files = await Promise.all(batch.map((entry) => entry.source.file()));
+    files.forEach((file, index) => data.append("files", file, batch[index].file_name));
+    const result = await api<{ job: Job }>(`/api/workspaces/${workspaceId}/projects/${projectId}/labels`, { method: "POST", body: data });
+    at += batch.length;
+    onProgress(at, result.job);
+  }
 }

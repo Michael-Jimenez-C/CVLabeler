@@ -142,6 +142,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .upload-dropzone.dragging { border-color: var(--accent); background: #8b5cf611; color: #c4b5fd; }
 .upload-dropzone h2 { margin: 0; font-size: 16px; color: #eaeef4; }
 .upload-dropzone p { margin: 0; font-size: 12px; }
+.upload-dropzone-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .upload-list { border: 1px solid #32435a; border-radius: 10px; background: #1b2430; }
 .upload-list-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid #32435a; font-size: 12px; }
 .upload-list ul { margin: 0; padding: 6px; list-style: none; max-height: 220px; overflow-y: auto; }
@@ -150,6 +151,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .upload-list li button { border: 0; background: transparent; color: #59799e; display: grid; place-items: center; padding: 2px; }
 .upload-list li button:hover:not(:disabled) { color: #fda4af; }
 .upload-submit { align-self: flex-end; }
+.dataset-summary { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid #32435a; border-radius: 10px; background: #1b2430; color: #a8bbd1; font-size: 12px; line-height: 1.5; }
+.dataset-summary p { margin: 0; }
+.dataset-summary strong { color: #eaeef4; }
+.dataset-summary ul { margin: 0; padding-left: 18px; color: #fcd34d; }
+.dataset-summary label { display: flex; align-items: center; gap: 8px; }
+.dataset-summary label input { width: 15px; height: 15px; margin: 0; accent-color: #8b5cf6; }
 .video-step-page { min-height: 100vh; background: #141c26; }
 .video-step { max-width: 900px; margin: 0 auto; padding: 28px; display: flex; flex-direction: column; gap: 16px; }
 .video-step-header { display: flex; align-items: center; justify-content: space-between; }

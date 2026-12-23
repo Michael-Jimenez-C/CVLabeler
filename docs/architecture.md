@@ -14,7 +14,7 @@ cvlabeler/
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
-│       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por clientes externos
+│       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
 │       │   ├── masks.py                # Geometría de máscaras: huecos, área, rasterizado y recorte
@@ -36,6 +36,8 @@ cvlabeler/
 │   │   ├── main.tsx                    # Bootstrap de React
 │   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
 │   │   ├── api.ts                      # Cliente fetch y manejo común de errores
+│   │   ├── dataset.ts                  # Conversión de datasets COCO y YOLO al formato de `labels`
+│   │   ├── zip.ts                      # Lectura de ZIP en el navegador, sin dependencias
 │   │   ├── mask.ts                     # Pintar y borrar máscaras: rasterizado en canvas y extracción de contornos
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
@@ -51,7 +53,7 @@ cvlabeler/
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
-│   │       ├── Upload.tsx              # Subida de imágenes con drag & drop que crea un job nuevo
+│   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración

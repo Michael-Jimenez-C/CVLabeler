@@ -59,6 +59,8 @@ El servidor recibe imágenes etiquetadas solo en su formato normalizado, con las
 
 Se eliminó el máximo de 30 clases por proyecto en toda la aplicación, porque un dataset externo puede traer más y, con el límite, esos proyectos no podrían volver a guardar sus clases. Cuándo revisarla: si hacen falta reintentos idempotentes o etiquetar imágenes ya subidas.
 
+Desde el 2026-12-22 la página «Subir datos» también convierte COCO y YOLO, en el navegador y con el mismo endpoint. Se mantiene así la decisión: el servidor sigue sin interpretar esos formatos ni abrir ZIP ajenos, y el resumen se ve antes de subir nada. No se añadieron dependencias: el ZIP se lee con `DecompressionStream` y del `data.yaml` solo se interpretan `names` y `kpt_shape`.
+
 ## 2026-12-19 — API keys por usuario y workspace, con lista cerrada de operaciones
 
 Las API keys pertenecen a una persona y a un workspace, no al workspace en sí: heredan su rol y dejan de servir si pierde la membresía. Los tres permisos (`read`, `write`, `versions`) se asignan por operación en una lista explícita, de modo que un endpoint nuevo queda cerrado a las keys por defecto. Los borrados y las fusiones quedan fuera de `write` por ser irreversibles. Como el token es aleatorio de 256 bits basta guardar su hash SHA-256, sin scrypt. Cuándo revisarla: si se necesitan keys limitadas a un proyecto, cuentas de servicio o permisos para modelos y borrados.
