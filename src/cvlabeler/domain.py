@@ -6,6 +6,8 @@ class ProjectType(IntEnum):
     CLASSIFICATION = 2
     KEYPOINTS = 3
     IMAGE_CAPTIONING = 4
+    INSTANCE_SEGMENTATION = 5
+    SEMANTIC_SEGMENTATION = 6
 
 
 class JobStatus(IntEnum):
@@ -32,7 +34,11 @@ PROJECT_TYPE_NAMES = {
     ProjectType.CLASSIFICATION: "Classification",
     ProjectType.KEYPOINTS: "Keypoints",
     ProjectType.IMAGE_CAPTIONING: "Image captioning",
+    ProjectType.INSTANCE_SEGMENTATION: "Instance segmentation",
+    ProjectType.SEMANTIC_SEGMENTATION: "Semantic segmentation",
 }
+
+SEGMENTATION_PROJECT_TYPES = frozenset({ProjectType.INSTANCE_SEGMENTATION, ProjectType.SEMANTIC_SEGMENTATION})
 
 JOB_STATUS_NAMES = {
     JobStatus.UNASSIGNED: "unassigned",
@@ -49,7 +55,7 @@ MODEL_METHODS = ("api", "llm", "yolo")
 MODEL_METHOD_PROJECT_TYPES = {
     "api": frozenset(ProjectType),
     "llm": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.IMAGE_CAPTIONING}),
-    "yolo": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION}),
+    "yolo": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION}) | SEGMENTATION_PROJECT_TYPES,
 }
 
 # pending/received: flujo API con token. queued/running: cola del worker (LLM y YOLO).

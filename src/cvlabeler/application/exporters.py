@@ -5,6 +5,7 @@ import tarfile
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable, TypedDict
 
@@ -12,6 +13,7 @@ import albumentations as A
 import numpy as np
 from PIL import Image
 
+from cvlabeler.application.masks import clip_ring, mask_area, mask_polygons, rasterize, single_polygon
 from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project
@@ -27,6 +29,10 @@ class ExportItem:
     resource_prefix: str
     split: str
     data: dict
+
+
+# Los archivos binarios se generan al escribirlos en el stream, para no acumularlos en memoria.
+ExportFiles = dict[str, str | Callable[[], bytes]]
 
 
 class ImageEntry(TypedDict):
@@ -93,7 +99,7 @@ def image_dimensions(data: bytes) -> tuple[int, int]:
     raise ValueError("Formato de imagen no soportado")
 
 
-def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
+def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
     images, annotations = [], []
     next_id = 1
     project_type = ProjectType(project.project_type)
@@ -130,6 +136,13 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                 item["segmentation"] = [flat]
                 item["bbox"] = [min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)]
                 item["area"] = abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
+            elif shape_type == "mask":
+                polygons = mask_polygons(annotation["rings"], width, height)
+                left, top = np.min([polygon.min(axis=0) for polygon in polygons], axis=0).tolist()
+                right, bottom = np.max([polygon.max(axis=0) for polygon in polygons], axis=0).tolist()
+                item["segmentation"] = [polygon.ravel().tolist() for polygon in polygons]
+                item["bbox"] = [left, top, right - left, bottom - top]
+                item["area"] = mask_area(annotation["rings"], width, height)
             else:
                 box_width, box_height = annotation["width"] * width, annotation["height"] * height
                 item["bbox"] = [annotation["x"] * width, annotation["y"] * height, box_width, box_height]
@@ -154,14 +167,14 @@ def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[st
     return files
 
 
-def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict[str, str]:
+def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
     project_type = ProjectType(project.project_type)
-    if project_type not in (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS):
-        raise ValueError("YOLO solo está disponible para bounding boxes, polígonos y keypoints")
+    if project_type not in YOLO_PROJECT_TYPES:
+        raise ValueError("YOLO solo está disponible para bounding boxes, segmentación de instancias y keypoints")
     classes = project.project_metadata.get("classes", [])
     class_indexes = {klass["id"]: index for index, klass in enumerate(classes)}
-    segmented = any(annotation.get("type") == "polygon" for data in data_by_task.values() for annotation in data.get("annotations", []))
-    files = {"data.yaml": json.dumps({
+    segmented = any(annotation.get("type") in ("polygon", "mask") for data in data_by_task.values() for annotation in data.get("annotations", []))
+    files: ExportFiles = {"data.yaml": json.dumps({
         "path": ".",
         "train": "images/train",
         "val": "images/valid",
@@ -179,6 +192,8 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                 values.extend(coordinate for point in annotation["keypoints"] for coordinate in (point["x"], point["y"], 2))
             elif annotation.get("type") == "polygon":
                 values = [coordinate for point in annotation["points"] for coordinate in (point["x"], point["y"])]
+            elif annotation.get("type") == "mask":
+                values = single_polygon(annotation["rings"]).ravel().tolist()
             elif segmented:
                 x, y = annotation["x"], annotation["y"]
                 width, height = annotation["width"], annotation["height"]
@@ -193,15 +208,46 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     return files
 
 
-EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], dict[str, str]]] = {
+def semantic_mask(data: dict, class_values: dict[int, int], width: int, height: int) -> bytes:
+    """PNG de un canal del tamaño de la imagen; si dos anotaciones se solapan manda la última."""
+    pixels = np.zeros((height, width), dtype=np.uint8)
+    for annotation in data.get("annotations", []):
+        rings = annotation["rings"] if annotation["type"] == "mask" else [annotation["points"]]
+        pixels[rasterize(rings, width, height)] = class_values[annotation["class_id"]]
+    output = io.BytesIO()
+    Image.fromarray(pixels).save(output, "PNG")
+    return output.getvalue()
+
+
+def mask_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
+    classes = project.project_metadata.get("classes", [])
+    if len(classes) > 255:
+        raise ValueError("Las máscaras PNG admiten hasta 255 clases")
+    class_values = {klass["id"]: value for value, klass in enumerate(classes, start=1)}
+    legend = [{"value": 0, "name": "background"}, *({"value": class_values[klass["id"]], "class_id": klass["id"], "name": klass["name"], "color": klass["color"]} for klass in classes)]
+    files: ExportFiles = {"classes.json": json.dumps(legend, indent=2, ensure_ascii=False)}
+    for entry in entries:
+        name = str(Path(entry["file_name"]).with_suffix(".png")).replace("images/", "masks/", 1)
+        files[name] = partial(semantic_mask, data_by_task.get(entry["task_id"], {}), class_values, entry["width"], entry["height"])
+    return files
+
+
+EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], ExportFiles]] = {
     "coco": coco_files,
     "raw": raw_files,
     "yolo": yolo_files,
+    "masks": mask_files,
 }
+YOLO_PROJECT_TYPES = (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS, ProjectType.INSTANCE_SEGMENTATION)
 
 
 def available_formats(project_type: int) -> list[str]:
-    return list(EXPORTERS) if project_type in (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS) else ["coco", "raw"]
+    formats = ["coco", "raw"]
+    if project_type in YOLO_PROJECT_TYPES:
+        formats.append("yolo")
+    if project_type == ProjectType.SEMANTIC_SEGMENTATION:
+        formats.append("masks")
+    return formats
 
 
 def is_raw_version(key: str) -> bool:
@@ -273,6 +319,9 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
             annotation_ids.append(index)
         elif shape_type == "polygon":
             points.extend((point["x"] * width, point["y"] * height) for point in annotation["points"])
+        elif shape_type == "mask":
+            # Albumentations sitúa los puntos en centros de píxel y los contornos van por sus bordes: medio píxel de diferencia.
+            points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in annotation["rings"] for point in ring)
     transformed = augmentation_pipeline(steps, width, height, seed)(
         image=np.asarray(image), bboxes=boxes, annotation_ids=annotation_ids, keypoints=points,
     )
@@ -303,6 +352,16 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
                     normalized.append(point)
             if len(normalized) >= 3:
                 output_annotations.append({**annotation, "points": normalized})
+        elif shape_type == "mask":
+            rings = []
+            for ring in annotation["rings"]:
+                transformed_points = transformed["keypoints"][point_offset:point_offset + len(ring)]
+                point_offset += len(ring)
+                clipped = clip_ring([((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed_points])
+                if len(clipped) >= 3:
+                    rings.append([{"x": x, "y": y} for x, y in clipped])
+            if rings:
+                output_annotations.append({**annotation, "rings": rings})
         else:
             output_annotations.append(dict(annotation))
     output = io.BytesIO()
@@ -413,7 +472,7 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
                     finally:
                         body.close()
                 for name, content in files.items():
-                    archive.writestr(name, content.encode())
+                    archive.writestr(name, content() if callable(content) else content.encode())
                     if data := writer.drain():
                         yield data
         else:
@@ -431,7 +490,7 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
                     finally:
                         body.close()
                 for name, content in files.items():
-                    content_bytes = content.encode()
+                    content_bytes = content() if callable(content) else content.encode()
                     info = tarfile.TarInfo(name)
                     info.size = len(content_bytes)
                     info.mtime = 0

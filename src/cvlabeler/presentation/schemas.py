@@ -287,19 +287,34 @@ class PointInput(BaseModel):
     y: float = Field(ge=0, le=1)
 
 
+MAX_MASK_POINTS = 20_000
+
+
 class AnnotationShapeInput(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
-    type: Literal["box", "polygon", "keypoints", "classification"] = "box"
+    type: Literal["box", "polygon", "mask", "keypoints", "classification"] = "box"
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
     width: float | None = Field(default=None, gt=0, le=1)
     height: float | None = Field(default=None, gt=0, le=1)
     points: list[PointInput] | None = Field(default=None, min_length=3, max_length=1000)
+    # Contornos cerrados con relleno par-impar: un contorno dentro de otro es un hueco.
+    rings: list[Annotated[list[PointInput], Field(min_length=3)]] | None = Field(default=None, min_length=1, max_length=500)
     keypoints: list[PointInput] | None = Field(default=None, max_length=50)
 
     @model_validator(mode="after")
     def valid_shape(self):
         dimensions = (self.x, self.y, self.width, self.height)
+        if self.type == "mask":
+            if self.rings is None:
+                raise ValueError("La máscara necesita al menos un contorno")
+            if any(value is not None for value in dimensions) or self.points is not None or self.keypoints is not None:
+                raise ValueError("La máscara solo admite contornos")
+            if sum(len(ring) for ring in self.rings) > MAX_MASK_POINTS:
+                raise ValueError(f"La máscara supera los {MAX_MASK_POINTS} vértices")
+            return self
+        if self.rings is not None:
+            raise ValueError("Solo las máscaras admiten contornos")
         if self.type == "polygon":
             if self.points is None:
                 raise ValueError("El polígono necesita al menos tres vértices")

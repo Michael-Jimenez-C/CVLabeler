@@ -1,6 +1,7 @@
 """Preetiquetado con pesos YOLO (.pt) de Ultralytics, ejecutado por el worker.
 
-Bounding boxes: detección (cajas) o segmentación (polígonos). Clasificación: clase top-1.
+Bounding boxes: detección (cajas) o segmentación (polígonos). Segmentación de instancias y
+semántica: solo pesos de segmentación. Clasificación: clase top-1.
 Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o por nombre igual.
 """
 import hashlib
@@ -14,7 +15,7 @@ from PIL import Image
 
 from cvlabeler.application.llm_prelabel import FatalPredictionError, PredictionError
 from cvlabeler.config import MODEL_CACHE_DIR, YOLO_DEVICE
-from cvlabeler.domain import ProjectType
+from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, SEGMENTATION_PROJECT_TYPES, ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import ModelRecord, Project
 
@@ -99,8 +100,8 @@ class YoloPredictor:
         if YOLO_DEVICE == "none":
             raise FatalPredictionError("YOLO está deshabilitado en este servidor (YOLO_DEVICE=none)")
         project_type = ProjectType(project.project_type)
-        if project_type not in (ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION):
-            raise FatalPredictionError("El método YOLO solo admite proyectos de bounding boxes o clasificación")
+        if project_type not in MODEL_METHOD_PROJECT_TYPES["yolo"]:
+            raise FatalPredictionError("El método YOLO solo admite proyectos de bounding boxes, segmentación o clasificación")
         config = model.config or {}
         if not config.get("weights_key"):
             raise FatalPredictionError("El modelo no tiene pesos .pt cargados")
@@ -114,6 +115,8 @@ class YoloPredictor:
             raise
         except Exception as error:
             raise FatalPredictionError("No se pudieron cargar los pesos: no parecen un modelo YOLO de Ultralytics válido") from error
+        if project_type in SEGMENTATION_PROJECT_TYPES and self.yolo.task != "segment":
+            raise FatalPredictionError("Un proyecto de segmentación necesita un modelo YOLO de segmentación (-seg)")
         self.project_type = project_type
         self.confidence = float(config.get("confidence", 0.25))
         self.device = "0" if YOLO_DEVICE == "cuda" else "cpu"
@@ -164,6 +167,8 @@ class YoloPredictor:
                 if len(points) >= 3:
                     annotations.append({"class_id": class_id, "type": "polygon", "points": points})
                     continue
+            if self.project_type in SEGMENTATION_PROJECT_TYPES:
+                continue
             x1, y1, x2, y2 = (clamp(value) for value in box)
             if x2 - x1 <= 0 or y2 - y1 <= 0:
                 continue

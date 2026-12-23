@@ -17,6 +17,7 @@ cvlabeler/
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
+│       │   ├── masks.py                # Geometría de máscaras: huecos, área, rasterizado y recorte
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
 │       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
 │       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
@@ -35,6 +36,7 @@ cvlabeler/
 │   │   ├── main.tsx                    # Bootstrap de React
 │   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
 │   │   ├── api.ts                      # Cliente fetch y manejo común de errores
+│   │   ├── mask.ts                     # Pintar y borrar máscaras: rasterizado en canvas y extracción de contornos
 │   │   ├── types.ts                    # Tipos compartidos del frontend
 │   │   ├── styles.css                  # Estilos globales y tema visual
 │   │   ├── components/
@@ -54,7 +56,7 @@ cvlabeler/
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
-│   │       ├── Annotator.tsx           # Editores de cajas, polígonos, keypoints, clasificación y captions
+│   │       ├── Annotator.tsx           # Editores de cajas, polígonos, máscaras, keypoints, clasificación y captions
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
 │   │       ├── Account.tsx             # Perfil, contraseña, workspaces y cierre de cuenta
 │   │       ├── RoboflowImport.tsx      # Conexión de API keys de Roboflow e importación de proyectos de sus workspaces

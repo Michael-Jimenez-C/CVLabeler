@@ -101,6 +101,8 @@ def initialize_database() -> None:
                 ProjectType.CLASSIFICATION: "Asigna una clase a la imagen completa",
                 ProjectType.KEYPOINTS: "Localiza objetos y sus puntos clave dentro de una caja",
                 ProjectType.IMAGE_CAPTIONING: "Describe el contenido de la imagen completa",
+                ProjectType.INSTANCE_SEGMENTATION: "Pinta la máscara de cada objeto por separado",
+                ProjectType.SEMANTIC_SEGMENTATION: "Pinta a qué clase pertenece cada píxel, sin separar objetos",
             },
             StatusRecord: {
                 JobStatus.UNASSIGNED: "Sin asignar",
@@ -659,10 +661,12 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
     if any(annotation.class_id not in classes for annotation in data.annotations):
         raise ValueError("La clase no pertenece al proyecto")
     allowed_types = {
-        ProjectType.BOUNDING_BOXES: {"box", "polygon"},
+        ProjectType.BOUNDING_BOXES: {"box", "polygon", "mask"},
         ProjectType.CLASSIFICATION: {"classification"},
         ProjectType.KEYPOINTS: {"keypoints"},
         ProjectType.IMAGE_CAPTIONING: set(),
+        ProjectType.INSTANCE_SEGMENTATION: {"polygon", "mask"},
+        ProjectType.SEMANTIC_SEGMENTATION: {"polygon", "mask"},
     }[project_type]
     if any(annotation.type not in allowed_types for annotation in data.annotations):
         raise ValueError("El tipo de anotación no corresponde al proyecto")

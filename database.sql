@@ -184,11 +184,11 @@ COMMENT ON TABLE workspace_invitations IS 'Invitaciones de un solo uso; solo se 
 COMMENT ON TABLE api_keys IS 'API keys de usuario limitadas a un workspace; solo se guarda el hash SHA-256 y token_hint (primeros caracteres) para reconocerlas.';
 COMMENT ON COLUMN api_keys.capabilities IS 'Lista con read, write y/o versions (cvlabeler.domain.API_KEY_CAPABILITIES); nunca superan el rol del usuario.';
 COMMENT ON COLUMN api_keys.expires_at IS 'NULL si no caduca.';
-COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Image captioning. Valores definidos en cvlabeler.domain.ProjectType.';
+COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Image captioning; 5 = Instance segmentation; 6 = Semantic segmentation. Valores definidos en cvlabeler.domain.ProjectType.';
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
-COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
+COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, máscaras rings (contornos con relleno par-impar), keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
 COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones y splits; en versiones nuevas key apunta al raw/annotations.json canónico en S3, junto a copias de las imágenes.';
 COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';

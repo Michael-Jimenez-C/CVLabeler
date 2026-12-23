@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Combine, Copy, CloudDownload } from "lucide-react";
+import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Brush, Layers, Combine, Copy, CloudDownload } from "lucide-react";
 import { api } from "../api";
 import type { Project, ProjectTypeId, User, Workspace } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
@@ -126,10 +126,12 @@ function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete, onMerge, onC
 }
 
 const PROJECT_TYPES: { id: ProjectTypeId; name: string; description: string; icon: typeof Square }[] = [
-  { id: 1, name: "Bounding boxes", description: "Cajas y polígonos", icon: Square },
+  { id: 1, name: "Bounding boxes", description: "Cajas, polígonos y máscaras", icon: Square },
   { id: 2, name: "Clasificación", description: "Una clase por imagen", icon: Tags },
   { id: 3, name: "Keypoints", description: "Cajas con puntos clave", icon: Crosshair },
   { id: 4, name: "Image captioning", description: "Descripción de la imagen", icon: FileText },
+  { id: 5, name: "Instance segmentation", description: "Una máscara por objeto", icon: Brush },
+  { id: 6, name: "Semantic segmentation", description: "Una clase por píxel", icon: Layers },
 ];
 
 function CreateProject({ onClose, onCreated }: { onClose: () => void; onCreated: (project: Project) => void }) {

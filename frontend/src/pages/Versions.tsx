@@ -210,7 +210,7 @@ function AugmentationPreviewModal({ projectId, step, isNew, onApply, onClose }: 
   </section></div>;
 }
 
-const FORMAT_LABELS: Record<string, string> = { raw: "Raw", coco: "COCO", yolo: "YOLO" };
+const FORMAT_LABELS: Record<string, string> = { raw: "Raw", coco: "COCO", yolo: "YOLO", masks: "Máscaras PNG" };
 
 function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: () => void }) {
   const [mode, setMode] = useState<"download" | "code">("download");
@@ -249,7 +249,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
     {!showCode ? <>
       <span className="eyebrow">v{version.number} · {format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
       {derived && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label><label><span>Contenedor</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (sin compresión)</option><option value="tgz">TAR.GZ</option></select></label></div>}
-      <p>{format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones canónicas en coordenadas normalizadas.</> : format === "coco" ? <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, keypoints, clasificación o captions, según el tipo de proyecto.</> : <>Formato <strong>YOLO</strong>: <code>data.yaml</code> y etiquetas normalizadas por imagen para detección, segmentación o pose.</>}</p>
+      <p>{format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones canónicas en coordenadas normalizadas.</> : format === "coco" ? <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, máscaras, keypoints, clasificación o captions, según el tipo de proyecto.</> : format === "masks" ? <>Formato <strong>Máscaras PNG</strong>: un PNG de un canal por imagen en <code>masks/</code>, donde cada píxel vale 0 (fondo) o el valor de su clase en <code>classes.json</code>.</> : <>Formato <strong>YOLO</strong>: <code>data.yaml</code> y etiquetas normalizadas por imagen para detección, segmentación o pose.</>}</p>
       <div className="download-options">
         <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
         <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>

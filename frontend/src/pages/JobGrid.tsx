@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload, X } from "lucide-react";
 import { api } from "../api";
 import type { Annotation, JobDetail, JobStatus, LabelClass, PrelabelResponse } from "../types";
+import { ringsPath } from "../mask";
 import { JOB_TRANSITIONS, skeletonFor } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
@@ -15,6 +16,7 @@ const PAGE_SIZE = 100;
 function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]; classes: LabelClass[] }) {
   return <svg viewBox="0 0 1 1" preserveAspectRatio="none">{annotations.filter((annotation) => annotation.type !== "classification").map((annotation) => annotation.type === "polygon"
     ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} />
+    : annotation.type === "mask" ? <path key={annotation.id} d={ringsPath(annotation.rings)} style={{ fill: classes.find((item) => item.id === annotation.class_id)?.color }} />
     : <g key={annotation.id}><rect x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />{annotation.type === "keypoints" && <>{skeletonFor(classes.find((item) => item.id === annotation.class_id) || { id: annotation.class_id, name: "", color: "" }).map(([from, to]) => {
       const start = annotation.keypoints[from - 1];
       const end = annotation.keypoints[to - 1];

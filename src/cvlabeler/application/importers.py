@@ -119,7 +119,7 @@ def project_summary(entry: dict, workspace: str | None = None) -> dict:
         mapping = None
         reason = "La clasificación multietiqueta no tiene equivalente en CVLabeler"
     elif mapping is None:
-        reason = f"Los proyectos de tipo «{roboflow_type or 'desconocido'}» no tienen equivalente en CVLabeler"
+        reason = f"Los proyectos de tipo «{roboflow_type or 'desconocido'}» no se pueden importar en CVLabeler"
     classes = entry.get("classes")
     return {
         "id": slug,

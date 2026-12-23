@@ -57,7 +57,7 @@ Authorization: Bearer {API key, si se configuró}
   "token": "token temporal",
   "expires_at": "2026-01-01T12:00:00+00:00",
   "results_url": "https://cvlabeler/api/prelabel/{request_id}/results",
-  "accepted_labels": { "annotation_types": ["box", "polygon"], "caption": false, "coordinates": "normalized_0_1" },
+  "accepted_labels": { "annotation_types": ["box", "polygon", "mask"], "caption": false, "coordinates": "normalized_0_1" },
   "project": { "id": 1, "project_type": "Bounding boxes", "project_type_id": 1, "classes": [{ "id": 0, "name": "car" }] },
   "tasks": [{ "task_id": "uuid", "name": "img.jpg", "image_url": "https://cvlabeler/api/prelabel/{request_id}/tasks/{task_id}/image" }]
 }`;

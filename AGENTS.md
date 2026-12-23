@@ -52,7 +52,7 @@ No cargues toda la documentación por defecto: lee solo el archivo relevante par
 
 ## 3. Estado del producto
 
-CVLabeler es una aplicación self-hosted para etiquetar imágenes con bounding boxes, polígonos, clasificación, keypoints e image captioning: autenticación con usuario y contraseña, proyectos y clases, labeling jobs repartidos entre miembros del workspace, editor de anotaciones y flujo de revisión hasta dataset versionado/exportado (COCO).
+CVLabeler es una aplicación self-hosted para etiquetar imágenes con bounding boxes, polígonos, máscaras de segmentación (de instancias y semántica), clasificación, keypoints e image captioning: autenticación con usuario y contraseña, proyectos y clases, labeling jobs repartidos entre miembros del workspace, editor de anotaciones y flujo de revisión hasta dataset versionado/exportado (COCO).
 
 La interfaz es una SPA en React servida por Vite durante desarrollo y por FastAPI después de compilarla. El backend usa FastAPI, SQLAlchemy y almacenamiento compatible con S3. La base de datos es PostgreSQL; Compose la incluye junto a SILO como servicio S3 local.
 

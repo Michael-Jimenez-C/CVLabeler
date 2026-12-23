@@ -42,10 +42,12 @@ LLM_PRESETS = {
 }
 
 ACCEPTED_LABELS = {
-    ProjectType.BOUNDING_BOXES: {"annotation_types": ["box", "polygon"], "caption": False},
+    ProjectType.BOUNDING_BOXES: {"annotation_types": ["box", "polygon", "mask"], "caption": False},
     ProjectType.CLASSIFICATION: {"annotation_types": ["classification"], "caption": False},
     ProjectType.KEYPOINTS: {"annotation_types": ["keypoints"], "caption": False},
     ProjectType.IMAGE_CAPTIONING: {"annotation_types": [], "caption": True},
+    ProjectType.INSTANCE_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False},
+    ProjectType.SEMANTIC_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False},
 }
 
 

@@ -86,6 +86,12 @@ export interface PolygonAnnotation extends AnnotationBase {
   points: Point[];
 }
 
+/** Contornos cerrados con relleno par-impar: un contorno dentro de otro es un hueco. */
+export interface MaskAnnotation extends AnnotationBase {
+  type: "mask";
+  rings: Point[][];
+}
+
 export interface KeypointAnnotation extends Omit<BoxAnnotation, "type"> {
   type: "keypoints";
   keypoints: Point[];
@@ -95,9 +101,9 @@ export interface ClassificationAnnotation extends AnnotationBase {
   type: "classification";
 }
 
-export type Annotation = BoxAnnotation | PolygonAnnotation | KeypointAnnotation | ClassificationAnnotation;
+export type Annotation = BoxAnnotation | PolygonAnnotation | MaskAnnotation | KeypointAnnotation | ClassificationAnnotation;
 
-export type ProjectTypeId = 1 | 2 | 3 | 4;
+export type ProjectTypeId = 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface Project {
   id: number;
