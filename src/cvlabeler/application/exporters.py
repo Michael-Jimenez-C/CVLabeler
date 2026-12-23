@@ -311,16 +311,17 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
     with Image.open(io.BytesIO(data)) as source:
         image = source.convert("RGB")
     width, height = image.size
+    # Albumentations sitúa los puntos en centros de píxel; las cajas, máscaras y keypoints van por sus bordes: medio píxel de diferencia.
     boxes, annotation_ids, points = [], [], []
     for index, annotation in enumerate(annotations.get("annotations", [])):
         shape_type = annotation.get("type", "box")
         if shape_type in ("box", "keypoints"):
             boxes.append([annotation["x"] * width, annotation["y"] * height, (annotation["x"] + annotation["width"]) * width, (annotation["y"] + annotation["height"]) * height])
             annotation_ids.append(index)
+            points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for point in annotation.get("keypoints", []))
         elif shape_type == "polygon":
             points.extend((point["x"] * width, point["y"] * height) for point in annotation["points"])
         elif shape_type == "mask":
-            # Albumentations sitúa los puntos en centros de píxel y los contornos van por sus bordes: medio píxel de diferencia.
             points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in annotation["rings"] for point in ring)
     transformed = augmentation_pipeline(steps, width, height, seed)(
         image=np.asarray(image), bboxes=boxes, annotation_ids=annotation_ids, keypoints=points,
@@ -331,16 +332,18 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
     for index, annotation in enumerate(annotations.get("annotations", [])):
         shape_type = annotation.get("type", "box")
         if shape_type in ("box", "keypoints"):
+            keypoint_count = len(annotation.get("keypoints", []))
+            transformed_points = [((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed["keypoints"][point_offset:point_offset + keypoint_count]]
+            point_offset += keypoint_count
             if index not in transformed_boxes:
                 continue
             box = transformed_boxes[index]
             item = {**annotation, "x": box[0] / width, "y": box[1] / height, "width": (box[2] - box[0]) / width, "height": (box[3] - box[1]) / height}
             if shape_type == "keypoints":
-                transformed_points = transformed["keypoints"][point_offset:point_offset + len(annotation["keypoints"])]
-                point_offset += len(annotation["keypoints"])
-                if not all(0 <= x < width and 0 <= y < height for x, y in transformed_points):
+                # La plantilla debe quedar completa: si un punto sale de la imagen se descarta el objeto.
+                if not all(-1e-4 <= value <= 1 + 1e-4 for point in transformed_points for value in point):
                     continue
-                item["keypoints"] = [{"x": x / width, "y": y / height} for x, y in transformed_points]
+                item["keypoints"] = [{"x": min(max(x, 0.0), 1.0), "y": min(max(y, 0.0), 1.0)} for x, y in transformed_points]
             output_annotations.append(item)
         elif shape_type == "polygon":
             transformed_points = transformed["keypoints"][point_offset:point_offset + len(annotation["points"])]

@@ -30,6 +30,7 @@ from cvlabeler.application.importers import (
     ParsedDataset,
     ParsedImage,
     Progress,
+    box_polygon,
     class_index,
     fit,
     import_images,
@@ -387,7 +388,11 @@ def build_dataset(
                 if converted is None:
                     dataset.dropped_annotations += 1
                     continue
-                annotations.append({"class_index": index, **converted[0]})
+                values = converted[0]
+                if project_type == ProjectType.INSTANCE_SEGMENTATION and values["type"] == "box":
+                    dataset.rectangles += 1
+                    values = box_polygon(values)
+                annotations.append({"class_index": index, **values})
                 dataset.unlabeled_keypoints += converted[1]
                 if converted[1]:
                     guessed[str(detail.get("name") or image_id)] = None

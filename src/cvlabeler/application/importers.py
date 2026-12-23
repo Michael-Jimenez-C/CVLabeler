@@ -292,6 +292,7 @@ class ParsedDataset:
     classes: list[dict] = field(default_factory=list)
     images: list[ParsedImage] = field(default_factory=list)
     unlabeled_keypoints: int = 0
+    rectangles: int = 0
     dropped_annotations: int = 0
     missing_files: int = 0
     notes: list[str] = field(default_factory=list)
@@ -343,6 +344,12 @@ def coco_box(annotation: dict, width: float, height: float) -> tuple[float, floa
     except (TypeError, ValueError):
         return None
     return (x, y, w, h) if w > 0 and h > 0 else None
+
+
+def box_polygon(box: dict) -> dict:
+    """Los proyectos de segmentación no admiten cajas: la convierte en un polígono rectangular."""
+    left, top, right, bottom = box["x"], box["y"], min(box["x"] + box["width"], 1.0), min(box["y"] + box["height"], 1.0)
+    return {"type": "polygon", "points": [{"x": x, "y": y} for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))]}
 
 
 def coco_polygons(annotation: dict, width: float, height: float) -> list[list[dict]]:
@@ -438,6 +445,10 @@ def parse_coco(archive: ZipFile, project_type: ProjectType, use_polygons: bool) 
                 box = coco_box(item, width, height)
                 if use_polygons:
                     polygons = coco_polygons(item, width, height)
+                    if len(polygons) > 1 and project_type == ProjectType.INSTANCE_SEGMENTATION:
+                        # Las partes de un mismo objeto quedan en una sola máscara.
+                        converted.append({"class_index": index, "type": "mask", "rings": polygons})
+                        continue
                     if polygons:
                         converted.extend({"class_index": index, "type": "polygon", "points": points} for points in polygons)
                         continue
@@ -450,6 +461,9 @@ def parse_coco(archive: ZipFile, project_type: ProjectType, use_polygons: bool) 
                     points, unlabeled = coco_keypoints(item, box, width, height, len(dataset.classes[index]["keypoints"]))
                     dataset.unlabeled_keypoints += unlabeled
                     shape = {**shape, "type": "keypoints", "keypoints": points}
+                elif project_type == ProjectType.INSTANCE_SEGMENTATION:
+                    dataset.rectangles += 1
+                    shape = {"class_index": index, **box_polygon(shape)}
                 converted.append(shape)
             dataset.images.append(ParsedImage(member, posixpath.basename(member), split, converted))
     return dataset
@@ -596,6 +610,8 @@ def summary_message(dataset: ParsedDataset, skipped: int, dropped: int) -> str |
         notes.append(f"{dropped} anotaciones no válidas se descartaron")
     if dataset.unlabeled_keypoints:
         notes.append(f"{dataset.unlabeled_keypoints} keypoints que Roboflow no entregó quedaron en el centro de su caja")
+    if dataset.rectangles:
+        notes.append(f"{dataset.rectangles} anotaciones sin polígono quedaron como rectángulos")
     return "; ".join(notes + dataset.notes) or None
 
 

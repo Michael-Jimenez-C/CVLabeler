@@ -74,7 +74,7 @@ IMPORT_STATUSES = ("queued", "running", "completed", "failed")
 # Tipo de proyecto de Roboflow -> (tipo de CVLabeler, formato de export que se descarga).
 ROBOFLOW_PROJECT_TYPES = {
     "object-detection": (ProjectType.BOUNDING_BOXES, "coco"),
-    "instance-segmentation": (ProjectType.BOUNDING_BOXES, "coco-segmentation"),
+    "instance-segmentation": (ProjectType.INSTANCE_SEGMENTATION, "coco-segmentation"),
     "classification": (ProjectType.CLASSIFICATION, "folder"),
     "keypoint-detection": (ProjectType.KEYPOINTS, "coco"),
 }
