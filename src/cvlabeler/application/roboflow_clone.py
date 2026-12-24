@@ -7,6 +7,7 @@ porque la plantilla de keypoints solo se conoce al haber visto las de cada clase
 La API de imágenes omite algunos keypoints que sí están etiquetados, y no informa de sus nombres ni del
 esqueleto. Los exports COCO de las versiones sí los traen: se usan para completar lo que falte.
 """
+
 import json
 import logging
 import posixpath
@@ -93,6 +94,7 @@ class Source:
 
 # --- Lectura del tablero ------------------------------------------------------------------------
 
+
 def board_items(source: Source, collection: str) -> list[dict]:
     try:
         return source.call(roboflow.list_items, collection)
@@ -139,6 +141,7 @@ def read_board(source: Source) -> tuple[dict[str, Placement], int]:
 
 # --- Anotaciones --------------------------------------------------------------------------------
 
+
 def detail_shapes(detail: dict) -> tuple[list[dict], float, float]:
     annotation = detail.get("annotation")
     if not isinstance(annotation, dict):
@@ -176,7 +179,7 @@ def convert_shape(shape: dict, width: float, height: float, template: list[str] 
     try:
         points = shape.get("points")
         if template is None and isinstance(points, list) and len(points) >= 3 and shape.get("type") in (None, "polygon"):
-            points = points[::-(-len(points) // MAX_POLYGON_POINTS)]
+            points = points[:: -(-len(points) // MAX_POLYGON_POINTS)]
             return {"type": "polygon", "points": [{"x": clamp(float(x) / width), "y": clamp(float(y) / height)} for x, y in points]}, 0
         box_width, box_height = float(shape["width"]), float(shape["height"])
         left, top = float(shape["x"]) - box_width / 2, float(shape["y"]) - box_height / 2
@@ -206,6 +209,7 @@ def convert_shape(shape: dict, width: float, height: float, template: list[str] 
 
 # --- Keypoints que la API omite -----------------------------------------------------------------
 
+
 @dataclass
 class ExportedShape:
     box: tuple[float, float, float, float]
@@ -233,10 +237,12 @@ def read_keypoint_export(link: str) -> tuple[dict[str, dict], dict[tuple[str, st
                 width, height = float(image["width"]), float(image["height"])
                 x, y, w, h = (float(value) for value in item["bbox"])
                 values = item.get("keypoints") or []
-                shapes[str(name), class_key(category["name"])].append(ExportedShape(
-                    (x / width, y / height, w / width, h / height),
-                    [(float(values[i]) / width, float(values[i + 1]) / height) if values[i + 2] > 0 else None for i in range(0, len(values) - 2, 3)],
-                ))
+                shapes[str(name), class_key(category["name"])].append(
+                    ExportedShape(
+                        (x / width, y / height, w / width, h / height),
+                        [(float(values[i]) / width, float(values[i + 1]) / height) if values[i + 2] > 0 else None for i in range(0, len(values) - 2, 3)],
+                    )
+                )
     return templates, shapes
 
 
@@ -260,8 +266,11 @@ def fill_keypoints(shape: dict, width: float, height: float, count: int, candida
         if len(points) != count or any(points[index] is None for index in missing) or not all(map(close, box, candidate.box)):
             continue
         if all(
-            key.isdecimal() and int(key) < count and points[int(key)] is not None
-            and close(float(point["x"]) / width, points[int(key)][0]) and close(float(point["y"]) / height, points[int(key)][1])
+            key.isdecimal()
+            and int(key) < count
+            and points[int(key)] is not None
+            and close(float(point["x"]) / width, points[int(key)][0])
+            and close(float(point["y"]) / height, points[int(key)][1])
             for key, point in known.items()
         ):
             shape["keypoints"] = [
@@ -397,9 +406,16 @@ def build_dataset(
             done = bool(annotations) or (detail.get("isNull") is True and not shapes)
             unreadable += detail.get("validAnnotation") is False
         split = detail.get("split")
-        dataset.images.append(ParsedImage(
-            image_id, str(detail.get("name") or image_id).split("/")[-1], split if split in SPLITS else None, annotations, done, placements[image_id],
-        ))
+        dataset.images.append(
+            ParsedImage(
+                image_id,
+                str(detail.get("name") or image_id).split("/")[-1],
+                split if split in SPLITS else None,
+                annotations,
+                done,
+                placements[image_id],
+            )
+        )
     if unreadable:
         dataset.notes.append(f"{unreadable} imágenes tienen en Roboflow una anotación ilegible y quedaron sin etiquetar")
     if guessed:
@@ -433,7 +449,7 @@ def read_project(db: Session, job_id: str, source: Source, project_type: Project
     details: list[tuple[str, dict]] = []
     with ThreadPoolExecutor(REQUEST_WORKERS) as pool:
         for start in range(0, len(ids), READ_CHUNK):
-            chunk = ids[start:start + READ_CHUNK]
+            chunk = ids[start : start + READ_CHUNK]
             details.extend((image_id, detail) for image_id, detail in zip(chunk, pool.map(read, chunk), strict=True) if detail is not None)
             job = db.get(ImportJob, job_id)
             job.total = len(ids)
@@ -454,6 +470,7 @@ def read_project(db: Session, job_id: str, source: Source, project_type: Project
 
 
 # --- Escritura ----------------------------------------------------------------------------------
+
 
 def load_image(source: Source, image_id: str) -> tuple[bytes, str] | None:
     """Imagen original; si su enlace no es accesible usa el firmado, que caduca a los 15 minutos y por eso se pide aquí."""
@@ -480,15 +497,19 @@ def load_image(source: Source, image_id: str) -> tuple[bytes, str] | None:
 def remote_contents(source: Source, dataset: ParsedDataset) -> Iterator[tuple[ParsedImage, tuple[bytes, str] | None]]:
     with ThreadPoolExecutor(REQUEST_WORKERS) as pool:
         for start in range(0, len(dataset.images), DOWNLOAD_CHUNK):
-            chunk = dataset.images[start:start + DOWNLOAD_CHUNK]
+            chunk = dataset.images[start : start + DOWNLOAD_CHUNK]
             yield from zip(chunk, pool.map(lambda image: load_image(source, image.member), chunk), strict=True)
 
 
 def import_clone(db: Session, job: ImportJob, source: Source, dataset: ParsedDataset) -> None:
     project, mapping = prepare_target(db, job, dataset)
-    members = dict(db.execute(
-        select(func.lower(User.email), User.id).join(UserWorkspace, UserWorkspace.user_id == User.id).where(UserWorkspace.workspace_id == job.workspace_id)
-    ).tuples().all())
+    members = dict(
+        db.execute(
+            select(func.lower(User.email), User.id).join(UserWorkspace, UserWorkspace.user_id == User.id).where(UserWorkspace.workspace_id == job.workspace_id)
+        )
+        .tuples()
+        .all()
+    )
     created_by = job.created_by
     created: dict[tuple[str, JobStatus, bool], LabelingJob] = {}
 
@@ -501,7 +522,7 @@ def import_clone(db: Session, job: ImportJob, source: Source, dataset: ParsedDat
             suffix = " · sin etiquetar" if pending else ""
             status = JobStatus.IN_PROGRESS if pending else placement.status
             created[key] = LabelingJob(
-                tag=placement.tag[:100 - len(suffix)] + suffix,
+                tag=placement.tag[: 100 - len(suffix)] + suffix,
                 project_id=project.id,
                 status=int(status),
                 assigned_id=None if status == JobStatus.UNASSIGNED else members.get(placement.labeler, created_by),

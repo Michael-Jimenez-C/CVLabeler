@@ -10,7 +10,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 
 from cvlabeler.config import DATABASE_URL
 
-
 # UUID nativo en PostgreSQL; en Python y en la API los identificadores siguen siendo strings.
 UuidText = Uuid(as_uuid=False)
 

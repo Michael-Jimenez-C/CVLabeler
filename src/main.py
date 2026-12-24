@@ -3,16 +3,15 @@ from asyncio import to_thread
 from contextlib import asynccontextmanager
 
 import uvicorn
+from cvlabeler.application.service import initialize_database
+from cvlabeler.application.worker import run_worker
+from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, SECURE_COOKIES, SESSION_SECRET
+from cvlabeler.presentation.api import router
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
-
-from cvlabeler.application.service import initialize_database
-from cvlabeler.application.worker import run_worker
-from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, SECURE_COOKIES, SESSION_SECRET
-from cvlabeler.presentation.api import router
 
 
 @asynccontextmanager

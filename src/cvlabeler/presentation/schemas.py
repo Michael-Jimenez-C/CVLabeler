@@ -1,6 +1,6 @@
+import re
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
-import re
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
@@ -225,9 +225,16 @@ class GrayscaleAugmentationInput(BaseModel):
 
 
 AugmentationInput = Annotated[
-    CropAugmentationInput | RotationAugmentationInput | ShearAugmentationInput | HueAugmentationInput
-    | HorizontalFlipAugmentationInput | VerticalFlipAugmentationInput | BrightnessContrastAugmentationInput
-    | BlurAugmentationInput | NoiseAugmentationInput | GrayscaleAugmentationInput,
+    CropAugmentationInput
+    | RotationAugmentationInput
+    | ShearAugmentationInput
+    | HueAugmentationInput
+    | HorizontalFlipAugmentationInput
+    | VerticalFlipAugmentationInput
+    | BrightnessContrastAugmentationInput
+    | BlurAugmentationInput
+    | NoiseAugmentationInput
+    | GrayscaleAugmentationInput,
     Field(discriminator="type"),
 ]
 
@@ -415,6 +422,7 @@ class ApiModelConfig(BaseModel):
     @classmethod
     def small_body(cls, value: dict) -> dict:
         import json
+
         if len(json.dumps(value)) > 16384:
             raise ValueError("El body JSON personalizado no puede superar 16 KB")
         return value

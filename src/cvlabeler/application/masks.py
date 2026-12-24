@@ -3,6 +3,7 @@
 Una máscara es una lista de contornos cerrados (`rings`) en coordenadas normalizadas con relleno
 par-impar: un contorno dentro de otro es un hueco, y puede haber varias partes separadas.
 """
+
 import numpy as np
 
 Rings = list[list[dict]]
@@ -57,13 +58,13 @@ def splice(base: np.ndarray, ring: np.ndarray) -> np.ndarray:
     """Une `ring` a `base` con un puente de ida y vuelta entre sus vértices más próximos; el puente no tiene área."""
     best = (np.inf, 0, 0)
     for start in range(0, len(ring), 256):
-        distances = ((base[:, None, :] - ring[None, start:start + 256, :]) ** 2).sum(axis=2)
+        distances = ((base[:, None, :] - ring[None, start : start + 256, :]) ** 2).sum(axis=2)
         flat = int(distances.argmin())
         row, column = divmod(flat, distances.shape[1])
         if distances[row, column] < best[0]:
             best = (distances[row, column], row, start + column)
     _, at, to = best
-    return np.concatenate([base[:at + 1], ring[to:], ring[:to + 1], base[at:]])
+    return np.concatenate([base[: at + 1], ring[to:], ring[: to + 1], base[at:]])
 
 
 def mask_polygons(rings: Rings, width: float = 1, height: float = 1) -> list[np.ndarray]:

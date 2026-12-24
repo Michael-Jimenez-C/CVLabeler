@@ -118,7 +118,17 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
             resource = Resource(name=PurePosixPath(image.file_name).name[:255], workspace_id=locked.workspace_id, prefix=key, type=int(ResourceType.IMAGE))
             db.add(resource)
             db.flush()
-            db.add(Task(id=str(uuid4()), resource_id=resource.id, labeling_job_id=job.id, project_id=locked.id, data=task_data, done=image_done(image), split=image.split))
+            db.add(
+                Task(
+                    id=str(uuid4()),
+                    resource_id=resource.id,
+                    labeling_job_id=job.id,
+                    project_id=locked.id,
+                    data=task_data,
+                    done=image_done(image),
+                    split=image.split,
+                )
+            )
         added = [item["name"] for item in classes if item["id"] not in previous]
         if added:
             locked.project_metadata = {**locked.project_metadata, "classes": classes}

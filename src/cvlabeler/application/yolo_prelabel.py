@@ -4,6 +4,7 @@ Bounding boxes: detección (cajas) o segmentación (polígonos). Segmentación d
 semántica: solo pesos de segmentación. Clasificación: clase top-1.
 Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o por nombre igual.
 """
+
 import hashlib
 import pickle
 import zipfile
@@ -122,10 +123,7 @@ class YoloPredictor:
         self.device = "0" if YOLO_DEVICE == "cuda" else "cpu"
         by_name = {item["name"].strip().lower(): item["id"] for item in project.project_metadata.get("classes", [])}
         class_map = config.get("class_map", {})
-        self.classes = {
-            index: class_map.get(name, by_name.get(str(name).strip().lower()))
-            for index, name in self.yolo.names.items()
-        }
+        self.classes = {index: class_map.get(name, by_name.get(str(name).strip().lower())) for index, name in self.yolo.names.items()}
         if not any(class_id is not None for class_id in self.classes.values()):
             raise FatalPredictionError("Ninguna clase del modelo coincide con las del proyecto; configura el mapeo de clases")
 

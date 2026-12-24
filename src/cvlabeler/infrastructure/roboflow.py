@@ -4,6 +4,7 @@ La API key va en la cabecera `Authorization: Bearer`, la vía que la documentaci
 al parámetro `api_key` heredado, para que no quede en URLs ni logs. Cada key pertenece a un único
 workspace de Roboflow; `GET /` devuelve cuál es.
 """
+
 import io
 import json
 import re
@@ -183,7 +184,7 @@ class RemoteFile(io.RawIOBase):
         if self.position >= self.size or not len(buffer):
             return 0
         data = self.fetch(self.position, min(self.size, self.position + len(buffer)) - 1)
-        buffer[:len(data)] = data
+        buffer[: len(data)] = data
         self.position += len(data)
         return len(data)
 
@@ -221,4 +222,3 @@ def download(link: str, destination, max_bytes: int, on_chunk=None) -> int:
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         raise RoboflowError("Se interrumpió la descarga del export de Roboflow") from error
     return written
-

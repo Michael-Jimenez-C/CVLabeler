@@ -44,7 +44,16 @@ from cvlabeler.infrastructure.database import (
     engine,
     run_migrations,
 )
-from cvlabeler.presentation.schemas import AnnotationsInput, AugmentationPreviewInput, ClassesUpdateInput, LabelCopyInput, ProjectInput, RegisterInput, SplitProportionsInput, VersionInput
+from cvlabeler.presentation.schemas import (
+    AnnotationsInput,
+    AugmentationPreviewInput,
+    ClassesUpdateInput,
+    LabelCopyInput,
+    ProjectInput,
+    RegisterInput,
+    SplitProportionsInput,
+    VersionInput,
+)
 from cvlabeler.security import hash_password, hash_token
 
 CLASS_COLORS = ["#a78bfa", "#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#f97316"]
@@ -59,10 +68,10 @@ logger = logging.getLogger(__name__)
 def is_lossless_webp(data: bytes) -> bool:
     offset = 12
     while offset + 8 <= len(data):
-        chunk = data[offset:offset + 4]
+        chunk = data[offset : offset + 4]
         if chunk in (b"VP8 ", b"VP8L"):
             return chunk == b"VP8L"
-        size = int.from_bytes(data[offset + 4:offset + 8], "little")
+        size = int.from_bytes(data[offset + 4 : offset + 8], "little")
         offset += 8 + size + size % 2
     return False
 
@@ -182,11 +191,7 @@ def initialize_database() -> None:
 
 
 def get_valid_invitation(db: Session, token: str) -> WorkspaceInvitation:
-    invitation = db.scalar(
-        select(WorkspaceInvitation)
-        .where(WorkspaceInvitation.token_hash == hash_token(token))
-        .with_for_update()
-    )
+    invitation = db.scalar(select(WorkspaceInvitation).where(WorkspaceInvitation.token_hash == hash_token(token)).with_for_update())
     if not invitation or invitation.expires_at <= datetime.now(timezone.utc):
         raise ValueError("La invitación no es válida o ha caducado")
     return invitation
@@ -256,7 +261,9 @@ def close_account(db: Session, user: User) -> list[str]:
     personal_workspace_ids = []
     for membership in memberships:
         members = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == membership.workspace_id))
-        admins = db.scalar(select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == membership.workspace_id, UserWorkspace.role == "admin"))
+        admins = db.scalar(
+            select(func.count()).select_from(UserWorkspace).where(UserWorkspace.workspace_id == membership.workspace_id, UserWorkspace.role == "admin")
+        )
         if members == 1:
             personal_workspace_ids.append(membership.workspace_id)
         elif membership.role == "admin" and admins == 1:
@@ -300,8 +307,17 @@ def normalize_skeleton(values: list[list[int]] | None, keypoint_count: int) -> l
 
 
 def normalize_skeleton_positions(values: list[list[float]] | None, keypoint_count: int) -> list[list[float]]:
-    positions = values if values is not None else [[50 + 40 * cos(index * 2 * pi / keypoint_count - pi / 2), 50 + 40 * sin(index * 2 * pi / keypoint_count - pi / 2)] for index in range(keypoint_count)]
-    if len(positions) != keypoint_count or any(len(position) != 2 or any(coordinate < 0 or coordinate > 100 for coordinate in position) for position in positions):
+    positions = (
+        values
+        if values is not None
+        else [
+            [50 + 40 * cos(index * 2 * pi / keypoint_count - pi / 2), 50 + 40 * sin(index * 2 * pi / keypoint_count - pi / 2)]
+            for index in range(keypoint_count)
+        ]
+    )
+    if len(positions) != keypoint_count or any(
+        len(position) != 2 or any(coordinate < 0 or coordinate > 100 for coordinate in position) for position in positions
+    ):
         raise ValueError("Cada keypoint necesita una posición x/y entre 0 y 100")
     return positions
 
@@ -318,16 +334,20 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
     if not db.get(UserWorkspace, (workspace_id, user.id)):
         raise ValueError("El usuario no pertenece a ese workspace")
     captioning = data.project_type == ProjectType.IMAGE_CAPTIONING
-    classes = [] if captioning else [
-        {
-            "id": index,
-            "name": name.strip(),
-            "color": CLASS_COLORS[index % len(CLASS_COLORS)],
-            **({"keypoints": normalize_keypoints(data.keypoints or DEFAULT_KEYPOINTS)} if data.project_type == ProjectType.KEYPOINTS else {}),
-        }
-        for index, name in enumerate(data.classes)
-        if name.strip()
-    ]
+    classes = (
+        []
+        if captioning
+        else [
+            {
+                "id": index,
+                "name": name.strip(),
+                "color": CLASS_COLORS[index % len(CLASS_COLORS)],
+                **({"keypoints": normalize_keypoints(data.keypoints or DEFAULT_KEYPOINTS)} if data.project_type == ProjectType.KEYPOINTS else {}),
+            }
+            for index, name in enumerate(data.classes)
+            if name.strip()
+        ]
+    )
     if not captioning and not classes:
         raise ValueError("Agrega al menos una clase")
     project = Project(
@@ -378,20 +398,42 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
             colors = item.keypoint_colors
             if colors is None and len(current.get("keypoint_colors") or []) == len(normalized_keypoints):
                 colors = current["keypoint_colors"]
-            classes.append({
-                **current,
-                "name": name,
-                "color": item.color or current["color"],
-                **({"keypoints": normalized_keypoints, "skeleton": normalize_skeleton(skeleton, len(normalized_keypoints)), "skeleton_positions": normalize_skeleton_positions(positions, len(normalized_keypoints)), "keypoint_colors": normalize_keypoint_colors(colors, len(normalized_keypoints))} if project_type == ProjectType.KEYPOINTS else {}),
-            })
+            classes.append(
+                {
+                    **current,
+                    "name": name,
+                    "color": item.color or current["color"],
+                    **(
+                        {
+                            "keypoints": normalized_keypoints,
+                            "skeleton": normalize_skeleton(skeleton, len(normalized_keypoints)),
+                            "skeleton_positions": normalize_skeleton_positions(positions, len(normalized_keypoints)),
+                            "keypoint_colors": normalize_keypoint_colors(colors, len(normalized_keypoints)),
+                        }
+                        if project_type == ProjectType.KEYPOINTS
+                        else {}
+                    ),
+                }
+            )
         else:
             keypoints = normalize_keypoints(item.keypoints or DEFAULT_KEYPOINTS) if project_type == ProjectType.KEYPOINTS else None
-            classes.append({
-                "id": next_id,
-                "name": name,
-                "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)],
-                **({"keypoints": keypoints, "skeleton": normalize_skeleton(item.skeleton, len(keypoints)), "skeleton_positions": normalize_skeleton_positions(item.skeleton_positions, len(keypoints)), "keypoint_colors": normalize_keypoint_colors(item.keypoint_colors, len(keypoints))} if keypoints else {}),
-            })
+            classes.append(
+                {
+                    "id": next_id,
+                    "name": name,
+                    "color": item.color or CLASS_COLORS[next_id % len(CLASS_COLORS)],
+                    **(
+                        {
+                            "keypoints": keypoints,
+                            "skeleton": normalize_skeleton(item.skeleton, len(keypoints)),
+                            "skeleton_positions": normalize_skeleton_positions(item.skeleton_positions, len(keypoints)),
+                            "keypoint_colors": normalize_keypoint_colors(item.keypoint_colors, len(keypoints)),
+                        }
+                        if keypoints
+                        else {}
+                    ),
+                }
+            )
             next_id += 1
     if not classes:
         raise ValueError("Agrega al menos una clase")
@@ -410,7 +452,8 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
         changed = [
             existing[class_id]["name"]
             for class_id in retained
-            if used.get(class_id) and existing[class_id].get("keypoints", []) != updated_by_id[class_id]["keypoints"]
+            if used.get(class_id)
+            and existing[class_id].get("keypoints", []) != updated_by_id[class_id]["keypoints"]
             and len(existing[class_id].get("keypoints", [])) != len(updated_by_id[class_id]["keypoints"])
         ]
         if changed:
@@ -466,7 +509,9 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
     if any(source.project_type != target.project_type for source in sources):
         raise ValueError("Solo se pueden fusionar proyectos del mismo tipo")
     source_ids = [source.id for source in sources]
-    if db.scalar(select(func.count(PredictionRequest.id)).where(PredictionRequest.project_id.in_(source_ids), PredictionRequest.status.in_(ACTIVE_REQUEST_STATUSES))):
+    if db.scalar(
+        select(func.count(PredictionRequest.id)).where(PredictionRequest.project_id.in_(source_ids), PredictionRequest.status.in_(ACTIVE_REQUEST_STATUSES))
+    ):
         raise ValueError("Espera a que terminen los preetiquetados en curso de los proyectos a fusionar")
     project_type = ProjectType(target.project_type)
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
@@ -475,7 +520,11 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
         mapping = {item["id"]: transfer_class(classes, item, project_type) for item in source.project_metadata.get("classes", [])}
         for task in db.scalars(select(Task).where(Task.project_id == source.id)):
             data = task.data or {"annotations": []}
-            annotations = [{**annotation, "class_id": mapping[annotation.get("class_id")]} for annotation in data.get("annotations", []) if annotation.get("class_id") in mapping]
+            annotations = [
+                {**annotation, "class_id": mapping[annotation.get("class_id")]}
+                for annotation in data.get("annotations", [])
+                if annotation.get("class_id") in mapping
+            ]
             task.data = {**data, "annotations": annotations}
             task.project_id = target.id
         for job in list(source.jobs):
@@ -550,7 +599,9 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             new_resource = Resource(name=resource.name, workspace_id=target.workspace_id, prefix=key, type=resource.type)
             db.add(new_resource)
             db.flush()
-            db.add(Task(id=str(uuid4()), resource_id=new_resource.id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done))
+            db.add(
+                Task(id=str(uuid4()), resource_id=new_resource.id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done)
+            )
         target.project_metadata = {**target.project_metadata, "classes": classes}
         db.commit()
     except BaseException:
@@ -576,7 +627,7 @@ def planned_splits(tasks: list[Task], proportions: SplitProportionsInput) -> dic
     mapping = {}
     offset = 0
     for split, count in zip(("train", "valid", "test"), counts, strict=True):
-        for task in shuffled[offset:offset + count]:
+        for task in shuffled[offset : offset + count]:
             mapping[task.id] = split
         offset += count
     return mapping
@@ -628,23 +679,22 @@ def preview_augmentation(db: Session, project: Project, data: AugmentationPrevie
 
 
 def create_version(db: Session, project: Project, user: User, data: VersionInput) -> tuple[DatasetVersion, list[str]]:
-    tasks = list(db.scalars(
-        select(Task)
-        .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
-        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET), Task.done.is_(True))
-        .options(joinedload(Task.resource))
-        .order_by(Task.id)
-    ).unique())
+    tasks = list(
+        db.scalars(
+            select(Task)
+            .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
+            .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET), Task.done.is_(True))
+            .options(joinedload(Task.resource))
+            .order_by(Task.id)
+        ).unique()
+    )
     if not tasks:
         raise ValueError("No hay imágenes etiquetadas en estado dataset para versionar")
     if data.keep_splits:
         splits = {task.id: task.split or "train" for task in tasks}
     else:
         splits = planned_splits(tasks, data.split_proportions)
-    items = [
-        ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data))
-        for task in tasks
-    ]
+    items = [ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data)) for task in tasks]
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
     prefix = f"exports/{project.id}/versions/v{number}/"
     raw_prefix = f"{prefix}raw/"
@@ -730,12 +780,9 @@ def project_dict(db: Session, project: Project, *, include_class_counts: bool = 
             class_id = annotation.get("class_id")
             class_counts[class_id] = class_counts.get(class_id, 0) + 1
     image_count, annotated_count = db.execute(
-        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)))
-        .where(Task.project_id == project.id)
+        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True))).where(Task.project_id == project.id)
     ).one()
-    thumbnail_task_id = db.scalar(
-        select(Task.id).where(Task.project_id == project.id).order_by(Task.resource_id).limit(1)
-    )
+    thumbnail_task_id = db.scalar(select(Task.id).where(Task.project_id == project.id).order_by(Task.resource_id).limit(1))
     return {
         "id": project.id,
         "name": project.name,
@@ -751,15 +798,16 @@ def project_dict(db: Session, project: Project, *, include_class_counts: bool = 
 
 def job_dict(db: Session, job: LabelingJob) -> dict:
     image_count, annotated_count, split_count = db.execute(
-        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)), func.count(Task.split))
-        .where(Task.labeling_job_id == job.id)
+        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)), func.count(Task.split)).where(Task.labeling_job_id == job.id)
     ).one()
+    assignee = db.get(User, job.assigned_id) if job.assigned_id else None
     return {
         "id": job.id,
         "tag": job.tag,
         "status": JOB_STATUS_NAMES[JobStatus(job.status)],
         "status_id": job.status,
         "assigned_id": job.assigned_id,
+        "assigned_name": assignee.name if assignee else None,
         "image_count": image_count,
         "annotated_count": annotated_count,
         "has_splits": split_count > 0,

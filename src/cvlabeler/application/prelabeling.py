@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session, joinedload
 from cvlabeler.application.service import CLASS_COLORS, transfer_class, validated_task_data
 from cvlabeler.config import YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
-from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
+from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     ApiModelConfig,
@@ -214,12 +214,13 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
         raise ValueError("El método del modelo no admite este tipo de proyecto")
     if model.method == "yolo" and not (model.config or {}).get("weights_key"):
         raise ValueError("Sube los pesos .pt del modelo antes de preetiquetar")
-    tasks = [task] if task else list(db.scalars(
-        select(Task)
-        .where(Task.labeling_job_id == job.id, Task.done.is_(False))
-        .options(joinedload(Task.resource))
-        .order_by(Task.resource_id)
-    ))
+    tasks = (
+        [task]
+        if task
+        else list(
+            db.scalars(select(Task).where(Task.labeling_job_id == job.id, Task.done.is_(False)).options(joinedload(Task.resource)).order_by(Task.resource_id))
+        )
+    )
     if not tasks:
         raise ValueError("No hay imágenes pendientes en este job")
     if len(tasks) > MAX_TASKS_PER_REQUEST:
@@ -247,10 +248,7 @@ def project_summary(project: Project) -> dict:
         "name": project.name,
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "project_type_id": project.project_type,
-        "classes": [
-            {key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item}
-            for item in project.project_metadata.get("classes", [])
-        ],
+        "classes": [{key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item} for item in project.project_metadata.get("classes", [])],
     }
 
 
@@ -263,10 +261,7 @@ def build_payload(model: ModelRecord, request: PredictionRequest, token: str, pr
         "results_url": f"{prefix}/results",
         "accepted_labels": {**ACCEPTED_LABELS[ProjectType(project.project_type)], "coordinates": "normalized_0_1"},
         "project": project_summary(project),
-        "tasks": [
-            {"task_id": task.id, "name": task.resource.name, "image_url": f"{prefix}/tasks/{task.id}/image"}
-            for task in tasks
-        ],
+        "tasks": [{"task_id": task.id, "name": task.resource.name, "image_url": f"{prefix}/tasks/{task.id}/image"} for task in tasks],
     }
     return {**(model.config or {}).get("body", {}), **reserved}
 

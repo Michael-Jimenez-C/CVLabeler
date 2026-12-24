@@ -8,6 +8,7 @@ importación queda en `import_jobs` y la procesa el worker de background, en uno
 - `clone`: recorre los jobs, batches y dataset del proyecto por la API (ver `roboflow_clone.py`) y
   recrea esa distribución en jobs de CVLabeler con las imágenes originales.
 """
+
 import json
 import logging
 import posixpath
@@ -47,7 +48,7 @@ from cvlabeler.presentation.schemas import AnnotationInput, AnnotationsInput
 logger = logging.getLogger(__name__)
 
 CREDENTIAL_PURPOSE = "integration_credentials.api_key"
-MAX_EXPORT_BYTES = 10 * 1024 ** 3
+MAX_EXPORT_BYTES = 10 * 1024**3
 EXPORT_POLL_SECONDS = 5
 EXPORT_WAIT = timedelta(minutes=30)
 STALE_AFTER = timedelta(minutes=30)
@@ -68,6 +69,7 @@ class ImportInterrupted(Exception):
 
 
 # --- Conexiones ---------------------------------------------------------------------------------
+
 
 def credential_dict(credential: IntegrationCredential) -> dict:
     return {
@@ -95,11 +97,13 @@ def connect_roboflow(db: Session, workspace_id: str, user: User, api_key: str) -
     slug = roboflow.key_workspace(api_key)
     detail = roboflow.get_workspace(api_key, slug)
     name = str(detail.get("name") or slug).strip()[:100] or slug
-    credential = db.scalar(select(IntegrationCredential).where(
-        IntegrationCredential.workspace_id == workspace_id,
-        IntegrationCredential.provider == "roboflow",
-        IntegrationCredential.external_workspace == slug[:100],
-    ))
+    credential = db.scalar(
+        select(IntegrationCredential).where(
+            IntegrationCredential.workspace_id == workspace_id,
+            IntegrationCredential.provider == "roboflow",
+            IntegrationCredential.external_workspace == slug[:100],
+        )
+    )
     if credential is None:
         credential = IntegrationCredential(workspace_id=workspace_id, provider="roboflow", external_workspace=slug[:100], created_by=user.id)
         db.add(credential)
@@ -193,6 +197,7 @@ def parse_universe_reference(reference: str) -> tuple[str, str, int | None]:
 
 # --- Solicitudes de importación ----------------------------------------------------------------
 
+
 def create_import(
     db: Session,
     user: User,
@@ -276,6 +281,7 @@ def import_dict(job: ImportJob) -> dict:
 
 
 # --- Conversión de exports ----------------------------------------------------------------------
+
 
 @dataclass
 class ParsedImage:
@@ -381,7 +387,7 @@ def coco_keypoints(annotation: dict, box: tuple[float, float, float, float], wid
     points = []
     unlabeled = 0
     for index in range(count):
-        triple = values[index * 3:index * 3 + 3]
+        triple = values[index * 3 : index * 3 + 3]
         try:
             px, py, visibility = float(triple[0]) / width, float(triple[1]) / height, float(triple[2])
         except (IndexError, TypeError, ValueError):
@@ -495,6 +501,7 @@ def parse_export(archive: ZipFile, external: dict) -> ParsedDataset:
 
 
 # --- Worker -------------------------------------------------------------------------------------
+
 
 def claim_next_import(db: Session) -> ImportJob | None:
     now = datetime.now(timezone.utc)
@@ -652,7 +659,9 @@ def import_images(
             resource = Resource(name=image.name[:255], workspace_id=project.workspace_id, prefix=key, type=int(ResourceType.IMAGE))
             db.add(resource)
             db.flush()
-            db.add(Task(id=str(uuid4()), resource_id=resource.id, labeling_job_id=labeling_job.id, project_id=project.id, data=data, done=done, split=image.split))
+            db.add(
+                Task(id=str(uuid4()), resource_id=resource.id, labeling_job_id=labeling_job.id, project_id=project.id, data=data, done=done, split=image.split)
+            )
             job.processed += 1
             if position % COMMIT_EVERY == 0:
                 job.heartbeat_at = datetime.now(timezone.utc)
@@ -707,6 +716,7 @@ def process_import(db: Session, job: ImportJob, stop: threading.Event) -> None:
         api_key = credential_key(credential)
         if job.external.get("mode") == "clone":
             from cvlabeler.application import roboflow_clone
+
             source = roboflow_clone.Source(api_key, job.external["workspace"], job.external["project"], job.source == "roboflow_universe", progress)
             dataset = roboflow_clone.read_project(db, job_id, source, ProjectType(job.external["project_type"]))
             started = True

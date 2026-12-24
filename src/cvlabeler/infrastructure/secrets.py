@@ -4,6 +4,7 @@ Formato guardado: ``enc:v1:`` + base64url(nonce de 12 bytes + texto cifrado + ta
 La clave de 32 bytes viene de ENCRIPTION_SECRET_KEY (base64 o hexadecimal). El contexto
 (``purpose``) se usa como datos asociados, así un valor cifrado no sirve en otra columna.
 """
+
 import base64
 import binascii
 import os
@@ -41,10 +42,7 @@ def parse_key(raw: str) -> bytes:
             continue
         if len(key) == 32:
             return key
-    raise ValueError(
-        "ENCRIPTION_SECRET_KEY debe ser una clave aleatoria de 32 bytes en base64 o hexadecimal "
-        "(genera una con: openssl rand -base64 32)"
-    )
+    raise ValueError("ENCRIPTION_SECRET_KEY debe ser una clave aleatoria de 32 bytes en base64 o hexadecimal " "(genera una con: openssl rand -base64 32)")
 
 
 KEY = parse_key(ENCRIPTION_SECRET_KEY) if ENCRIPTION_SECRET_KEY else None
@@ -71,7 +69,7 @@ def decrypt_secret(stored: str | None, purpose: str = MODEL_API_KEY) -> str | No
     if KEY is None:
         raise SecretDecryptionError("La API key está cifrada pero falta ENCRIPTION_SECRET_KEY en el servidor")
     try:
-        blob = base64.urlsafe_b64decode(stored[len(PREFIX):])
+        blob = base64.urlsafe_b64decode(stored[len(PREFIX) :])
         return AESGCM(KEY).decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], purpose.encode()).decode()
     except (InvalidTag, binascii.Error, ValueError) as error:
         raise SecretDecryptionError(

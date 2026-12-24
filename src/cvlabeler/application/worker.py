@@ -5,6 +5,7 @@ Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como pro
 un UPDATE condicional y las que dejan de latir durante STALE_AFTER se vuelven a reclamar (las
 importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
+
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -42,9 +43,7 @@ def claim_next(db: Session) -> PredictionRequest | None:
         db.rollback()
         return None
     claimed = db.execute(
-        update(PredictionRequest)
-        .where(PredictionRequest.id == candidate, claimable(now))
-        .values(status="running", heartbeat_at=now, error=None)
+        update(PredictionRequest).where(PredictionRequest.id == candidate, claimable(now)).values(status="running", heartbeat_at=now, error=None)
     ).rowcount
     db.commit()
     return db.get(PredictionRequest, candidate) if claimed == 1 else None
@@ -55,6 +54,7 @@ def build_predictor(request: PredictionRequest, project: Project):
         return LlmPredictor(request.model, project)
     if request.model.method == "yolo":
         from cvlabeler.application.yolo_prelabel import YoloPredictor
+
         return YoloPredictor(request.model, project)
     raise FatalPredictionError("El método del modelo no se procesa en el worker")
 

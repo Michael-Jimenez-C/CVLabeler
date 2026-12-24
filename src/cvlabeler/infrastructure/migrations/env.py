@@ -1,8 +1,8 @@
 """Entorno de Alembic: usa el engine y los modelos de la aplicación, tanto desde la app como desde la CLI."""
-from alembic import context
-from sqlalchemy import text
 
+from alembic import context
 from cvlabeler.infrastructure.database import Base, engine
+from sqlalchemy import text
 
 # Clave arbitraria y estable: serializa las migraciones si arrancan varias instancias a la vez.
 MIGRATION_LOCK_ID = 7_283_194_410

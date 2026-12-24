@@ -1,4 +1,5 @@
 """Punto de entrada del worker de preetiquetado como proceso independiente: python -m cvlabeler.worker"""
+
 import logging
 import signal
 import threading

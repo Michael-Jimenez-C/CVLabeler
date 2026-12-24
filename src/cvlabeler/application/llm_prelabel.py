@@ -3,6 +3,7 @@
 Estrategias por tipo de proyecto: bounding boxes (cajas en píxeles de la imagen enviada,
 normalizadas aquí) e image captioning. Presets: Claude (SDK oficial) y APIs compatibles con OpenAI.
 """
+
 import base64
 import json
 import math
@@ -27,8 +28,7 @@ HIGH_RES_MODELS = re.compile(r"^claude-(fable|mythos|opus-5|opus-4-[78]|sonnet-5
 OPENAI_MAX_EDGE = 1568
 
 SYSTEM_PROMPT = (
-    "Eres un asistente de etiquetado de datasets de visión por computadora. "
-    "Analiza la imagen y responde únicamente con el JSON pedido, sin texto adicional."
+    "Eres un asistente de etiquetado de datasets de visión por computadora. " "Analiza la imagen y responde únicamente con el JSON pedido, sin texto adicional."
 )
 
 
@@ -42,9 +42,10 @@ class FatalPredictionError(Exception):
 
 def resized_size(width: int, height: int, max_edge: int, max_tokens: int) -> tuple[int, int]:
     """Tamaño al que Claude redimensiona una imagen; enviarla ya a este tamaño hace exactas las coordenadas."""
+
     def fits(w: int, h: int) -> bool:
-        return (math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge
-                and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens)
+        return math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens
+
     if fits(width, height):
         return width, height
     if height > width:
@@ -163,14 +164,16 @@ def to_result(project: Project, output: dict, width: int, height: int) -> dict:
         if class_id not in class_ids or x_max - x_min < 1 or y_max - y_min < 1:
             continue
         x, y = x_min / width, y_min / height
-        annotations.append({
-            "class_id": class_id,
-            "type": "box",
-            "x": x,
-            "y": y,
-            "width": min((x_max - x_min) / width, 1 - x),
-            "height": min((y_max - y_min) / height, 1 - y),
-        })
+        annotations.append(
+            {
+                "class_id": class_id,
+                "type": "box",
+                "x": x,
+                "y": y,
+                "width": min((x_max - x_min) / width, 1 - x),
+                "height": min((y_max - y_min) / height, 1 - y),
+            }
+        )
     return {"annotations": annotations}
 
 
@@ -212,7 +215,9 @@ class LlmPredictor:
         self.config = model.config or {}
         self.preset = self.config.get("preset", "claude")
         if self.preset == "claude":
-            self.client = anthropic.Anthropic(api_key=self.api_key, base_url=model.url or DEFAULT_CLAUDE_BASE_URL, max_retries=3, timeout=REQUEST_TIMEOUT_SECONDS)
+            self.client = anthropic.Anthropic(
+                api_key=self.api_key, base_url=model.url or DEFAULT_CLAUDE_BASE_URL, max_retries=3, timeout=REQUEST_TIMEOUT_SECONDS
+            )
 
     def predict(self, image: bytes) -> dict:
         if self.preset == "claude":
@@ -222,9 +227,11 @@ class LlmPredictor:
             prompt, schema = task_spec(self.project, self.config.get("instructions", ""), width, height)
             output = self.call_claude(data, prompt, schema)
         else:
+
             def openai_size(w: int, h: int) -> tuple[int, int]:
                 scale = min(1.0, OPENAI_MAX_EDGE / max(w, h))
                 return max(round(w * scale), 1), max(round(h * scale), 1)
+
             data, width, height = prepare_image(image, openai_size)
             box_format = "box_2d" if self.preset == "gemini" else "pixels"
             prompt, schema = task_spec(self.project, self.config.get("instructions", ""), width, height, box_format)
@@ -240,13 +247,15 @@ class LlmPredictor:
             "model": model_id,
             "max_tokens": 16000,
             "system": SYSTEM_PROMPT,
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
-                    {"type": "text", "text": prompt},
-                ],
-            }],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
             "output_config": output_config,
         }
         try:
@@ -280,10 +289,13 @@ class LlmPredictor:
             "model": self.config.get("model", ""),
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
-                ]},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+                    ],
+                },
             ],
             "response_format": {"type": "json_schema", "json_schema": {"name": "prelabel", "schema": schema, "strict": True}},
         }
