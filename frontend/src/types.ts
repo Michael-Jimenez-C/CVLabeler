@@ -132,6 +132,7 @@ export interface Job {
   status: JobStatus;
   status_id: number;
   assigned_id: string | null;
+  assigned_name: string | null;
   image_count: number;
   annotated_count: number;
   has_splits: boolean;

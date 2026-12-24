@@ -234,7 +234,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .status-dataset { background: #34d399; }
 .job-options { margin-left: auto; }
 .job-card h3 { font-size: 12px; margin: 13px 0 5px; overflow-wrap: anywhere; }
-.job-card p, .job-card small { font-size: 9px; color: #7996b7; }
+.job-card p, .job-card small { font-size: 9px; color: #7996b7; overflow-wrap: anywhere; }
 .progress-track { height: 4px; border-radius: 4px; overflow: hidden; background: #18212d; }
 .progress-track i { display: block; height: 100%; background: #8b5cf6; border-radius: inherit; }
 .job-card .progress-track { margin: 13px 0 7px; }
