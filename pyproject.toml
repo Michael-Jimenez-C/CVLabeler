@@ -62,3 +62,11 @@ py-modules = ["main"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+
+[tool.ruff]
+line-length = 160
+
+[tool.ruff.lint]
+extend-select = ["I", "E"]
+ignore = ["E501"]
