@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Boxes, ChevronDown, ChevronLeft, FolderKanban, Images, KeySquare, LogOut, Upload, UserRound, Users } from "lucide-react";
+import { Bot, Boxes, ChevronDown, ChevronLeft, FolderKanban, History, Images, KeySquare, LogOut, Tags, Upload, UserRound, Users } from "lucide-react";
 import type { Project, User } from "../types";
 
 export function Brand() {
@@ -35,6 +35,17 @@ export function ProjectSidebar({ project, navigate, active }: { project?: Projec
 
 export function ProjectLayout({ children, project, navigate, active }: { children: ReactNode; project?: Project; navigate: (path: string) => void; active?: ProjectSection }) {
   return <div className="app-shell"><ProjectSidebar project={project} navigate={navigate} active={active} /><main className="workspace">{children}</main></div>;
+}
+
+export function ProjectTabs({ project, projectId, navigate, active }: { project?: Project; projectId: number; navigate: (path: string) => void; active: "board" | "dataset" | "classes" | "versions" | "models" }) {
+  const tab = (key: typeof active, path: string, content: ReactNode) => <button className={active === key ? "active" : ""} onClick={() => navigate(`/projects/${projectId}${path}`)}>{content}</button>;
+  return <div className="board-tabs">
+    {tab("board", "", <><FolderKanban size={16} /> Board</>)}
+    {tab("dataset", "/dataset", <><Images size={16} /> Dataset</>)}
+    {project?.project_type_id !== 4 && tab("classes", "/classes", <><Tags size={16} /> Clases</>)}
+    {tab("versions", "/versions", <><History size={16} /> Versiones</>)}
+    {tab("models", "/models", <><Bot size={16} /> Modelos</>)}
+  </div>;
 }
 
 export function AccountMenu({ user, navigate, onLogout }: { user: User; navigate: (path: string) => void; onLogout: () => void }) {

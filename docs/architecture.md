@@ -49,10 +49,12 @@ cvlabeler/
 │   │   │   ├── PrelabelModels.tsx      # Modelos utilizables del proyecto y su selector (job y editor)
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
 │   │   │   ├── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
+│   │   │   ├── TaskCard.tsx            # Miniatura con anotaciones, compartida por JobGrid y Dataset
 │   │   │   └── TaskPrelabelModal.tsx   # Preetiquetado de una sola imagen desde el editor
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
+│   │       ├── Dataset.tsx             # Imágenes de todo el proyecto, filtros y acciones en lote
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado

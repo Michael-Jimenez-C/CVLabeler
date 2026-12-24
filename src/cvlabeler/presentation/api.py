@@ -27,6 +27,7 @@ from cvlabeler.application.service import (
     get_valid_invitation,
     job_dict,
     merge_projects,
+    move_tasks,
     move_unfinished_tasks,
     preview_augmentation,
     project_dict,
@@ -48,6 +49,7 @@ from cvlabeler.infrastructure.database import (
     IntegrationCredential,
     LabelingJob,
     ModelRecord,
+    Prediction,
     PredictionRequest,
     Project,
     Resource,
@@ -86,6 +88,8 @@ from cvlabeler.presentation.schemas import (
     ResourceDeleteInput,
     RoboflowConnectInput,
     TaskReviewInput,
+    TaskSelectionInput,
+    TasksUpdateInput,
     UniverseResolveInput,
     UuidStr,
     VersionInput,
@@ -306,6 +310,14 @@ def user_task(db: Session, user: User, task_id: str, workspace_id: str) -> Task:
     if not task:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return task
+
+
+def project_tasks(db: Session, project: Project, task_ids: list[str]) -> list[Task]:
+    ids = set(task_ids)
+    tasks = list(db.scalars(select(Task).where(Task.id.in_(ids), Task.project_id == project.id).options(joinedload(Task.resource), joinedload(Task.job))))
+    if len(tasks) != len(ids):
+        raise HTTPException(status_code=404, detail="Una o más imágenes ya no existen en este proyecto")
+    return tasks
 
 
 @router.get("/auth/registration")
@@ -997,6 +1009,98 @@ async def add_job(
         db.commit()
         db.refresh(job)
         return job_dict(db, job)
+
+    return await to_thread(work)
+
+
+@router.get("/projects/{project_id}/tasks")
+async def list_project_tasks(
+    project_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=100, ge=1, le=100),
+    class_id: int | None = None,
+    split: Literal["train", "valid", "test", "none"] | None = None,
+    assigned_id: UuidStr | None = None,
+    name: str | None = Query(default=None, max_length=255),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        filters = [Task.project_id == project.id]
+        if class_id is not None:
+            filters.append(Task.data.contains({"annotations": [{"class_id": class_id}]}))
+        if split is not None:
+            filters.append(Task.split.is_(None) if split == "none" else Task.split == split)
+        if assigned_id is not None:
+            filters.append(Task.job.has(LabelingJob.assigned_id == assigned_id))
+        if name:
+            filters.append(Task.resource.has(Resource.name.icontains(name, autoescape=True)))
+        total = db.scalar(select(func.count(Task.id)).where(*filters)) or 0
+        tasks = db.scalars(
+            select(Task).where(*filters).options(joinedload(Task.resource)).order_by(Task.resource_id).offset((page - 1) * page_size).limit(page_size)
+        ).all()
+        return {
+            "tasks": [task_dict(task) for task in tasks],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    return await to_thread(work)
+
+
+@router.patch("/projects/{project_id}/tasks", status_code=204)
+async def update_project_tasks(
+    project_id: int,
+    data: TasksUpdateInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        tasks = project_tasks(db, project, data.task_ids)
+        if data.job_id is not None:
+            target = user_job(db, user, data.job_id, workspace_id)
+            if target.project_id != project.id:
+                raise HTTPException(status_code=422, detail="El job destino pertenece a otro proyecto")
+            try:
+                move_tasks(tasks, target)
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
+        if data.split is not None:
+            for task in tasks:
+                task.split = data.split
+        db.commit()
+        return Response(status_code=204)
+
+    return await to_thread(work)
+
+
+@router.delete("/projects/{project_id}/tasks", status_code=204)
+async def delete_project_tasks(
+    project_id: int,
+    data: TaskSelectionInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        tasks = project_tasks(db, user_project(db, user, project_id, workspace_id), data.task_ids)
+        resources = [task.resource for task in tasks]
+        keys = [resource.prefix for resource in resources]
+        db.execute(delete(Prediction).where(Prediction.task_id.in_([task.id for task in tasks])))
+        for task in tasks:
+            db.delete(task)
+        db.flush()
+        for resource in resources:
+            db.delete(resource)
+        db.commit()
+        storage.delete_images(keys)
+        return Response(status_code=204)
 
     return await to_thread(work)
 

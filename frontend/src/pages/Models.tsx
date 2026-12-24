@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Bot, Cpu, FileBox, FileUp, FolderKanban, History, Pencil, Plus, RefreshCw, Sparkles, Tags, Trash2, Webhook, X } from "lucide-react";
+import { Bot, Cpu, FileBox, FileUp, Pencil, Plus, RefreshCw, Sparkles, Tags, Trash2, Webhook, X } from "lucide-react";
 import { api } from "../api";
 import type { LlmEffort, LlmPresetId, ModelMethod, ModelOptions, Organization, PredictionModel, PredictionRequest, PredictionRequestStatus, ProjectDetail } from "../types";
-import { ProjectLayout } from "../components/Layout";
+import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
 import FileDropzone from "../components/FileDropzone";
 import ModelClassesModal from "../components/ModelClassesModal";
@@ -222,7 +222,7 @@ export default function Models({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Modelos</h1></div>{isAdmin && <button className="primary" disabled={!options} onClick={newDraft}><Plus size={17} /> Agregar modelo</button>}</header>
-    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button className="active"><Bot size={16} /> Modelos</button></div>
+    <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="models" />
     {error && <div className="error-message board-error">{error}</div>}
     {notice && <div className="distribution-note" role="status">{notice}</div>}
     <div className="classes-content models-content">

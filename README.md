@@ -135,6 +135,8 @@ Con el job en revisión, el editor pasa a modo revisión de solo lectura: un pan
 
 Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionarlos con otros de la misma columna: el job seleccionado con más imágenes se conserva y recibe todas las imágenes (con sus anotaciones y splits), y los demás desaparecen del board.
 
+La pestaña **Dataset** reúne las imágenes de todos los jobs del proyecto. Se filtran por nombre, clase, split o etiquetador (la persona asignada al job) y, al seleccionar varias, se les puede cambiar el split, moverlas a otro job o eliminarlas de forma permanente.
+
 Los admins tienen dos acciones más en el menú de cada tarjeta de proyecto. **Fusionar proyectos** trae a ese proyecto los jobs, imágenes, anotaciones, versiones y modelos de otros proyectos del mismo tipo; las clases se emparejan por nombre (las que faltan se crean) y los proyectos de origen se eliminan. **Copiar etiquetas** crea en otro proyecto del mismo tipo un job con copias de las imágenes y solo las anotaciones de las clases que elijas, asignando cada una a una clase del destino o creándola; el proyecto de origen no cambia.
 
 Al dataset solo pasan las imágenes etiquetadas, incluidas las marcadas como nulas. Las que falten se mueven a un job nuevo "· sin etiquetar" para que puedas terminarlas después.

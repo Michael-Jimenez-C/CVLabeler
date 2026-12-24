@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Upload, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, JobDetail, JobStatus, LabelClass, PrelabelResponse } from "../types";
-import { ringsPath } from "../mask";
-import { JOB_TRANSITIONS, skeletonFor } from "../types";
+import type { JobDetail, JobStatus, PrelabelResponse } from "../types";
+import { JOB_TRANSITIONS } from "../types";
 import { ProjectLayout } from "../components/Layout";
+import TaskCard from "../components/TaskCard";
 import SplitModal from "../components/SplitModal";
 import ConfirmModal from "../components/ConfirmModal";
 import { ModelPicker, usePrelabelModels } from "../components/PrelabelModels";
@@ -12,18 +12,6 @@ import { ModelPicker, usePrelabelModels } from "../components/PrelabelModels";
 interface Props { jobId: number; navigate: (path: string) => void; onLogout: () => void }
 
 const PAGE_SIZE = 100;
-
-function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]; classes: LabelClass[] }) {
-  return <svg viewBox="0 0 1 1" preserveAspectRatio="none">{annotations.filter((annotation) => annotation.type !== "classification").map((annotation) => annotation.type === "polygon"
-    ? <polygon key={annotation.id} points={annotation.points.map((point) => `${point.x},${point.y}`).join(" ")} />
-    : annotation.type === "mask" ? <path key={annotation.id} d={ringsPath(annotation.rings)} style={{ fill: classes.find((item) => item.id === annotation.class_id)?.color }} />
-    : <g key={annotation.id}><rect x={annotation.x} y={annotation.y} width={annotation.width} height={annotation.height} />{annotation.type === "keypoints" && <>{skeletonFor(classes.find((item) => item.id === annotation.class_id) || { id: annotation.class_id, name: "", color: "" }).map(([from, to]) => {
-      const start = annotation.keypoints[from - 1];
-      const end = annotation.keypoints[to - 1];
-      return start && end && <line key={`${from}-${to}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} />;
-    })}{annotation.keypoints.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={0.008} style={{ fill: classes.find((item) => item.id === annotation.class_id)?.keypoint_colors?.[index] ?? undefined }} />)}</>}</g>)}
-  </svg>;
-}
 
 export default function JobGrid({ jobId, navigate }: Props) {
   const [job, setJob] = useState<JobDetail>();
@@ -103,7 +91,7 @@ export default function JobGrid({ jobId, navigate }: Props) {
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
       <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setPage(1); }}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => { setFilter("pending"); setPage(1); }}>Sin etiquetar <span>{job ? job.image_count - job.annotated_count : 0}</span></button><button className={filter === "done" ? "active" : ""} onClick={() => { setFilter("done"); setPage(1); }}>Etiquetadas <span>{job?.annotated_count || 0}</span></button></div>
-        {loading ? <div className="image-grid" role="status" aria-label="Cargando imágenes">{Array.from({ length: 18 }, (_, index) => <div className="image-card" key={index}><div className="image-thumb placeholder" /><span className="placeholder" /></div>)}</div> : tasks.length ? <div className="image-grid">{tasks.map((task) => <button className="image-card" key={task.id} onClick={() => navigate(`/tasks/${task.id}`)}><div className="image-thumb"><img src={`${task.image_url}?thumb=true`} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={job?.project.classes || []} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{job?.project.project_type_id === 4 ? task.caption || "Sin descripción" : job?.project.project_type_id === 2 ? job.project.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
+        {loading ? <div className="image-grid" role="status" aria-label="Cargando imágenes">{Array.from({ length: 18 }, (_, index) => <div className="image-card" key={index}><div className="image-thumb placeholder" /><span className="placeholder" /></div>)}</div> : tasks.length ? <div className="image-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} project={job?.project} onOpen={() => navigate(`/tasks/${task.id}`)} />)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
         {!loading && job && job.total > 0 && <nav className="resource-pagination" aria-label="Paginación de imágenes"><button className="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /> Anterior</button><span>Página {page} de {job.pages} · {job.total} imágenes</span><button className="secondary" disabled={page >= job.pages} onClick={() => setPage((current) => current + 1)}>Siguiente <ChevronRight size={16} /></button></nav>}
       </section>
     </div>

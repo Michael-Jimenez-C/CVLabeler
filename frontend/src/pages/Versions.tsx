@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bot, Copy, Download, Eye, FolderKanban, History, Images, Plus, RefreshCw, Tags, Terminal, Trash2, X } from "lucide-react";
+import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob } from "../api";
 import type { Augmentation, DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
-import { ProjectLayout } from "../components/Layout";
+import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
 
@@ -46,7 +46,7 @@ export default function Versions({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Versions</h1></div><button className="primary" onClick={() => setCreating(true)} disabled={!datasetImages}><Plus size={17} /> Crear versión</button></header>
-    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button className="active"><History size={16} /> Versiones</button><button onClick={() => navigate(`/projects/${projectId}/models`)}><Bot size={16} /> Modelos</button></div>
+    <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="versions" />
     {error && <div className="error-message board-error">{error}</div>}
     {!versions.length && <div className="empty-column versions-empty"><History size={28} /><p>No hay versiones todavía. Crea una con las imágenes en estado dataset.</p></div>}
     {!!versions.length && <div className="versions-layout">

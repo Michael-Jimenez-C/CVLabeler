@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { Bot, FolderKanban, GitMerge, History, Network, Plus, RotateCcw, Tags, Trash2, X } from "lucide-react";
+import { GitMerge, Network, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { LabelClass, ProjectDetail } from "../types";
 import { skeletonFor, skeletonPositionsFor } from "../types";
-import { ProjectLayout } from "../components/Layout";
+import { ProjectLayout, ProjectTabs } from "../components/Layout";
 
 interface Row { id?: number; name: string; color: string; keypoints: string; skeleton: number[][]; skeletonPositions: number[][]; keypointColors: (string | null)[]; count: number }
 interface Removal { index: number; mode: "delete" | "merge" }
@@ -113,7 +113,7 @@ export default function Classes({ projectId, navigate }: Props) {
   const isKeypoints = project?.project_type_id === 3;
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Classes</h1></div><button className="primary" disabled={busy || !rows || !rows.length || rows.some((row) => !row.name.trim() || (isKeypoints && !row.keypoints.trim()))} onClick={() => void save()}>{busy && !removal ? "Guardando…" : "Guardar clases"}</button></header>
-    <div className="board-tabs"><button onClick={() => navigate(`/projects/${projectId}`)}><FolderKanban size={16} /> Board</button><button className="active"><Tags size={16} /> Clases</button><button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button onClick={() => navigate(`/projects/${projectId}/models`)}><Bot size={16} /> Modelos</button></div>
+    <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="classes" />
     <div className="classes-content">
       {error && !removal && <div className="error-message board-error">{error}</div>}
       <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints y abre Esqueleto para elegir las conexiones y el color de cada punto. En clases con anotaciones solo puedes renombrarlos o reordenarlos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>

@@ -13,6 +13,7 @@ from cvlabeler.application import exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
+    ALLOWED_JOB_TRANSITIONS,
     JOB_STATUS_NAMES,
     PROJECT_TYPE_NAMES,
     RESOURCE_TYPE_NAMES,
@@ -655,6 +656,19 @@ def move_unfinished_tasks(db: Session, job: LabelingJob, label: str) -> Labeling
     db.execute(update(Task).where(Task.labeling_job_id == job.id, Task.done.is_(False)).values(labeling_job_id=pending.id))
     db.expire(job, ["tasks"])
     return pending
+
+
+def move_tasks(tasks: list[Task], target: LabelingJob) -> None:
+    """Mueve tasks a otro job con las mismas reglas que un job al cambiar de estado."""
+    status = JobStatus(target.status)
+    for current in {JobStatus(task.job.status) for task in tasks} - {status}:
+        if status not in ALLOWED_JOB_TRANSITIONS[current]:
+            raise ValueError(f"No se pueden mover imágenes de un job {JOB_STATUS_NAMES[current]} a uno {JOB_STATUS_NAMES[status]}")
+    pending = sum(not task.done for task in tasks)
+    if status == JobStatus.DATASET and pending:
+        raise ValueError(f"Al dataset solo entran imágenes etiquetadas y la selección incluye {pending} sin etiquetar")
+    for task in tasks:
+        task.job = target
 
 
 def preview_augmentation(db: Session, project: Project, data: AugmentationPreviewInput) -> bytes:

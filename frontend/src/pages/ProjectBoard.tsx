@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, Clock3, FolderOpen, History, MoreHorizontal, Pencil, Plus, Tags, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
+import { Check, ChevronDown, Clock3, FolderOpen, MoreHorizontal, Pencil, Plus, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
 import { api } from "../api";
 import type { Job, JobStatus, ProjectDetail, User } from "../types";
 import { JOB_TRANSITIONS } from "../types";
-import { ProjectLayout } from "../components/Layout";
+import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
 import MergeModal from "../components/MergeModal";
 import PromptModal from "../components/PromptModal";
@@ -119,7 +119,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
 
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
-    <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button onClick={() => navigate(`/projects/${projectId}/models`)}><Bot size={16} /> Modelos</button></div>
+    <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="board" />
     {error && <div className="error-message board-error">{error}</div>}
     <div className="job-board" aria-busy={loading}>
       {columns.map((column) => {

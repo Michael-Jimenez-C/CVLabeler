@@ -151,6 +151,15 @@ class TaskReviewInput(BaseModel):
     approved: bool
 
 
+class TaskSelectionInput(BaseModel):
+    task_ids: list[UuidStr] = Field(min_length=1, max_length=1000)
+
+
+class TasksUpdateInput(TaskSelectionInput):
+    split: Literal["train", "valid", "test"] | None = None
+    job_id: int | None = None
+
+
 class CropAugmentationInput(BaseModel):
     type: Literal["crop"]
     min_zoom: float = Field(default=0, ge=0, le=90)

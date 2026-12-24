@@ -12,6 +12,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/import/roboflow` | `RoboflowImport` (conexión de API keys de Roboflow, workspaces conectados, proyectos y versiones a importar; solo admins) |
 | `/import/roboflow-universe` | `RoboflowUniverseImport` (clonado de un proyecto público de Roboflow Universe por URL o `workspace/proyecto`; solo admins) |
 | `/projects/{id}` | `ProjectBoard` |
+| `/projects/{id}/dataset` | `Dataset` (imágenes de todos los jobs con filtros y acciones en lote) |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
 | `/projects/{id}/models` | `Models` (modelos de preetiquetado por método API, LLM o YOLO, solicitudes recientes con refresco automático mientras hay trabajo en cola y contrato API; solo admins crean, editan o eliminan, el rol se obtiene de `GET /api/organization`) |
@@ -66,6 +67,10 @@ Las cuadrículas de `JobGrid` y `Resources` y las portadas de proyecto piden las
 `JobGrid` muestra **Preetiquetar** cuando el proyecto tiene modelos utilizables (método habilitado en `GET /api/model-options` y, en YOLO, con pesos) y el job admite cambios (`unassigned`/`in_progress`). El modal muestra los modelos como una lista de opciones seleccionables (nombre, método y modelo, pesos o URL) y llama a `POST /api/jobs/{id}/prelabel`. En API espera la respuesta con una barra de progreso y resume resultados aceptados, aplicados y rechazados, o indica que el modelo los enviará después. En LLM y YOLO informa que la solicitud quedó en cola para el worker. Al terminar recarga las tasks.
 
 El formulario de `Models` cambia según el método: API (URL, API key, vigencia del token y body JSON personalizado), LLM (proveedor con Claude como preset principal, Gemini o compatible con OpenAI, URL base, modelo, token, esfuerzo e instrucciones adicionales) y YOLO (pesos `.pt` subidos con `PUT /api/models/{id}/weights`, confianza mínima, mapeo de clases `nombre_yolo = clase` y una nota que recomienda el método API para un control más personalizado). Los métodos que el tipo de proyecto no admite aparecen deshabilitados y YOLO no aparece con `YOLO_DEVICE=none`. Tras subir unos pesos, `ModelClassesModal` muestra las clases del modelo (`config.class_names`), marca las que ya están en el proyecto y agrega las seleccionadas con `POST /api/models/{id}/classes`; el botón de etiquetas de cada modelo lo vuelve a abrir.
+
+## Vista Dataset
+
+`Dataset` muestra las imágenes de todos los jobs del proyecto, etiquetadas o no, en páginas de 100 (`GET /api/projects/{id}/tasks`) y con la misma tarjeta que `JobGrid` (`TaskCard`). Filtra por nombre, clase, split y etiquetador, que es el asignado del job: no se registra quién dibujó cada anotación. La selección se conserva al cambiar de página y se vacía al cambiar un filtro, para no borrar imágenes que ya no se ven. Permite cambiar el split, mover a otro job y eliminar con confirmación, en lotes de 1000; si un lote falla, los anteriores ya están aplicados y sus imágenes salen de la selección. Las pestañas del proyecto están en `ProjectTabs` (`Layout.tsx`).
 
 ## Editor de anotaciones
 
