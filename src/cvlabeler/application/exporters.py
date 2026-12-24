@@ -19,7 +19,7 @@ from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project
 
 THUMB_LIMIT = 12
-THUMB_SIZE = 256
+THUMB_SIZE = 512
 
 
 @dataclass
@@ -81,10 +81,10 @@ def _jpeg_size(data: bytes) -> tuple[int, int]:
             continue
         marker = data[offset + 1]
         if marker in sof_markers:
-            return struct.unpack(">HH", data[offset + 5:offset + 9])[::-1]
+            return struct.unpack(">HH", data[offset + 5 : offset + 9])[::-1]
         if marker == 0xDA:
             break
-        offset += 2 + struct.unpack(">H", data[offset + 2:offset + 4])[0]
+        offset += 2 + struct.unpack(">H", data[offset + 2 : offset + 4])[0]
     raise ValueError("JPEG sin cabecera SOF")
 
 
@@ -151,14 +151,25 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                     item["keypoints"] = [coordinate for point in annotation["keypoints"] for coordinate in (point["x"] * width, point["y"] * height, 2)]
                     item["num_keypoints"] = len(annotation["keypoints"])
             annotations.append(item)
-    return {"annotations.json": json.dumps({"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2)}
+    return {
+        "annotations.json": json.dumps(
+            {"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2
+        )
+    }
 
 
 def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict], augmentations: dict | None = None) -> dict[str, str]:
-    images = [{"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)]
+    images = [
+        {"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)
+    ]
     annotations = [{"id": index, "image_id": index, "data": data_by_task.get(entry["task_id"], {})} for index, entry in enumerate(entries, start=1)]
     categories = [dict(klass) for klass in project.project_metadata.get("classes", [])]
-    document = {"info": {"description": project.name, "format": "raw", "project_type": project.project_type}, "images": images, "annotations": annotations, "categories": categories}
+    document = {
+        "info": {"description": project.name, "format": "raw", "project_type": project.project_type},
+        "images": images,
+        "annotations": annotations,
+        "categories": categories,
+    }
     if augmentations:
         document["augmentations"] = augmentations
     files = {"annotations.json": json.dumps(document, indent=2)}
@@ -174,13 +185,18 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     classes = project.project_metadata.get("classes", [])
     class_indexes = {klass["id"]: index for index, klass in enumerate(classes)}
     segmented = any(annotation.get("type") in ("polygon", "mask") for data in data_by_task.values() for annotation in data.get("annotations", []))
-    files: ExportFiles = {"data.yaml": json.dumps({
-        "path": ".",
-        "train": "images/train",
-        "val": "images/valid",
-        "test": "images/test",
-        "names": {index: klass["name"] for index, klass in enumerate(classes)},
-    }, indent=2)}
+    files: ExportFiles = {
+        "data.yaml": json.dumps(
+            {
+                "path": ".",
+                "train": "images/train",
+                "val": "images/valid",
+                "test": "images/test",
+                "names": {index: klass["name"] for index, klass in enumerate(classes)},
+            },
+            indent=2,
+        )
+    }
     for entry in entries:
         lines = []
         for annotation in data_by_task.get(entry["task_id"], {}).get("annotations", []):
@@ -224,7 +240,10 @@ def mask_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     if len(classes) > 255:
         raise ValueError("Las máscaras PNG admiten hasta 255 clases")
     class_values = {klass["id"]: value for value, klass in enumerate(classes, start=1)}
-    legend = [{"value": 0, "name": "background"}, *({"value": class_values[klass["id"]], "class_id": klass["id"], "name": klass["name"], "color": klass["color"]} for klass in classes)]
+    legend = [
+        {"value": 0, "name": "background"},
+        *({"value": class_values[klass["id"]], "class_id": klass["id"], "name": klass["name"], "color": klass["color"]} for klass in classes),
+    ]
     files: ExportFiles = {"classes.json": json.dumps(legend, indent=2, ensure_ascii=False)}
     for entry in entries:
         name = str(Path(entry["file_name"]).with_suffix(".png")).replace("images/", "masks/", 1)
@@ -275,12 +294,14 @@ def augmentation_pipeline(steps: list[dict], width: int, height: int, seed: int 
     for step in steps:
         probability = step["probability"]
         if step["type"] == "crop":
-            transforms.append(A.RandomResizedCrop(
-                size=(height, width),
-                scale=((1 - step["max_zoom"] / 100) ** 2, (1 - step["min_zoom"] / 100) ** 2),
-                ratio=(1, 1),
-                p=probability,
-            ))
+            transforms.append(
+                A.RandomResizedCrop(
+                    size=(height, width),
+                    scale=((1 - step["max_zoom"] / 100) ** 2, (1 - step["min_zoom"] / 100) ** 2),
+                    ratio=(1, 1),
+                    p=probability,
+                )
+            )
         elif step["type"] == "rotate":
             transforms.append(A.Rotate(limit=step["limit"], p=probability))
         elif step["type"] == "shear":
@@ -316,7 +337,14 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
     for index, annotation in enumerate(annotations.get("annotations", [])):
         shape_type = annotation.get("type", "box")
         if shape_type in ("box", "keypoints"):
-            boxes.append([annotation["x"] * width, annotation["y"] * height, (annotation["x"] + annotation["width"]) * width, (annotation["y"] + annotation["height"]) * height])
+            boxes.append(
+                [
+                    annotation["x"] * width,
+                    annotation["y"] * height,
+                    (annotation["x"] + annotation["width"]) * width,
+                    (annotation["y"] + annotation["height"]) * height,
+                ]
+            )
             annotation_ids.append(index)
             points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for point in annotation.get("keypoints", []))
         elif shape_type == "polygon":
@@ -324,7 +352,10 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
         elif shape_type == "mask":
             points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in annotation["rings"] for point in ring)
     transformed = augmentation_pipeline(steps, width, height, seed)(
-        image=np.asarray(image), bboxes=boxes, annotation_ids=annotation_ids, keypoints=points,
+        image=np.asarray(image),
+        bboxes=boxes,
+        annotation_ids=annotation_ids,
+        keypoints=points,
     )
     output_annotations = []
     transformed_boxes = dict(zip(transformed["annotation_ids"], transformed["bboxes"], strict=True))
@@ -333,7 +364,9 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
         shape_type = annotation.get("type", "box")
         if shape_type in ("box", "keypoints"):
             keypoint_count = len(annotation.get("keypoints", []))
-            transformed_points = [((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed["keypoints"][point_offset:point_offset + keypoint_count]]
+            transformed_points = [
+                ((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed["keypoints"][point_offset : point_offset + keypoint_count]
+            ]
             point_offset += keypoint_count
             if index not in transformed_boxes:
                 continue
@@ -346,7 +379,7 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
                 item["keypoints"] = [{"x": min(max(x, 0.0), 1.0), "y": min(max(y, 0.0), 1.0)} for x, y in transformed_points]
             output_annotations.append(item)
         elif shape_type == "polygon":
-            transformed_points = transformed["keypoints"][point_offset:point_offset + len(annotation["points"])]
+            transformed_points = transformed["keypoints"][point_offset : point_offset + len(annotation["points"])]
             point_offset += len(annotation["points"])
             normalized = []
             for x, y in transformed_points:
@@ -358,7 +391,7 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
         elif shape_type == "mask":
             rings = []
             for ring in annotation["rings"]:
-                transformed_points = transformed["keypoints"][point_offset:point_offset + len(ring)]
+                transformed_points = transformed["keypoints"][point_offset : point_offset + len(ring)]
                 point_offset += len(ring)
                 clipped = clip_ring([((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed_points])
                 if len(clipped) >= 3:
@@ -435,11 +468,13 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
     cache_key = version_storage_prefix(key) + f"cache/{export_format}.{extension}"
     cached = storage.open_cached_stream(cache_key)
     if cached is not None:
+
         def download_cached() -> Iterator[bytes]:
             try:
                 yield from cached.iter_chunks(512 * 1024)
             finally:
                 cached.close()
+
         return download_cached()
 
     try:
@@ -450,7 +485,9 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
             project_type=document["info"]["project_type"],
             project_metadata={"classes": document.get("categories", [])},
         )
-        entries = [{"task_id": str(image["id"]), "file_name": image["file_name"], "width": image["width"], "height": image["height"]} for image in document["images"]]
+        entries = [
+            {"task_id": str(image["id"]), "file_name": image["file_name"], "width": image["width"], "height": image["height"]} for image in document["images"]
+        ]
         data_by_task = {str(annotation["image_id"]): annotation["data"] for annotation in document["annotations"]}
         if export_format == "raw":
             files = raw_files(project, entries, data_by_task, document.get("augmentations"))

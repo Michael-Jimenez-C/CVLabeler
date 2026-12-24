@@ -20,7 +20,7 @@ export function ProjectSidebar({ project, navigate, active }: { project?: Projec
       <button className="back-link" onClick={() => navigate("/")}><ChevronLeft size={16} /> Proyectos</button>
       <div className="project-identity">
         <div className="project-cover">
-          {project?.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image`} alt="" /> : <Images size={28} />}
+          {project?.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image?thumb=true`} alt="" /> : <Images size={28} />}
         </div>
         <div><small>{project?.project_type || "Proyecto"}</small><strong>{project?.name || "Cargando…"}</strong></div>
       </div>

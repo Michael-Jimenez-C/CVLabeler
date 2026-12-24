@@ -59,6 +59,8 @@ El modal de creación de versiones usa tarjetas para elegir **Sin augmentation**
 
 ## Imágenes de un job
 
+Las cuadrículas de `JobGrid` y `Resources` y las portadas de proyecto piden las imágenes con `?thumb=true`; el editor usa siempre la original. Durante la carga, `JobGrid` y `ProjectBoard` muestran tarjetas de relleno con la clase `.placeholder` (las clases `skeleton-*` son del esqueleto de keypoints).
+
 `JobGrid` solicita las imágenes en páginas de 100 mediante `GET /api/jobs/{id}?page=N&page_size=100`. Los filtros Todas, Sin etiquetar y Etiquetadas se aplican en el backend con `done`, reinician la página y muestran los totales globales del job. La navegación Anterior/Siguiente cambia de página sin cargar el resto de las tasks; los contadores de progreso y de cierre de revisión no dependen de la página visible.
 
 `JobGrid` muestra **Preetiquetar** cuando el proyecto tiene modelos utilizables (método habilitado en `GET /api/model-options` y, en YOLO, con pesos) y el job admite cambios (`unassigned`/`in_progress`). El modal muestra los modelos como una lista de opciones seleccionables (nombre, método y modelo, pesos o URL) y llama a `POST /api/jobs/{id}/prelabel`. En API espera la respuesta con una barra de progreso y resume resultados aceptados, aplicados y rechazados, o indica que el modelo los enviará después. En LLM y YOLO informa que la solicitud quedó en cola para el worker. Al terminar recarga las tasks.

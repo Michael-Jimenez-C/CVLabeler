@@ -101,7 +101,7 @@ uv run alembic check      # falla si los modelos y la base no coinciden
 - **Docker/Compose**: ejecuta el build o arranque correspondiente y comprueba la aplicación integrada.
 - **Preetiquetado**: ejercita el método afectado contra un endpoint o proveedor de prueba (un mock HTTP basta para API, Claude vía `base_url` y compatibles con OpenAI) y comprueba estados de la solicitud, anotaciones aplicadas y que no se sobrescriben tasks con trabajo. Las pruebas contra proveedores reales tienen coste: pide permiso antes.
 
-Actualmente no hay una suite de tests automatizados ni scripts `test`/lint configurados en los manifiestos. No afirmes que tales comandos existen o pasaron. Si agregas pruebas, sigue las convenciones del toolchain, documenta el comando en `README.md` y en `docs/development.md`, y ejecútalas antes de entregar.
+Los pocos tests automatizados están en `tests/` y usan `unittest`: `uv run python -m unittest discover tests` (necesita un `.env` válido, pero no conecta con PostgreSQL ni S3). No sustituyen las verificaciones anteriores. Si agregas pruebas, sigue las convenciones del toolchain, documenta el comando en `README.md` y en `docs/development.md`, y ejecútalas antes de entregar.
 
 Después de verificar, ejecuta `git status --short` y elimina únicamente artefactos temporales creados por tus propias pruebas que no pertenezcan al entregable. Conserva archivos preexistentes o de origen incierto y menciónalos si afectan el resultado.
 

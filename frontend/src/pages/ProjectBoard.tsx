@@ -115,17 +115,19 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     void jobAction(job, target);
   };
 
+  const loading = !project && !error;
+
   return <ProjectLayout project={project} navigate={navigate} active="annotate">
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
     <div className="board-tabs"><button className="active"><FolderOpen size={16} /> Board</button>{project?.project_type_id !== 4 && <button onClick={() => navigate(`/projects/${projectId}/classes`)}><Tags size={16} /> Clases</button>}<button onClick={() => navigate(`/projects/${projectId}/versions`)}><History size={16} /> Versiones</button><button onClick={() => navigate(`/projects/${projectId}/models`)}><Bot size={16} /> Modelos</button></div>
     {error && <div className="error-message board-error">{error}</div>}
-    <div className="job-board">
+    <div className="job-board" aria-busy={loading}>
       {columns.map((column) => {
         const jobs = project?.jobs.filter((job) => job.status === column.key) || [];
         const canDrop = !dragJob || dragJob.status === column.key || JOB_TRANSITIONS[dragJob.status].includes(column.key);
-        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""} ${invalidColumn === column.key ? "drop-invalid" : ""}`} key={column.key} onDragOver={(event) => { if (!canDrop) { setInvalidColumn(column.key); return; } event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => { setDropColumn(undefined); setInvalidColumn(undefined); }} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); setInvalidColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) dropJob(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={() => setNewJobOpen(true)}><Plus size={17} /></button></div><div className="column-content">
+        return <section className={`board-column ${dropColumn === column.key ? "drop-target" : ""} ${invalidColumn === column.key ? "drop-invalid" : ""}`} key={column.key} onDragOver={(event) => { if (!canDrop) { setInvalidColumn(column.key); return; } event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropColumn(column.key); }} onDragLeave={() => { setDropColumn(undefined); setInvalidColumn(undefined); }} onDrop={(event) => { event.preventDefault(); setDropColumn(undefined); setInvalidColumn(undefined); const job = project?.jobs.find((item) => item.id === Number(event.dataTransfer.getData("text/plain"))); if (job) dropJob(job, column.key); }}><div className="column-header"><div><h2>{column.title}<span>{loading ? "…" : jobs.length}</span></h2><p>{column.subtitle}</p></div><button className="icon-button" onClick={() => setNewJobOpen(true)}><Plus size={17} /></button></div><div className="column-content">
           {jobs.map((job) => <JobCard key={job.id} job={job} menuOpen={menuJob === job.id} onMenu={() => setMenuJob(menuJob === job.id ? undefined : job.id)} onAction={(action) => void jobAction(job, action)} onOpen={() => navigate(`/jobs/${job.id}`)} onUpload={() => { setUploadJob(job.id); fileInput.current?.click(); }} onDragStart={() => setDragJob(job)} onDragEnd={() => { setDragJob(undefined); setDropColumn(undefined); setInvalidColumn(undefined); }} />)}
-          {!jobs.length && <div className="empty-column"><FolderOpen size={24} /><p>No hay jobs aquí</p></div>}
+          {loading ? [0, 1].map((index) => <div className="job-card placeholder" key={index} />) : !jobs.length && <div className="empty-column"><FolderOpen size={24} /><p>No hay jobs aquí</p></div>}
         </div></section>;
       })}
     </div>

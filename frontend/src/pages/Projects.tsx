@@ -118,7 +118,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
 function ProjectCard({ project, menuOpen, onMenu, onOpen, onDelete, onMerge, onCopy }: { project: Project; menuOpen: boolean; onMenu: () => void; onOpen: () => void; onDelete?: () => void; onMerge?: () => void; onCopy?: () => void }) {
   return <article className="project-card">
     <button className="project-card-open" onClick={onOpen}>
-      <div className="project-card-image">{project.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image`} alt="" /> : <Image size={34} />}</div>
+      <div className="project-card-image">{project.thumbnail_task_id ? <img src={`/api/tasks/${project.thumbnail_task_id}/image?thumb=true`} alt="" /> : <Image size={34} />}</div>
       <div className="project-card-body"><span className="project-type">{project.project_type}</span><h2>{project.name}</h2><p>{project.image_count} imágenes · {project.annotated_count} etiquetadas</p><div className="class-dots">{project.classes.slice(0, 4).map((item) => <i key={item.id} style={{ background: item.color }} />)}</div></div>
     </button>
     {onDelete && <div className="project-menu-wrap"><button className="job-menu-button" aria-label={`Opciones de ${project.name}`} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); onMenu(); }}><MoreVertical size={18} /></button>{menuOpen && <div className="context-menu" onClick={(event) => event.stopPropagation()}>{onMerge && <button onClick={onMerge}><Combine size={15} /> Fusionar proyectos…</button>}{onCopy && <button onClick={onCopy}><Copy size={15} /> Copiar etiquetas…</button>}<button className="danger" onClick={onDelete}><Trash2 size={15} /> Eliminar proyecto</button></div>}</div>}

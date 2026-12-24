@@ -41,9 +41,14 @@ def copy_image(source_key: str, destination_key: str) -> None:
     client.copy_object(Bucket=S3_BUCKET, Key=destination_key, CopySource={"Bucket": S3_BUCKET, "Key": source_key})
 
 
+def thumb_key(key: str) -> str:
+    return f"thumbs/{key}"
+
+
 def delete_images(keys: list[str]) -> None:
     for key in keys:
         client.delete_object(Bucket=S3_BUCKET, Key=key)
+        client.delete_object(Bucket=S3_BUCKET, Key=thumb_key(key))
 
 
 def upload_file(key: str, path: str) -> None:

@@ -272,6 +272,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .done-badge { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #c4b5fd; background: #1e2633dd; }
 .image-card > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #d1dae6; font-size: 10px; margin: 8px 0 3px; }
 .image-card > small { display: block; color: #59799e; font-size: 9px; }
+.placeholder { background: #232e3d; animation: placeholder 1.4s ease-in-out infinite; }
+.job-card.placeholder { height: 118px; }
+.image-card > span.placeholder { width: 70%; height: 10px; border-radius: 4px; }
+@keyframes placeholder { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }
 .empty-images { min-height: 430px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #59799e; text-align: center; }
 .empty-images h2 { color: #d1dae6; font-size: 17px; margin: 16px 0 7px; }
 .empty-images p { font-size: 11px; margin: 0 0 20px; }
