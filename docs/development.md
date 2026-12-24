@@ -83,7 +83,7 @@ La imagen instala las dependencias desde `uv.lock` en una capa anterior a `COPY 
 Alembic es la única vía para cambiar el esquema; la app ejecuta `upgrade head` al arrancar. Tras modificar un modelo en `infrastructure/database.py`:
 
 ```bash
-uv run alembic revision --autogenerate --rev-id 0005 -m "descripcion corta"
+uv run alembic revision --autogenerate --rev-id 0006 -m "descripcion corta"
 uv run alembic upgrade head
 uv run alembic check      # falla si los modelos y la base no coinciden
 ```

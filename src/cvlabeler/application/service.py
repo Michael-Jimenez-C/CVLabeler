@@ -118,6 +118,11 @@ def sanitize_image(stream) -> tuple[bytes, str]:
     return buffer.getvalue(), IMAGE_FORMATS[image_format]
 
 
+def image_size(data: bytes) -> tuple[int, int]:
+    with Image.open(BytesIO(data)) as image:
+        return image.size
+
+
 def encrypt_stored_api_keys() -> None:
     """Cifra las API keys guardadas en texto plano antes de que existiera el cifrado en reposo."""
     with Session(bind=engine) as db:
@@ -595,7 +600,9 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             key = f"projects/{target.id}/{uuid4().hex}"
             storage.copy_image(resource.prefix, key)
             copied.append(key)
-            new_resource = Resource(name=resource.name, workspace_id=target.workspace_id, prefix=key, type=resource.type)
+            new_resource = Resource(
+                name=resource.name, workspace_id=target.workspace_id, prefix=key, type=resource.type, width=resource.width, height=resource.height
+            )
             db.add(new_resource)
             db.flush()
             db.add(

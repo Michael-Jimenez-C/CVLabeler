@@ -111,6 +111,9 @@ class Resource(Base):
     workspace_id: Mapped[str] = mapped_column(UuidText, ForeignKey("workspaces.id"))
     prefix: Mapped[str] = mapped_column(String(255), unique=True)
     type: Mapped[int] = mapped_column(ForeignKey("resource_types.id"))
+    # Píxeles de la imagen: NULL si falta medirla y 0 si no se puede leer.
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 

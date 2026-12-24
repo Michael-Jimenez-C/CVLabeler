@@ -13,6 +13,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/import/roboflow-universe` | `RoboflowUniverseImport` (clonado de un proyecto público de Roboflow Universe por URL o `workspace/proyecto`; solo admins) |
 | `/projects/{id}` | `ProjectBoard` |
 | `/projects/{id}/dataset` | `Dataset` (imágenes de todos los jobs con filtros y acciones en lote) |
+| `/projects/{id}/health` | `Health` (balance de clases, mapa de calor, tamaños y anotaciones sospechosas) |
 | `/projects/{id}/classes` | `Classes` (edición, fusión y eliminación de clases, con confirmación y progreso para operaciones sobre anotaciones) |
 | `/projects/{id}/versions` | `Versions` |
 | `/projects/{id}/models` | `Models` (modelos de preetiquetado por método API, LLM o YOLO, solicitudes recientes con refresco automático mientras hay trabajo en cola y contrato API; solo admins crean, editan o eliminan, el rol se obtiene de `GET /api/organization`) |
@@ -71,6 +72,10 @@ El formulario de `Models` cambia según el método: API (URL, API key, vigencia 
 ## Vista Dataset
 
 `Dataset` muestra las imágenes de todos los jobs del proyecto, etiquetadas o no, en páginas de 100 (`GET /api/projects/{id}/tasks`) y con la misma tarjeta que `JobGrid` (`TaskCard`). Filtra por nombre, clase, split y etiquetador, que es el asignado del job: no se registra quién dibujó cada anotación. La selección se conserva al cambiar de página y se vacía al cambiar un filtro, para no borrar imágenes que ya no se ven. Permite cambiar el split, mover a otro job y eliminar con confirmación, en lotes de 1000; si un lote falla, los anteriores ya están aplicados y sus imágenes salen de la selección. Las pestañas del proyecto están en `ProjectTabs` (`Layout.tsx`).
+
+## Vista Salud
+
+`Health` muestra `GET /api/projects/{id}/health` (criterios en `docs/api.md`) y oculta lo que no aplica: sin mapa de calor, objetos ni sospechosas en clasificación y captioning, y sin balance de clases en captioning. El mapa de calor se filtra por clase en el navegador, porque la respuesta trae una rejilla por clase. Las anotaciones sospechosas usan `TaskCard` con solo las señaladas y abren la imagen en el editor. Los gráficos son HTML y CSS, sin librería.
 
 ## Editor de anotaciones
 

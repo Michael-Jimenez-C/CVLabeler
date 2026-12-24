@@ -8,6 +8,7 @@ import Projects from "./pages/Projects";
 import ProjectBoard from "./pages/ProjectBoard";
 import Upload from "./pages/Upload";
 import Dataset from "./pages/Dataset";
+import Health from "./pages/Health";
 import Versions from "./pages/Versions";
 import Classes from "./pages/Classes";
 import Models from "./pages/Models";
@@ -52,6 +53,7 @@ export default function App() {
 
   const projectMatch = path.match(/^\/projects\/(\d+)$/);
   const datasetMatch = path.match(/^\/projects\/(\d+)\/dataset$/);
+  const healthMatch = path.match(/^\/projects\/(\d+)\/health$/);
   const versionsMatch = path.match(/^\/projects\/(\d+)\/versions$/);
   const classesMatch = path.match(/^\/projects\/(\d+)\/classes$/);
   const modelsMatch = path.match(/^\/projects\/(\d+)\/models$/);
@@ -68,6 +70,7 @@ export default function App() {
   if (path === "/import/roboflow-universe") return <RoboflowUniverseImport {...common} user={user} />;
   if (projectMatch) return <ProjectBoard {...common} projectId={Number(projectMatch[1])} />;
   if (datasetMatch) return <Dataset {...common} projectId={Number(datasetMatch[1])} />;
+  if (healthMatch) return <Health {...common} projectId={Number(healthMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (classesMatch) return <Classes {...common} projectId={Number(classesMatch[1])} />;
   if (modelsMatch) return <Models {...common} projectId={Number(modelsMatch[1])} />;

@@ -137,6 +137,8 @@ Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionar
 
 La pestaña **Dataset** reúne las imágenes de todos los jobs del proyecto. Se filtran por nombre, clase, split o etiquetador (la persona asignada al job) y, al seleccionar varias, se les puede cambiar el split, moverlas a otro job o eliminarlas de forma permanente.
 
+La pestaña **Salud** analiza las imágenes etiquetadas: balance de clases y splits, imágenes nulas, tamaños, un mapa de calor de posiciones y las anotaciones sospechosas (diminutas, repetidas, que cubren toda la imagen o con clases en conflicto), con acceso directo a cada imagen para corregirlas.
+
 Los admins tienen dos acciones más en el menú de cada tarjeta de proyecto. **Fusionar proyectos** trae a ese proyecto los jobs, imágenes, anotaciones, versiones y modelos de otros proyectos del mismo tipo; las clases se emparejan por nombre (las que faltan se crean) y los proyectos de origen se eliminan. **Copiar etiquetas** crea en otro proyecto del mismo tipo un job con copias de las imágenes y solo las anotaciones de las clases que elijas, asignando cada una a una clase del destino o creándola; el proyecto de origen no cambia.
 
 Al dataset solo pasan las imágenes etiquetadas, incluidas las marcadas como nulas. Las que falten se mueven a un job nuevo "· sin etiquetar" para que puedas terminarlas después.

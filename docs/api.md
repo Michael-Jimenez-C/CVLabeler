@@ -64,6 +64,7 @@ Además de la sesión, las operaciones de esta tabla aceptan `Authorization: Bea
 | `POST /api/versions/{version_id}/token` | Rota el token de descarga y extiende su expiración 7 días |
 | `POST /api/projects/{project_id}/jobs` | Crea un job sin asignar |
 | `GET /api/projects/{project_id}/tasks` | Imágenes de todos los jobs del proyecto, paginadas (`page`, `page_size`, máximo 100), con filtros combinables `class_id`, `split` (`train`, `valid`, `test` o `none`), `assigned_id` (asignado del job) y `name` (contiene, sin distinguir mayúsculas) |
+| `GET /api/projects/{project_id}/health` | Salud del dataset: conteos, splits, clases con avisos y mapa de calor, tamaños y anotaciones sospechosas |
 | `PATCH /api/projects/{project_id}/tasks` | Cambia el `split` y/o mueve a `job_id` de 1 a 1000 `task_ids`; todo o nada |
 | `DELETE /api/projects/{project_id}/tasks` | Elimina de 1 a 1000 `task_ids` con sus predicciones, recursos y objetos S3; todo o nada en la base de datos |
 | `GET /api/resources` | Lista recursos del workspace activo con paginación (`page`, `page_size`, máximo 100) y filtros `resource_type`, `project_id` u `orphans_only`; devuelve `items`, totales y páginas |
@@ -151,6 +152,13 @@ Además de la sesión, las operaciones de esta tabla aceptan `Authorization: Bea
 - La autoasignación conserva el job y lo pasa a `in_progress`.
 - Los jobs se pueden renombrar (`PATCH` con `tag`) y fusionar dentro de la misma columna (`POST /api/jobs/{id}/merge`): el board ofrece el modal de fusión, que conserva el job seleccionado con más imágenes, mueve todas las tasks (con anotaciones y splits) al destino y elimina los jobs origen.
 - Las acciones en lote de la vista Dataset (`/api/projects/{id}/tasks`) están abiertas a cualquier miembro, como el borrado de jobs, y responden 404 si alguna imagen no es del proyecto. Mover imágenes sigue las transiciones de `ALLOWED_JOB_TRANSITIONS` entre el estado de su job y el del destino, y a un job `dataset` solo entran etiquetadas; si alguna no cumple responde 409 sin mover ninguna. Conserva anotaciones y splits, y los jobs de origen no se borran aunque queden vacíos. Las versiones existentes no cambian al borrar imágenes.
+- La salud del dataset (`application/health.py`) se calcula en cada petición sobre las imágenes con `done=true` de todos los jobs:
+  - `null_images` es `null` en clasificación y captioning, donde no existen imágenes nulas.
+  - Cada clase trae anotaciones, imágenes, imágenes por split y `warnings`: `empty` (sin anotaciones), `scarce` (menos del 10 % de las anotaciones de la clase más frecuente) y `missing_{split}` (el split tiene imágenes, pero ninguna con la clase).
+  - `heatmap` es una rejilla de `heatmap_size`² celdas por filas con el centro del rectángulo envolvente de cada anotación.
+  - `object_sizes` usa los umbrales de COCO (32² y 96² píxeles) sobre el área de ese rectángulo, no la del contorno.
+  - `issues` agrupa las anotaciones sospechosas: `tiny` (menos de 4 px de ancho o alto), `full_image` (al menos el 95 % de la imagen), `duplicate` y `class_conflict` (IoU de rectángulos superior a 0,9 con la misma clase o con otra). Segmentación semántica solo comprueba `tiny`. Cada motivo devuelve sus totales y hasta 24 imágenes, solo con las anotaciones señaladas.
+  - Las imágenes sin dimensiones conocidas no cuentan en los tamaños ni en `tiny`; `image_sizes.measured` indica cuántas las tienen.
 - En un job en `review`, el editor entra en modo revisión: solo lectura con un panel flotante para aprobar o rechazar cada imagen (`POST /api/tasks/{id}/review` cambia `done` sin tocar las anotaciones). Desde `JobGrid`, "Finalizar revisión" (`POST /api/jobs/{id}/finish-review`) manda las aprobadas a `dataset` y las rechazadas a un job `· rechazadas` en `in_progress` con el mismo asignado; si todas se rechazan, el job entero vuelve a `in_progress`.
 - La asignación de equipo crea un job por persona, reparte las tasks en orden cíclico conservando sus anotaciones y splits, y elimina el job original.
 - Eliminar un proyecto conserva sus imágenes como recursos sin proyecto; eliminar un job sí elimina sus recursos y archivos S3. No unifiques estos comportamientos sin una migración y una decisión explícita de producto.

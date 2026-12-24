@@ -1,5 +1,5 @@
 """Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola,
-y reintenta periódicamente los borrados de S3 pendientes.
+reintenta periódicamente los borrados de S3 pendientes y, si está libre, mide las imágenes sin dimensiones.
 
 Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
 (`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, importers
+from cvlabeler.application import cleanup, health, importers
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
 from cvlabeler.infrastructure import storage
@@ -143,18 +143,31 @@ def clean_storage(stop: threading.Event) -> None:
         logger.exception("Fallo al revisar los borrados pendientes de S3")
 
 
+def measure_images() -> bool:
+    try:
+        with SessionLocal() as db:
+            return health.measure_images(db)
+    except Exception:
+        logger.exception("Fallo al medir las imágenes sin dimensiones")
+        return False
+
+
 def run_worker(stop: threading.Event) -> None:
     logger.info("Worker de preetiquetado e importaciones iniciado")
     next_cleanup = 0.0
+    measuring = True
     while not stop.is_set():
         if time.monotonic() >= next_cleanup:
             clean_storage(stop)
             next_cleanup = time.monotonic() + CLEANUP_SECONDS
+            measuring = True
         try:
             worked = run_once(stop)
         except Exception:
             logger.exception("Fallo del worker al reclamar solicitudes; reintentando")
             worked = False
+        if not worked and measuring:
+            worked = measuring = measure_images()
         if not worked:
             stop.wait(POLL_SECONDS)
     logger.info("Worker de preetiquetado e importaciones detenido")

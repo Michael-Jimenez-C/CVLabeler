@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
+    image_size,
     normalize_keypoints,
     normalize_skeleton,
     sanitize_image,
@@ -657,7 +658,8 @@ def import_images(
             key = f"projects/{project.id}/{uuid4().hex}"
             storage.upload_image(key, BytesIO(content[0]), content[1])
             pending_keys.append(key)
-            resource = Resource(name=image.name[:255], workspace_id=project.workspace_id, prefix=key, type=int(ResourceType.IMAGE))
+            width, height = image_size(content[0])
+            resource = Resource(name=image.name[:255], workspace_id=project.workspace_id, prefix=key, type=int(ResourceType.IMAGE), width=width, height=height)
             db.add(resource)
             db.flush()
             db.add(

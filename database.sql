@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS resources (
     workspace_id UUID NOT NULL REFERENCES workspaces(id),
     prefix VARCHAR(255) NOT NULL UNIQUE,
     type SMALLINT NOT NULL REFERENCES resource_types(id),
+    width INTEGER,
+    height INTEGER,
     created_at TIMESTAMPTZ NOT NULL
 );
 
@@ -193,6 +195,7 @@ COMMENT ON COLUMN api_keys.expires_at IS 'NULL si no caduca.';
 COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Image captioning; 5 = Instance segmentation; 6 = Semantic segmentation. Valores definidos en cvlabeler.domain.ProjectType.';
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
 COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
+COMMENT ON COLUMN resources.width IS 'Ancho y alto en píxeles: NULL si el worker aún no midió la imagen y 0 si no se puede leer.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
 COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, máscaras rings (contornos con relleno par-impar), keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';

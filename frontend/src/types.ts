@@ -214,6 +214,24 @@ export interface TaskPage {
   pages: number;
 }
 
+export type HealthWarning = "empty" | "scarce" | "missing_train" | "missing_valid" | "missing_test";
+export type HealthIssueType = "tiny" | "full_image" | "duplicate" | "class_conflict";
+
+interface PixelStats { min: number; median: number; max: number }
+
+export interface DatasetHealth {
+  images: number;
+  labeled: number;
+  null_images: number | null; // null: el tipo de proyecto no admite imágenes nulas
+  annotations: number;
+  splits: Record<DatasetSplit | "none", number>;
+  classes: { id: number; annotations: number; images: number; splits: Record<DatasetSplit, number>; heatmap: number[]; warnings: HealthWarning[] }[];
+  heatmap_size: number;
+  object_sizes: Record<"small" | "medium" | "large", number>;
+  image_sizes: { measured: number; width: PixelStats | null; height: PixelStats | null; distinct: number; common: { width: number; height: number; images: number }[] };
+  issues: { type: HealthIssueType; annotations: number; images: number; tasks: Task[] }[]; // tasks: solo con las anotaciones señaladas
+}
+
 export interface TaskDetail extends Task {
   job_id: number;
   job_status: JobStatus;

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
+    image_size,
     normalize_keypoint_colors,
     normalize_keypoints,
     normalize_skeleton,
@@ -87,6 +88,7 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
     """Crea una task etiquetada por imagen en el job indicado por nombre; devuelve el job y las clases añadidas."""
     plan_labels(project, data)  # rechaza datos inválidos antes de subir nada a S3
     uploaded: list[str] = []
+    sizes: list[tuple[int, int]] = []
     try:
         for image in data.images:
             try:
@@ -95,6 +97,7 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
                 raise ValueError(f"{image.file_name}: {error}") from error
             key = f"projects/{project.id}/{uuid4().hex}"
             uploaded.append(key)
+            sizes.append(image_size(content))
             storage.upload_image(key, BytesIO(content), content_type)
         # El bloqueo evita que lotes simultáneos dupliquen clases o el job; se replanifica con las clases vigentes.
         locked = db.scalar(select(Project).where(Project.id == project.id).with_for_update().execution_options(populate_existing=True))
@@ -115,8 +118,15 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
         job.status = int(JobStatus.IN_PROGRESS)
         job.assigned_id = job.assigned_id or user.id
         db.flush()
-        for image, key, task_data in zip(data.images, uploaded, tasks_data, strict=True):
-            resource = Resource(name=PurePosixPath(image.file_name).name[:255], workspace_id=locked.workspace_id, prefix=key, type=int(ResourceType.IMAGE))
+        for image, key, (width, height), task_data in zip(data.images, uploaded, sizes, tasks_data, strict=True):
+            resource = Resource(
+                name=PurePosixPath(image.file_name).name[:255],
+                workspace_id=locked.workspace_id,
+                prefix=key,
+                type=int(ResourceType.IMAGE),
+                width=width,
+                height=height,
+            )
             db.add(resource)
             db.flush()
             db.add(

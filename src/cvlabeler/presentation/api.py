@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, exporters, importers, prelabeling, service
+from cvlabeler.application import cleanup, exporters, health, importers, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     assign_task_splits,
@@ -26,6 +26,7 @@ from cvlabeler.application.service import (
     delete_tasks,
     delete_workspace,
     get_valid_invitation,
+    image_size,
     job_dict,
     merge_projects,
     move_tasks,
@@ -1042,6 +1043,16 @@ async def list_project_tasks(
     return await to_thread(work)
 
 
+@router.get("/projects/{project_id}/health")
+async def get_project_health(
+    project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+):
+    def work():
+        return health.project_health(db, user_project(db, user, project_id, workspace_id))
+
+    return await to_thread(work)
+
+
 @router.patch("/projects/{project_id}/tasks", status_code=204)
 async def update_project_tasks(
     project_id: int,
@@ -1375,11 +1386,14 @@ async def upload_tasks(
                 storage.upload_image(key, BytesIO(data), content_type)
             except (ClientError, BotoCoreError, OSError) as error:
                 raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
+            width, height = image_size(data)
             resource = Resource(
                 name=filename,
                 workspace_id=job.project.workspace_id,
                 prefix=key,
                 type=int(ResourceType.IMAGE),
+                width=width,
+                height=height,
             )
             db.add(resource)
             db.flush()

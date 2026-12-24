@@ -14,6 +14,7 @@ cvlabeler/
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
+│       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
@@ -22,7 +23,7 @@ cvlabeler/
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
 │       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
 │       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
-│       │   └── worker.py               # Cola de preetiquetado e importaciones, y borrados S3 pendientes, en background (hilo embebido o proceso aparte)
+│       │   └── worker.py               # Cola de preetiquetado e importaciones, borrados S3 pendientes y medición de imágenes, en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
@@ -56,6 +57,7 @@ cvlabeler/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
 │   │       ├── Dataset.tsx             # Imágenes de todo el proyecto, filtros y acciones en lote
+│   │       ├── Health.tsx              # Balance de clases, mapa de calor, tamaños y anotaciones sospechosas
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
