@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
     normalize_keypoint_colors,
@@ -134,9 +135,8 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
             locked.project_metadata = {**locked.project_metadata, "classes": classes}
         db.commit()
     except BaseException:
-        db.rollback()
         try:
-            storage.delete_images(uploaded)
+            cleanup.rollback_and_delete(db, uploaded)
         except Exception:
             logger.exception("No se pudieron borrar las imágenes S3 de una importación fallida")
         raise

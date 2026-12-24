@@ -48,8 +48,8 @@ def thumb_key(key: str) -> str:
     return f"thumbs/{key}"
 
 
-def delete_objects(keys: list[str]) -> None:
-    """Borra objetos sin propagar los fallos de S3: registra las claves que quedan huérfanas."""
+def delete_objects(keys: list[str]) -> list[str]:
+    """Borra objetos sin propagar los fallos de S3 y devuelve las claves que no se pudieron borrar."""
     failed = []
     for index, key in enumerate(keys):
         try:
@@ -64,10 +64,13 @@ def delete_objects(keys: list[str]) -> None:
             break
     if failed:
         logger.error("No se pudieron borrar %s objetos de S3 (%s): %s", len(failed), reason, ", ".join(failed))
+    return failed
 
 
-def delete_images(keys: list[str]) -> None:
-    delete_objects([item for key in keys for item in (key, thumb_key(key))])
+def delete_images(keys: list[str]) -> list[str]:
+    """Borra cada imagen y su miniatura; devuelve las imágenes que quedaron incompletas."""
+    failed = set(delete_objects([item for key in keys for item in (key, thumb_key(key))]))
+    return [key for key in keys if key in failed or thumb_key(key) in failed]
 
 
 def upload_file(key: str, path: str) -> None:
@@ -137,13 +140,13 @@ def cache_stream(key: str, chunks: Iterable[bytes], content_type: str) -> Iterat
         raise
 
 
-def delete_prefix(prefix: str) -> None:
+def delete_prefix(prefix: str) -> bool:
     try:
         keys = list_keys(prefix)
     except (BotoCoreError, ClientError) as error:
         logger.error("No se pudo borrar el prefijo de S3 %s: %s", prefix, error)
-        return
-    delete_objects(keys)
+        return False
+    return not delete_objects(keys)
 
 
 def download_file(key: str, path: str) -> None:

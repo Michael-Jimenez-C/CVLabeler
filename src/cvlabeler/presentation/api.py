@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import exporters, importers, prelabeling, service
+from cvlabeler.application import cleanup, exporters, importers, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     assign_task_splits,
@@ -390,15 +390,12 @@ async def delete_organization(
         require_admin(db, user, workspace_id)
         if data.confirmation != "ELIMINAR":
             raise HTTPException(status_code=400, detail="Escribe ELIMINAR para confirmar el borrado")
-        keys = delete_workspace(db, workspace_id)
-        db.commit()
+        cleanup.commit_and_delete(db, delete_workspace(db, workspace_id))
         membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
         if membership:
             request.session["workspace_id"] = membership.workspace_id
         else:
             request.session.pop("workspace_id", None)
-        if keys:
-            storage.delete_images(keys)
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -658,9 +655,8 @@ async def delete_account(data: AccountDeleteInput, request: Request, db: Session
             keys = close_account(db, user)
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        cleanup.commit_and_delete(db, keys)
         request.session.clear()
-        if keys:
-            storage.delete_images(keys)
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -814,9 +810,7 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
         require_admin(db, user, workspace_id)
         weights = prelabeling.delete_project_models(db, [project.id])
         db.delete(project)
-        db.commit()
-        if weights:
-            storage.delete_images(weights)
+        cleanup.commit_and_delete(db, weights)
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -907,8 +901,7 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
         version = version_or_404(db, version_id)
         user_project(db, user, version.project_id, workspace_id)
         db.delete(version)
-        db.commit()
-        storage.delete_prefix(exporters.version_storage_prefix(version.key))
+        cleanup.commit_and_delete(db, [exporters.version_storage_prefix(version.key)])
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1087,9 +1080,7 @@ async def delete_project_tasks(
 ):
     def work():
         tasks = project_tasks(db, user_project(db, user, project_id, workspace_id), data.task_ids)
-        keys = delete_tasks(db, tasks)
-        db.commit()
-        storage.delete_images(keys)
+        cleanup.commit_and_delete(db, delete_tasks(db, tasks))
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1189,8 +1180,7 @@ async def delete_resources(
         deletable = [resource for resource in resources if resource.id not in attached]
         for resource in deletable:
             db.delete(resource)
-        db.commit()
-        storage.delete_images([resource.prefix for resource in deletable])
+        cleanup.commit_and_delete(db, [resource.prefix for resource in deletable])
         return {"deleted": len(deletable), "skipped": len(resources) - len(deletable)}
 
     return await to_thread(work)
@@ -1206,8 +1196,7 @@ async def delete_resource(
             raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
         key = resource.prefix
         db.delete(resource)
-        db.commit()
-        storage.delete_images([key])
+        cleanup.commit_and_delete(db, [key])
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1354,9 +1343,7 @@ async def assign_job(
 async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         job = user_job(db, user, job_id, workspace_id)
-        keys = service.delete_job(db, job)
-        db.commit()
-        storage.delete_images(keys)
+        cleanup.commit_and_delete(db, service.delete_job(db, job))
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1580,9 +1567,7 @@ async def upload_model_weights(
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
         previous = (model.config or {}).get("weights_key")
         model.config = {**(model.config or {}), "weights_key": key, "weights_name": filename[:255], "class_names": class_names}
-        db.commit()
-        if previous:
-            storage.delete_images([previous])
+        cleanup.commit_and_delete(db, [previous] if previous else [])
         return prelabeling.model_dict(model)
 
     return await to_thread(work)
@@ -1611,10 +1596,7 @@ async def remove_model(model_id: int, db: Session = Depends(get_db), user: User 
     def work():
         model = user_model(db, user, model_id, workspace_id)
         require_admin(db, user, workspace_id)
-        weights = prelabeling.delete_model(db, model)
-        db.commit()
-        if weights:
-            storage.delete_images(weights)
+        cleanup.commit_and_delete(db, prelabeling.delete_model(db, model))
         return Response(status_code=204)
 
     return await to_thread(work)

@@ -250,6 +250,16 @@ class VersionItem(Base):
     task: Mapped[Task | None] = relationship()
 
 
+class PendingDeletion(Base):
+    """Objeto S3 por borrar. Una clave terminada en "/" es un prefijo completo."""
+
+    __tablename__ = "pending_deletions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 

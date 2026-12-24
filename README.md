@@ -114,7 +114,7 @@ uv run uvicorn main:app --app-dir src
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
 | `YOLO_DEVICE` | `none`, `cpu` o `cuda`: habilita el preetiquetado con pesos YOLO y, en Compose, la variante de PyTorch de la imagen. |
 | `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos y de Roboflow. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
-| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado e importaciones dentro de la app; Compose usa el servicio `worker`. |
+| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado, importaciones y limpieza de S3 dentro de la app; Compose usa el servicio `worker`. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 

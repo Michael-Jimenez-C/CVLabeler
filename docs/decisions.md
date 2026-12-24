@@ -84,3 +84,9 @@ La herramienta también está en bounding boxes, donde guarda la máscara y no s
 ## 2026-12-23 — Ediciones simultáneas: mostrar el asignado en vez de detectar conflictos
 
 El flujo previsto es un job por persona, así que el tablero muestra el nombre del asignado para evitar que dos personas editen lo mismo. No se bloquea a quien no está asignado ni se comprueba si la imagen cambió desde que se abrió: si dos sesiones guardan la misma imagen, prevalece el último guardado, por ahora no es prioridad implementar un mensaje para este evento ya que no se deberia hacer.
+
+## 2026-12-23 — Borrados de S3 pendientes en la base de datos
+
+PostgreSQL y S3 no comparten transacción, así que un fallo de S3 tras confirmar un borrado dejaba archivos huérfanos. Las claves se guardan en `pending_deletions` en la misma transacción que elimina las filas, no solo cuando S3 falla: así también se cubre una caída del proceso entre ambos pasos. La petición sigue intentando el borrado al momento y el worker existente reintenta lo que quede, sin otro servicio ni dependencias. Repetir un borrado es inocuo, por lo que varios workers no necesitan coordinarse.
+
+Esto exige que una clave borrada no se reutilice nunca. Las imágenes ya usaban UUID; el prefijo de las versiones lleva ahora un sufijo aleatorio, porque el número se repite al borrar la última versión y un borrado pendiente habría eliminado la nueva. No se compara el contenido de S3 con la base: listar todo el bucket es costoso y podría borrar subidas aún sin confirmar. Cuándo revisarla: si aparecen huérfanos por otras vías, como una caída del proceso a mitad de una subida.

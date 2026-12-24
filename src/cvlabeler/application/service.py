@@ -9,7 +9,7 @@ from PIL import ExifTags, Image, ImageOps
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import exporters
+from cvlabeler.application import cleanup, exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
@@ -231,8 +231,7 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
     keys = list(db.scalars(select(Resource.prefix).where(Resource.workspace_id == workspace_id)))
     version_keys = list(db.scalars(select(DatasetVersion.key).where(DatasetVersion.project_id.in_(project_ids))))
-    for key in version_keys:
-        keys.extend(storage.list_keys(exporters.version_storage_prefix(key)))
+    keys.extend(exporters.version_storage_prefix(key) for key in version_keys)
     db.execute(delete(VersionItem).where(VersionItem.version_id.in_(version_ids)))
     db.execute(delete(Prediction).where(Prediction.task_id.in_(task_ids)))
     db.execute(delete(Task).where(Task.project_id.in_(project_ids)))
@@ -280,7 +279,6 @@ def close_account(db: Session, user: User) -> list[str]:
     user.name = "Cuenta eliminada"
     user.email = f"deleted-{user.id}@deleted.invalid"
     user.password_hash = ""
-    db.commit()
     return keys
 
 
@@ -606,9 +604,8 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
         target.project_metadata = {**target.project_metadata, "classes": classes}
         db.commit()
     except BaseException:
-        db.rollback()
         try:
-            storage.delete_images(copied)
+            cleanup.rollback_and_delete(db, copied)
         except Exception:
             logger.exception("No se pudieron borrar las copias S3 de una copia de etiquetas fallida")
         raise
@@ -730,7 +727,8 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         splits = planned_splits(tasks, data.split_proportions)
     items = [ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data)) for task in tasks]
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
-    prefix = f"exports/{project.id}/versions/v{number}/"
+    # Sufijo único: el número se reutiliza al borrar la última versión y podría haber un borrado pendiente de su prefijo.
+    prefix = f"exports/{project.id}/versions/v{number}-{uuid4().hex[:8]}/"
     raw_prefix = f"{prefix}raw/"
     thumb_keys = {}
     try:
@@ -745,7 +743,7 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         for task_id, thumbnail in thumbs:
             storage.upload_bytes(thumb_keys[task_id], thumbnail)
     except Exception:
-        storage.delete_prefix(prefix)
+        cleanup.rollback_and_delete(db, [prefix])
         raise
     version = DatasetVersion(
         number=number,

@@ -1,4 +1,5 @@
-"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola.
+"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola,
+y reintenta periódicamente los borrados de S3 pendientes.
 
 Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
 (`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
@@ -8,6 +9,7 @@ importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver app
 
 import logging
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -15,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import importers
+from cvlabeler.application import cleanup, importers
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
 from cvlabeler.infrastructure import storage
@@ -25,6 +27,7 @@ from cvlabeler.presentation.schemas import PredictionResultInput
 logger = logging.getLogger("cvlabeler.worker")
 
 POLL_SECONDS = 2
+CLEANUP_SECONDS = 300
 STALE_AFTER = timedelta(minutes=30)
 MAX_REPORTED_ERRORS = 5
 
@@ -132,9 +135,21 @@ def run_once(stop: threading.Event) -> bool:
         return True
 
 
+def clean_storage(stop: threading.Event) -> None:
+    try:
+        with SessionLocal() as db:
+            cleanup.purge_pending(db, stop)
+    except Exception:
+        logger.exception("Fallo al revisar los borrados pendientes de S3")
+
+
 def run_worker(stop: threading.Event) -> None:
     logger.info("Worker de preetiquetado e importaciones iniciado")
+    next_cleanup = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_cleanup:
+            clean_storage(stop)
+            next_cleanup = time.monotonic() + CLEANUP_SECONDS
         try:
             worked = run_once(stop)
         except Exception:

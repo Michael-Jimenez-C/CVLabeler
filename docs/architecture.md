@@ -13,6 +13,7 @@ cvlabeler/
 │       ├── worker.py                   # Entrada `python -m cvlabeler.worker` del worker independiente
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
+│       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
@@ -21,7 +22,7 @@ cvlabeler/
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
 │       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
 │       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
-│       │   └── worker.py               # Cola de preetiquetado e importaciones en background (hilo embebido o proceso aparte)
+│       │   └── worker.py               # Cola de preetiquetado e importaciones, y borrados S3 pendientes, en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)

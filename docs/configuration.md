@@ -18,7 +18,7 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `DATAB
 | `FRONTEND_DIST` | `frontend/dist`; normalmente no necesita override |
 | `PUBLIC_URL` | Opcional; URL base pública que se entrega a los modelos de preetiquetado para `image_url` y `results_url`. Sin valor se usa la URL base de la petición (puede ser incorrecta detrás de un proxy) |
 | `YOLO_DEVICE` | `none` (predeterminado): oculta y rechaza el método YOLO en backend y frontend. `cpu` o `cuda`: lo habilita y elige el dispositivo de inferencia. En Compose es también el argumento de build que instala PyTorch CPU (`yolo-cpu`) o con CUDA (`yolo-cuda`) |
-| `EMBEDDED_WORKER` | `true`: la app arranca en un hilo el worker de preetiquetado, que también procesa las importaciones desde Roboflow. Con `false` hay que ejecutar `python -m cvlabeler.worker` aparte (Compose lo hace en el servicio `worker`) |
+| `EMBEDDED_WORKER` | `true`: la app arranca en un hilo el worker de preetiquetado, que también procesa las importaciones desde Roboflow y reintenta los borrados de S3 pendientes. Con `false` hay que ejecutar `python -m cvlabeler.worker` aparte (Compose lo hace en el servicio `worker`) |
 | `MODEL_CACHE_DIR` | Carpeta local del worker para cachear pesos `.pt` descargados de S3; por defecto `<tmp>/cvlabeler-models` (volumen `model_cache` en Compose) |
 | `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes en base64 o hexadecimal (`openssl rand -base64 32`) con la que se cifran en reposo, con AES-256-GCM, las API keys de los modelos y las de Roboflow. Sin ella no se pueden guardar API keys y las cifradas no se pueden usar; un valor mal formado impide arrancar. Debe ser la misma en la app y en el worker, y si cambia hay que volver a introducir las API keys |
 

@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
     normalize_keypoints,
@@ -672,9 +673,8 @@ def import_images(
         pending_keys = []
     finally:
         if pending_keys:
-            db.rollback()
             try:
-                storage.delete_images(pending_keys)
+                cleanup.rollback_and_delete(db, pending_keys)
             except Exception:
                 logger.exception("No se pudieron borrar las imágenes S3 de un lote de importación fallido")
 
