@@ -2,7 +2,7 @@
 
 Herramienta open source de etiquetado de imágenes con bounding boxes, polígonos, segmentación de instancias y semántica, clasificación, keypoints e image captioning. Incluye autenticación, proyectos, jobs, carga de imágenes a almacenamiento S3 y un editor SVG con coordenadas normalizadas.
 
-Las imágenes subidas se re-codifican en el servidor (solo PNG/JPG/WEBP reales, máximo 25 MB por archivo) y se sirven con streaming y cabeceras de seguridad. El login bloquea tras 5 intentos fallidos durante 10 minutos, con bloqueos crecientes hasta 1 hora. Los enlaces de descarga de versiones usan un token con vigencia de 7 días, renovable desde el diálogo de descarga.
+Las imágenes subidas se re-codifican en el servidor (solo PNG/JPG/WEBP reales, máximo 25 MB por archivo), con la orientación EXIF aplicada y una pérdida de calidad mínima, y se sirven con streaming y cabeceras de seguridad. El login bloquea tras 5 intentos fallidos durante 10 minutos, con bloqueos crecientes hasta 1 hora. Los enlaces de descarga de versiones usan un token con vigencia de 7 días, renovable desde el diálogo de descarga.
 
 ## Registro e invitaciones
 

@@ -19,7 +19,6 @@ from io import BufferedReader, BytesIO
 from typing import TypeVar
 from zipfile import BadZipFile, ZipFile
 
-from PIL import Image, ImageOps
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -54,7 +53,6 @@ MAX_RETRY_AFTER = 120
 MAX_KEYPOINT_EXPORTS = 3
 MATCH_TOLERANCE = 0.002  # fracción de la imagen; los exports redondean y pueden cambiar la resolución
 MAX_LISTED_IMAGES = 10
-EXIF_ORIENTATION = 0x0112
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 # Un job `complete` cuyas imágenes no llegaron al dataset todavía necesita una decisión: queda en revisión.
 ROBOFLOW_JOB_STATUSES = {"assigned": JobStatus.IN_PROGRESS, "review": JobStatus.REVIEW, "complete": JobStatus.REVIEW}
@@ -457,19 +455,6 @@ def read_project(db: Session, job_id: str, source: Source, project_type: Project
 
 # --- Escritura ----------------------------------------------------------------------------------
 
-def oriented(content: bytes) -> bytes:
-    """Aplica la rotación EXIF, que `sanitize_image` descarta: Roboflow anota sobre la imagen ya girada."""
-    try:
-        with Image.open(BytesIO(content)) as image:
-            if image.format != "JPEG" or image.getexif().get(EXIF_ORIENTATION, 1) == 1:
-                return content
-            buffer = BytesIO()
-            ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="JPEG", quality=95)
-            return buffer.getvalue()
-    except Exception:
-        return content  # sanitize_image decide si es una imagen válida
-
-
 def load_image(source: Source, image_id: str) -> tuple[bytes, str] | None:
     """Imagen original; si su enlace no es accesible usa el firmado, que caduca a los 15 minutos y por eso se pide aquí."""
     try:
@@ -483,7 +468,7 @@ def load_image(source: Source, image_id: str) -> tuple[bytes, str] | None:
                 if error.status in (401, 403, 404, 410):
                     continue
                 raise
-            return sanitize_image(BytesIO(content if len(content) > MAX_IMAGE_BYTES else oriented(content)))
+            return sanitize_image(BytesIO(content))
     except ValueError:
         return None
     except roboflow.RoboflowError as error:

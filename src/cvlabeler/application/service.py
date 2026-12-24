@@ -5,7 +5,7 @@ from math import cos, pi, sin
 from random import shuffle
 from uuid import uuid4
 
-from PIL import Image
+from PIL import ExifTags, Image, ImageOps
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
@@ -56,7 +56,31 @@ IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 logger = logging.getLogger(__name__)
 
 
+def is_lossless_webp(data: bytes) -> bool:
+    offset = 12
+    while offset + 8 <= len(data):
+        chunk = data[offset:offset + 4]
+        if chunk in (b"VP8 ", b"VP8L"):
+            return chunk == b"VP8L"
+        size = int.from_bytes(data[offset + 4:offset + 8], "little")
+        offset += 8 + size + size % 2
+    return False
+
+
+def encoding_options(image: Image.Image, data: bytes, rotated: bool) -> dict:
+    """Opciones para recodificar con la menor pérdida; Pillow usa por defecto calidad 75 en JPEG y 80 en WEBP."""
+    if image.format == "WEBP":
+        return {"lossless": True} if is_lossless_webp(data) else {"quality": 95}
+    if image.format != "JPEG":
+        return {}
+    if rotated or image.mode not in ("RGB", "L"):
+        return {"quality": 95, "subsampling": 0}
+    # Con las tablas originales apenas hay pérdida; al girar no sirven, porque los bloques dejan de coincidir.
+    return {"quality": "keep"}
+
+
 def sanitize_image(stream) -> tuple[bytes, str]:
+    """Recodifica la imagen sin metadatos, con la orientación EXIF ya aplicada a los píxeles."""
     data = stream.read(MAX_IMAGE_BYTES + 1)
     if len(data) > MAX_IMAGE_BYTES:
         raise ValueError("La imagen supera el límite de 25 MB")
@@ -67,13 +91,21 @@ def sanitize_image(stream) -> tuple[bytes, str]:
         image.load()
     except Exception as error:
         raise ValueError("El archivo no es una imagen válida") from error
-    if image.format not in IMAGE_FORMATS:
+    image_format = image.format
+    if image_format not in IMAGE_FORMATS:
         raise ValueError("Formato no admitido: solo PNG, JPG o WEBP")
-    buffer = BytesIO()
-    if image.format == "JPEG" and image.mode not in ("RGB", "L"):
+    rotated = False
+    try:
+        rotated = image.getexif().get(ExifTags.Base.Orientation, 1) in range(2, 9)
+        ImageOps.exif_transpose(image, in_place=True)
+    except Exception:
+        logger.warning("Se ignoró la orientación de una imagen con EXIF ilegible")
+    options = encoding_options(image, data, rotated)
+    if image_format == "JPEG" and image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
-    image.save(buffer, format=image.format)
-    return buffer.getvalue(), IMAGE_FORMATS[image.format]
+    buffer = BytesIO()
+    image.save(buffer, format=image_format, **options)
+    return buffer.getvalue(), IMAGE_FORMATS[image_format]
 
 
 def encrypt_stored_api_keys() -> None:
