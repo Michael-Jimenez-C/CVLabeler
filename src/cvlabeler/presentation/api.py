@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import exporters, importers, prelabeling
+from cvlabeler.application import exporters, importers, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     assign_task_splits,
@@ -23,6 +23,7 @@ from cvlabeler.application.service import (
     copy_project_labels,
     create_project,
     create_version,
+    delete_tasks,
     delete_workspace,
     get_valid_invitation,
     job_dict,
@@ -49,7 +50,6 @@ from cvlabeler.infrastructure.database import (
     IntegrationCredential,
     LabelingJob,
     ModelRecord,
-    Prediction,
     PredictionRequest,
     Project,
     Resource,
@@ -908,10 +908,7 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
         user_project(db, user, version.project_id, workspace_id)
         db.delete(version)
         db.commit()
-        try:
-            storage.delete_prefix(exporters.version_storage_prefix(version.key))
-        except ClientError:
-            pass
+        storage.delete_prefix(exporters.version_storage_prefix(version.key))
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1090,14 +1087,7 @@ async def delete_project_tasks(
 ):
     def work():
         tasks = project_tasks(db, user_project(db, user, project_id, workspace_id), data.task_ids)
-        resources = [task.resource for task in tasks]
-        keys = [resource.prefix for resource in resources]
-        db.execute(delete(Prediction).where(Prediction.task_id.in_([task.id for task in tasks])))
-        for task in tasks:
-            db.delete(task)
-        db.flush()
-        for resource in resources:
-            db.delete(resource)
+        keys = delete_tasks(db, tasks)
         db.commit()
         storage.delete_images(keys)
         return Response(status_code=204)
@@ -1364,13 +1354,7 @@ async def assign_job(
 async def delete_job(job_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         job = user_job(db, user, job_id, workspace_id)
-        resources = db.scalars(select(Resource).join(Task, Task.resource_id == Resource.id).where(Task.labeling_job_id == job.id)).all()
-        keys = [resource.prefix for resource in resources]
-        prelabeling.delete_job_predictions(db, job.id)
-        db.delete(job)
-        db.flush()
-        for resource in resources:
-            db.delete(resource)
+        keys = service.delete_job(db, job)
         db.commit()
         storage.delete_images(keys)
         return Response(status_code=204)

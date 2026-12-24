@@ -2,7 +2,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from cvlabeler.infrastructure import storage
 from cvlabeler.presentation.api import stream_s3_thumbnail
 from PIL import Image
@@ -27,6 +27,20 @@ class ThumbnailTest(unittest.TestCase):
         with patch.object(storage, "client") as client:
             storage.delete_images(["projects/1/a"])
         self.assertEqual([call.kwargs["Key"] for call in client.delete_object.call_args_list], ["projects/1/a", "thumbs/projects/1/a"])
+
+    def test_a_rejected_key_is_logged_and_does_not_stop_the_rest(self):
+        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR") as logs:
+            client.delete_object.side_effect = [MISSING, None, None, None]
+            storage.delete_images(["projects/1/a", "projects/1/b"])
+        self.assertEqual(client.delete_object.call_count, 4)
+        self.assertTrue(logs.output[0].endswith(": projects/1/a"))
+
+    def test_without_connection_logs_every_key_after_one_attempt(self):
+        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR") as logs:
+            client.delete_object.side_effect = EndpointConnectionError(endpoint_url="http://s3")
+            storage.delete_images(["projects/1/a", "projects/1/b"])
+        client.delete_object.assert_called_once()
+        self.assertTrue(logs.output[0].endswith(": projects/1/a, thumbs/projects/1/a, projects/1/b, thumbs/projects/1/b"))
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Iterable, Iterator
 from typing import BinaryIO
@@ -7,6 +8,8 @@ from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from cvlabeler.config import S3_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT_URL, S3_SECRET_KEY
+
+logger = logging.getLogger(__name__)
 
 client = boto3.client(
     "s3",
@@ -45,10 +48,26 @@ def thumb_key(key: str) -> str:
     return f"thumbs/{key}"
 
 
+def delete_objects(keys: list[str]) -> None:
+    """Borra objetos sin propagar los fallos de S3: registra las claves que quedan huérfanas."""
+    failed = []
+    for index, key in enumerate(keys):
+        try:
+            client.delete_object(Bucket=S3_BUCKET, Key=key)
+        except ClientError as error:
+            failed.append(key)
+            reason = error
+        except BotoCoreError as error:
+            # Sin conexión, cada clave agotaría sus reintentos: se abandona el resto.
+            failed.extend(keys[index:])
+            reason = error
+            break
+    if failed:
+        logger.error("No se pudieron borrar %s objetos de S3 (%s): %s", len(failed), reason, ", ".join(failed))
+
+
 def delete_images(keys: list[str]) -> None:
-    for key in keys:
-        client.delete_object(Bucket=S3_BUCKET, Key=key)
-        client.delete_object(Bucket=S3_BUCKET, Key=thumb_key(key))
+    delete_objects([item for key in keys for item in (key, thumb_key(key))])
 
 
 def upload_file(key: str, path: str) -> None:
@@ -119,8 +138,12 @@ def cache_stream(key: str, chunks: Iterable[bytes], content_type: str) -> Iterat
 
 
 def delete_prefix(prefix: str) -> None:
-    for key in list_keys(prefix):
-        client.delete_object(Bucket=S3_BUCKET, Key=key)
+    try:
+        keys = list_keys(prefix)
+    except (BotoCoreError, ClientError) as error:
+        logger.error("No se pudo borrar el prefijo de S3 %s: %s", prefix, error)
+        return
+    delete_objects(keys)
 
 
 def download_file(key: str, path: str) -> None:

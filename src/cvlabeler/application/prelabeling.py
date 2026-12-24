@@ -198,10 +198,6 @@ def delete_project_models(db: Session, project_ids: list[int]) -> list[str]:
     return keys
 
 
-def delete_job_predictions(db: Session, job_id: int) -> None:
-    db.execute(delete(Prediction).where(Prediction.task_id.in_(select(Task.id).where(Task.labeling_job_id == job_id))))
-
-
 def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User, task: Task | None = None) -> tuple[PredictionRequest, str, list[Task]]:
     """Crea la solicitud para las tasks pendientes del job o, si se indica `task`, solo para esa imagen aunque esté terminada."""
     if job.project_id != model.project_id:

@@ -671,6 +671,26 @@ def move_tasks(tasks: list[Task], target: LabelingJob) -> None:
         task.job = target
 
 
+def delete_tasks(db: Session, tasks: list[Task]) -> list[str]:
+    """Elimina tasks con sus predicciones y recursos; devuelve las claves S3 que hay que borrar tras confirmar."""
+    resources = [task.resource for task in tasks]
+    keys = [resource.prefix for resource in resources]
+    db.execute(delete(Prediction).where(Prediction.task_id.in_([task.id for task in tasks])))
+    for task in tasks:
+        db.delete(task)
+    db.flush()
+    for resource in resources:
+        db.delete(resource)
+    return keys
+
+
+def delete_job(db: Session, job: LabelingJob) -> list[str]:
+    keys = delete_tasks(db, list(db.scalars(select(Task).where(Task.labeling_job_id == job.id).options(joinedload(Task.resource)))))
+    db.expire(job, ["tasks"])
+    db.delete(job)
+    return keys
+
+
 def preview_augmentation(db: Session, project: Project, data: AugmentationPreviewInput) -> bytes:
     task = db.scalar(
         select(Task)
