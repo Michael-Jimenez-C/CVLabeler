@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from PIL import ExifTags, Image, ImageOps
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from cvlabeler.application import cleanup, exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
@@ -508,8 +508,24 @@ def check_keypoint_template(target_class: dict, source_class: dict, project_type
         raise ValueError(f"La clase «{source_class['name']}» no tiene el mismo número de keypoints que «{target_class['name']}» en el proyecto destino")
 
 
+def combine_task_work(kept: Task, other: Task, project_type: ProjectType) -> tuple[dict, bool]:
+    """Une el trabajo de dos tasks de la misma imagen; ambas deben usar ya los mismos ids de clase."""
+    data, extra = kept.data or {"annotations": []}, other.data or {"annotations": []}
+    if project_type in (ProjectType.CLASSIFICATION, ProjectType.IMAGE_CAPTIONING):
+        # Solo admiten una clase o un texto: prevalece la task que se conserva, salvo que esté vacía.
+        has_work = kept.done or data.get("annotations") or data.get("caption")
+        return (data, kept.done) if has_work else (extra, other.done)
+    annotations = list(data.get("annotations", []))
+    seen = [{**annotation, "id": None} for annotation in annotations]
+    annotations += [annotation for annotation in extra.get("annotations", []) if {**annotation, "id": None} not in seen]
+    return {**data, "annotations": annotations}, kept.done or other.done
+
+
 def merge_projects(db: Session, target: Project, sources: list[Project]) -> None:
-    """Mueve jobs, tasks, versiones y modelos de `sources` a `target` y elimina los proyectos origen ya vacíos."""
+    """Mueve jobs, tasks, versiones y modelos de `sources` a `target` y elimina los proyectos origen ya vacíos.
+
+    Una imagen compartida por varios de los proyectos queda en una sola task con las anotaciones de todos.
+    """
     if any(source.project_type != target.project_type for source in sources):
         raise ValueError("Solo se pueden fusionar proyectos del mismo tipo")
     source_ids = [source.id for source in sources]
@@ -520,9 +536,14 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
     project_type = ProjectType(target.project_type)
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
     version_number = db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == target.id)) or 0
+    shared = select(Task.resource_id).where(Task.project_id.in_([target.id, *source_ids])).group_by(Task.resource_id).having(func.count(Task.id) > 1)
+    merged = {
+        task.resource_id: task
+        for task in db.scalars(select(Task).where(Task.project_id == target.id, Task.resource_id.in_(shared)).options(joinedload(Task.job)))
+    }
     for source in sources:
         mapping = {item["id"]: transfer_class(classes, item, project_type) for item in source.project_metadata.get("classes", [])}
-        for task in db.scalars(select(Task).where(Task.project_id == source.id)):
+        for task in db.scalars(select(Task).where(Task.project_id == source.id).options(joinedload(Task.job))).all():
             data = task.data or {"annotations": []}
             annotations = [
                 {**annotation, "class_id": mapping[annotation.get("class_id")]}
@@ -530,7 +551,17 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
                 if annotation.get("class_id") in mapping
             ]
             task.data = {**data, "annotations": annotations}
+            previous = merged.get(task.resource_id)
+            if previous is not None:
+                # Se conserva la task más avanzada, para no sacar del dataset una imagen ya aprobada.
+                kept, other = (task, previous) if (task.done, task.job.status) > (previous.done, previous.job.status) else (previous, task)
+                kept.data, kept.done = combine_task_work(kept, other, project_type)
+                db.execute(update(Prediction).where(Prediction.task_id == other.id).values(task_id=kept.id))
+                db.delete(other)
+                db.flush()  # libera (resource_id, project_id) antes de mover la task conservada
+                task = kept
             task.project_id = target.id
+            merged[task.resource_id] = task
         for job in list(source.jobs):
             db.execute(update(LabelingJob).where(LabelingJob.id == job.id).values(project_id=target.id, tag=f"{source.name} · {job.tag}"[:100]))
         for version in db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == source.id).order_by(DatasetVersion.number)):
@@ -553,8 +584,11 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
     db.commit()
 
 
-def copy_project_labels(db: Session, source: Project, target: Project, user: User, data: LabelCopyInput) -> tuple[LabelingJob, int]:
-    """Copia a un job nuevo de `target` las imágenes de `source` (como objetos S3 propios) con las anotaciones de las clases elegidas."""
+def copy_project_labels(db: Session, source: Project, target: Project, user: User, data: LabelCopyInput) -> tuple[LabelingJob, int, int]:
+    """Crea en `target` un job con las imágenes de `source` (los mismos recursos, sin duplicarlos) y las anotaciones de las clases elegidas.
+
+    Devuelve el job, las imágenes copiadas y las omitidas porque ya estaban en `target`.
+    """
     if source.id == target.id:
         raise ValueError("Elige un proyecto destino distinto del origen")
     if source.project_type != target.project_type:
@@ -562,6 +596,8 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
     project_type = ProjectType(target.project_type)
     if project_type == ProjectType.IMAGE_CAPTIONING:
         raise ValueError("Los proyectos de image captioning no tienen clases que copiar")
+    # Dos copias simultáneas al mismo destino chocarían al crear tasks de la misma imagen.
+    db.refresh(target, with_for_update={"key_share": True})
     source_classes = {item["id"]: item for item in source.project_metadata.get("classes", [])}
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
     mapping: dict[int, int] = {}
@@ -577,8 +613,18 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             raise ValueError("La clase destino no pertenece al proyecto")
         check_keypoint_template(target_class, source_class, project_type)
         mapping[entry.source_id] = entry.target_id
+    existing = set(db.scalars(select(Task.resource_id).where(Task.project_id == target.id)))
     plan = []
-    tasks = db.scalars(select(Task).where(Task.project_id == source.id).options(joinedload(Task.resource)).order_by(Task.resource_id))
+    skipped = 0
+    # El bloqueo evita que otra petición borre una imagen mientras se enlaza al proyecto destino.
+    tasks = db.scalars(
+        select(Task)
+        .join(Task.resource)
+        .where(Task.project_id == source.id)
+        .options(contains_eager(Task.resource))
+        .order_by(Task.resource_id)
+        .with_for_update(of=Resource, read=True, key_share=True)
+    )
     for task in tasks:
         annotations = [
             {**annotation, "id": str(uuid4()), "class_id": mapping[annotation["class_id"]]}
@@ -586,37 +632,26 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             if annotation.get("class_id") in mapping
         ]
         if annotations or data.include_unlabeled:
+            if task.resource_id in existing:
+                skipped += 1
+                continue
             # Clasificación solo queda terminada si conserva su clase; en el resto, done=true sin anotaciones es una imagen nula.
             done = task.done and (bool(annotations) or project_type != ProjectType.CLASSIFICATION)
-            plan.append((task.resource, annotations, done))
+            plan.append((task.resource_id, annotations, done))
+    if not plan and skipped:
+        raise ValueError("Todas las imágenes seleccionadas ya están en el proyecto destino")
     if not plan:
         raise ValueError("Ninguna imagen del origen tiene anotaciones de las clases seleccionadas")
     job = LabelingJob(tag=data.job_tag.strip(), project_id=target.id, status=int(JobStatus.IN_PROGRESS), assigned_id=user.id)
     db.add(job)
     db.flush()
-    copied: list[str] = []
-    try:
-        for resource, annotations, done in plan:
-            key = f"projects/{target.id}/{uuid4().hex}"
-            storage.copy_image(resource.prefix, key)
-            copied.append(key)
-            new_resource = Resource(
-                name=resource.name, workspace_id=target.workspace_id, prefix=key, type=resource.type, width=resource.width, height=resource.height
-            )
-            db.add(new_resource)
-            db.flush()
-            db.add(
-                Task(id=str(uuid4()), resource_id=new_resource.id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done)
-            )
-        target.project_metadata = {**target.project_metadata, "classes": classes}
-        db.commit()
-    except BaseException:
-        try:
-            cleanup.rollback_and_delete(db, copied)
-        except Exception:
-            logger.exception("No se pudieron borrar las copias S3 de una copia de etiquetas fallida")
-        raise
-    return job, len(plan)
+    db.add_all(
+        Task(id=str(uuid4()), resource_id=resource_id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done)
+        for resource_id, annotations, done in plan
+    )
+    target.project_metadata = {**target.project_metadata, "classes": classes}
+    db.commit()
+    return job, len(plan), skipped
 
 
 def planned_splits(tasks: list[Task], proportions: SplitProportionsInput) -> dict[str, str]:
@@ -675,21 +710,37 @@ def move_tasks(tasks: list[Task], target: LabelingJob) -> None:
         task.job = target
 
 
+def delete_unlinked_resources(db: Session, resource_ids: list[int]) -> list[str]:
+    """Elimina los recursos que ya no tienen tasks en ningún proyecto; devuelve las claves S3 que hay que borrar tras confirmar."""
+    # El bloqueo va antes de comprobar las tasks: serializa los borrados simultáneos de una imagen compartida y las copias que la enlazan.
+    resources = db.scalars(select(Resource).where(Resource.id.in_(resource_ids)).order_by(Resource.id).with_for_update()).all()
+    linked = set(db.scalars(select(Task.resource_id).where(Task.resource_id.in_(resource_ids))))
+    unlinked = [resource for resource in resources if resource.id not in linked]
+    for resource in unlinked:
+        db.delete(resource)
+    return [resource.prefix for resource in unlinked]
+
+
 def delete_tasks(db: Session, tasks: list[Task]) -> list[str]:
-    """Elimina tasks con sus predicciones y recursos; devuelve las claves S3 que hay que borrar tras confirmar."""
-    resources = [task.resource for task in tasks]
-    keys = [resource.prefix for resource in resources]
+    """Elimina tasks con sus predicciones y las imágenes que no use otro proyecto; devuelve las claves S3 que hay que borrar tras confirmar."""
+    resource_ids = [task.resource_id for task in tasks]
     db.execute(delete(Prediction).where(Prediction.task_id.in_([task.id for task in tasks])))
     for task in tasks:
         db.delete(task)
     db.flush()
-    for resource in resources:
-        db.delete(resource)
-    return keys
+    return delete_unlinked_resources(db, resource_ids)
+
+
+def delete_project_versions(db: Session, project_id: int) -> list[str]:
+    versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project_id)).all()
+    for version in versions:
+        db.delete(version)
+    db.flush()
+    return [exporters.version_storage_prefix(version.key) for version in versions]
 
 
 def delete_job(db: Session, job: LabelingJob) -> list[str]:
-    keys = delete_tasks(db, list(db.scalars(select(Task).where(Task.labeling_job_id == job.id).options(joinedload(Task.resource)))))
+    keys = delete_tasks(db, list(db.scalars(select(Task).where(Task.labeling_job_id == job.id))))
     db.expire(job, ["tasks"])
     db.delete(job)
     return keys

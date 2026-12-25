@@ -95,7 +95,7 @@ export default function Resources({ user, navigate, onLogout }: Props) {
         return <article className={`resource-card ${isSelected ? "selected" : ""}`} key={resource.id}>
           <div className="resource-image"><img src={`${resource.image_url}?thumb=true`} alt={resource.name} loading="lazy" /><button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
           <div className="resource-info"><div><strong title={resource.name}>{resource.name}</strong><small>{new Date(resource.created_at).toLocaleDateString("es")}</small></div>{!resource.project_id && <button className="icon-button resource-delete" aria-label={`Eliminar ${resource.name}`} onClick={() => setToDelete([resource])}><Trash2 size={17} /></button>}</div>
-          <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}</span>
+          <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}{resource.project_count > 1 && ` +${resource.project_count - 1}`}</span>
         </article>;
       })}</div> : <div className="empty-projects"><Images size={34} /><h2>No hay recursos</h2><p>{hasFilters ? "Prueba con otros filtros." : "Las imágenes subidas a tus proyectos aparecerán aquí."}</p></div>}
       {!loading && result.total > 0 && <nav className="resource-pagination" aria-label="Paginación de recursos">

@@ -110,7 +110,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
       {showCreate && <CreateProject onClose={() => setShowCreate(false)} onCreated={(project) => navigate(`/projects/${project.id}`)} />}
       {mergeProject && <ProjectMergeModal project={mergeProject} projects={projects} onClose={() => setMergeProject(undefined)} onDone={() => { setMergeProject(undefined); void load(); }} />}
       {copyProject && <CopyLabelsModal project={copyProject} projects={projects} onClose={() => setCopyProject(undefined)} onDone={(job) => navigate(`/jobs/${job.id}`)} />}
-      {deleteProject && <ConfirmModal title={`Eliminar “${deleteProject.name}”`} message="Se eliminarán sus jobs, tareas y anotaciones. Las imágenes se conservarán en el workspace. Esta acción no se puede deshacer." busy={deleting} onConfirm={() => void remove()} onClose={() => setDeleteProject(undefined)} />}
+      {deleteProject && <ConfirmModal title={`Eliminar “${deleteProject.name}”`} message="Se eliminarán sus jobs, tareas, anotaciones, modelos y versiones del dataset. Las imágenes se conservarán en el workspace. Esta acción no se puede deshacer." busy={deleting} onConfirm={() => void remove()} onClose={() => setDeleteProject(undefined)} />}
     </div>
   );
 }

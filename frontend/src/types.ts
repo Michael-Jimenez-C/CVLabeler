@@ -247,6 +247,7 @@ export interface WorkspaceResource {
   created_at: string;
   project_id: number | null;
   project_name: string | null;
+  project_count: number;
   image_url: string;
 }
 

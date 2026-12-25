@@ -1,7 +1,12 @@
 import logging
+import re
 import time
+import unicodedata
 from collections.abc import Iterable, Iterator
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import BinaryIO
+from uuid import uuid4
 
 import boto3
 from botocore.client import Config
@@ -27,6 +32,20 @@ def ensure_bucket() -> None:
         if error.response["Error"]["Code"] not in {"404", "NoSuchBucket"}:
             raise
         client.create_bucket(Bucket=S3_BUCKET)
+
+
+def safe_name(value: str) -> str:
+    ascii_value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_value).strip("-")
+
+
+def image_key(workspace_id: str, filename: str) -> str:
+    """Clave nueva de una imagen: `projects/{workspace}/{día de subida en UTC}/{nombre}-{uuid}.{extensión}`."""
+    path = PurePosixPath(filename.replace("\\", "/"))
+    # El nombre se acorta para caber en `resources.prefix` (255 caracteres); el completo queda en `resources.name`.
+    name = safe_name(path.stem)[:100] or "imagen"
+    extension = safe_name(path.suffix)[:10].lower()
+    return f"projects/{workspace_id}/{datetime.now(timezone.utc):%Y-%m-%d}/{name}-{uuid4().hex}{f'.{extension}' if extension else ''}"
 
 
 def upload_image(key: str, stream: BinaryIO, content_type: str) -> None:

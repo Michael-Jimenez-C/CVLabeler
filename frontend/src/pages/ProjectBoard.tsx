@@ -146,7 +146,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     {mergeJob && <MergeModal job={mergeJob} jobs={project?.jobs.filter((job) => job.status === mergeJob.status) || []} onClose={() => setMergeJob(undefined)} onDone={load} />}
     {newJobOpen && <PromptModal title="Nuevo lote" label="Nombre del lote" defaultValue={`Lote ${(project?.jobs.length || 0) + 1}`} busy={busy} onSubmit={(tag) => void addJob(tag)} onClose={() => setNewJobOpen(false)} />}
     {renameJob && <PromptModal title="Renombrar lote" label="Nuevo nombre del lote" defaultValue={renameJob.tag} busy={busy} onSubmit={(tag) => void rename(tag)} onClose={() => setRenameJob(undefined)} />}
-    {deleteJob && <ConfirmModal title={`Eliminar “${deleteJob.tag}”`} message={`Se eliminarán sus ${deleteJob.image_count} imágenes y sus anotaciones. Esta acción no se puede deshacer.`} busy={busy} onConfirm={() => void removeJob()} onClose={() => setDeleteJob(undefined)} />}
+    {deleteJob && <ConfirmModal title={`Eliminar “${deleteJob.tag}”`} message={`Se eliminarán sus ${deleteJob.image_count} imágenes y sus anotaciones. Las imágenes que también estén en otros proyectos se conservan en ellos. Esta acción no se puede deshacer.`} busy={busy} onConfirm={() => void removeJob()} onClose={() => setDeleteJob(undefined)} />}
   </ProjectLayout>;
 }
 

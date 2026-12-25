@@ -95,7 +95,7 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
                 content, content_type = sanitize_image(files[image.file_name])
             except ValueError as error:
                 raise ValueError(f"{image.file_name}: {error}") from error
-            key = f"projects/{project.id}/{uuid4().hex}"
+            key = storage.image_key(project.workspace_id, image.file_name)
             uploaded.append(key)
             sizes.append(image_size(content))
             storage.upload_image(key, BytesIO(content), content_type)

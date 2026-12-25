@@ -12,7 +12,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import cleanup, exporters, health, importers, prelabeling, service
@@ -24,6 +24,7 @@ from cvlabeler.application.service import (
     create_project,
     create_version,
     delete_tasks,
+    delete_unlinked_resources,
     delete_workspace,
     get_valid_invitation,
     image_size,
@@ -762,12 +763,10 @@ async def copy_labels(
         target = user_project(db, user, data.target_project_id, workspace_id)
         require_admin(db, user, workspace_id)
         try:
-            job, copied = copy_project_labels(db, source, target, user, data)
+            job, copied, skipped = copy_project_labels(db, source, target, user, data)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except (ClientError, BotoCoreError, OSError) as error:
-            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-        return {"job": job_dict(db, job), "copied": copied}
+        return {"job": job_dict(db, job), "copied": copied, "skipped": skipped}
 
     return await to_thread(work)
 
@@ -809,9 +808,9 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
-        weights = prelabeling.delete_project_models(db, [project.id])
+        keys = prelabeling.delete_project_models(db, [project.id]) + service.delete_project_versions(db, project.id)
         db.delete(project)
-        cleanup.commit_and_delete(db, weights)
+        cleanup.commit_and_delete(db, keys)
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1129,8 +1128,11 @@ async def list_resources(
             or 0
         )
         resource_project_id = select(Task.project_id).where(Task.resource_id == Resource.id).order_by(Task.project_id).limit(1).scalar_subquery()
+        if project_id is not None:
+            resource_project_id = literal(project_id)  # en una imagen compartida se muestra el proyecto filtrado
+        project_count = select(func.count(Task.id)).where(Task.resource_id == Resource.id).scalar_subquery()
         rows = db.execute(
-            select(Resource, resource_project_id.label("project_id"), Project.name.label("project_name"))
+            select(Resource, resource_project_id.label("project_id"), Project.name.label("project_name"), project_count.label("project_count"))
             .outerjoin(Project, Project.id == resource_project_id)
             .join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id)
             .where(*filters)
@@ -1145,9 +1147,10 @@ async def list_resources(
                 "created_at": resource.created_at.isoformat(),
                 "project_id": resource_project,
                 "project_name": project_name,
+                "project_count": count,
                 "image_url": f"/api/resources/{resource.id}/image",
             }
-            for resource, resource_project, project_name in rows
+            for resource, resource_project, project_name, count in rows
         ]
         return {
             "items": items,
@@ -1187,12 +1190,9 @@ async def delete_resources(
         )
         if len(resources) != len(resource_ids):
             raise HTTPException(status_code=404, detail="Uno o más recursos no existen en este workspace")
-        attached = set(db.scalars(select(Task.resource_id).where(Task.resource_id.in_(resource_ids))).all())
-        deletable = [resource for resource in resources if resource.id not in attached]
-        for resource in deletable:
-            db.delete(resource)
-        cleanup.commit_and_delete(db, [resource.prefix for resource in deletable])
-        return {"deleted": len(deletable), "skipped": len(resources) - len(deletable)}
+        keys = delete_unlinked_resources(db, resource_ids)
+        cleanup.commit_and_delete(db, keys)
+        return {"deleted": len(keys), "skipped": len(resources) - len(keys)}
 
     return await to_thread(work)
 
@@ -1203,11 +1203,10 @@ async def delete_resource(
 ):
     def work():
         resource = user_resource(db, user, resource_id, workspace_id)
-        if db.scalar(select(Task.id).where(Task.resource_id == resource.id).limit(1)):
-            raise HTTPException(status_code=409, detail="La imagen pertenece a un proyecto")
-        key = resource.prefix
-        db.delete(resource)
-        cleanup.commit_and_delete(db, [key])
+        keys = delete_unlinked_resources(db, [resource.id])
+        if not keys:
+            raise HTTPException(status_code=409, detail="La imagen tiene tareas en uno o más proyectos")
+        cleanup.commit_and_delete(db, keys)
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1381,7 +1380,7 @@ async def upload_tasks(
                 data, content_type = sanitize_image(file.file)
             except ValueError as error:
                 raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
-            key = f"projects/{job.project_id}/{uuid4().hex}"
+            key = storage.image_key(job.project.workspace_id, filename)
             try:
                 storage.upload_image(key, BytesIO(data), content_type)
             except (ClientError, BotoCoreError, OSError) as error:

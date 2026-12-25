@@ -655,7 +655,7 @@ def import_images(
                 continue
             dropped += rejected
             labeling_job = job_for(image, done)
-            key = f"projects/{project.id}/{uuid4().hex}"
+            key = storage.image_key(project.workspace_id, image.name)
             storage.upload_image(key, BytesIO(content[0]), content[1])
             pending_keys.append(key)
             width, height = image_size(content[0])
