@@ -2,7 +2,7 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cvlabeler.domain import JobStatus, ProjectType
 
@@ -257,12 +257,54 @@ AugmentationInput = Annotated[
 ]
 
 
+class ResizeInput(BaseModel):
+    mode: Literal["stretch", "letterbox"]
+    width: int = Field(default=640, ge=32, le=4096)
+    height: int = Field(default=640, ge=32, le=4096)
+    color: HexColor = "#000000"  # Relleno de letterbox
+
+
+class TileInput(BaseModel):
+    columns: int = Field(default=2, ge=1, le=10)
+    rows: int = Field(default=2, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def valid_grid(self):
+        if self.columns * self.rows == 1:
+            raise ValueError("El tiling necesita al menos dos teselas")
+        return self
+
+
+class ImagePreprocessingInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tile: TileInput | None = None
+    resize: ResizeInput | None = None
+
+    @model_validator(mode="after")
+    def valid_steps(self):
+        if not self.tile and not self.resize:
+            raise ValueError("Indica al menos un paso de preprocesado de imágenes")
+        return self
+
+
+class PreprocessingInput(BaseModel):
+    """Una clave por tipo de recurso (domain.RESOURCE_TYPE_NAMES); `classes` se aplica a todos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # id -> nombre en la versión (vacío: el original), o None para omitirla
+    classes: dict[int, Annotated[StorableText, AfterValidator(str.strip), Field(max_length=50)] | None] = Field(default_factory=dict)
+    image: ImagePreprocessingInput | None = None
+
+
 class VersionInput(BaseModel):
     name: str | None = Field(default=None, max_length=100)
     export_format: Literal["coco", "raw"] = Field(default="raw")
     compression: Literal["zip", "tgz"] = Field(default="zip")
     split_proportions: SplitProportionsInput = Field(default_factory=SplitProportionsInput)
     keep_splits: bool = False
+    preprocessing: PreprocessingInput = Field(default_factory=PreprocessingInput)
     augmentations: list[AugmentationInput] = Field(default_factory=list, max_length=20)
     augmentation_copies: int = Field(default=1, ge=1, le=10)
 

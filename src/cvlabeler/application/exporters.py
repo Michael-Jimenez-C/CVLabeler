@@ -14,7 +14,8 @@ import numpy as np
 from PIL import Image
 
 from cvlabeler.application.masks import clip_ring, mask_area, mask_polygons, rasterize, single_polygon
-from cvlabeler.domain import ProjectType
+from cvlabeler.application.preprocessing import preprocess_image
+from cvlabeler.domain import RESOURCE_TYPE_NAMES, ProjectType, ResourceType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project
 
@@ -29,6 +30,7 @@ class ExportItem:
     resource_prefix: str
     split: str
     data: dict
+    resource_type: ResourceType = ResourceType.IMAGE
 
 
 # Los archivos binarios se generan al escribirlos en el stream, para no acumularlos en memoria.
@@ -158,7 +160,13 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     }
 
 
-def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict], augmentations: dict | None = None) -> dict[str, str]:
+def raw_files(
+    project: Project,
+    entries: list[ImageEntry],
+    data_by_task: dict[str, dict],
+    augmentations: dict | None = None,
+    preprocessing: dict | None = None,
+) -> dict[str, str]:
     images = [
         {"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)
     ]
@@ -170,9 +178,13 @@ def raw_files(project: Project, entries: list[ImageEntry], data_by_task: dict[st
         "annotations": annotations,
         "categories": categories,
     }
+    if preprocessing:
+        document["preprocessing"] = preprocessing
     if augmentations:
         document["augmentations"] = augmentations
     files = {"annotations.json": json.dumps(document, indent=2)}
+    if preprocessing:
+        files["preprocessing.json"] = json.dumps(preprocessing, indent=2)
     if augmentations:
         files["augmentations.json"] = json.dumps(augmentations, indent=2)
     return files
@@ -328,9 +340,13 @@ def augmentation_pipeline(steps: list[dict], width: int, height: int, seed: int 
     )
 
 
-def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int | None = None) -> tuple[bytes, dict, int, int]:
-    with Image.open(io.BytesIO(data)) as source:
-        image = source.convert("RGB")
+def encode_jpeg(image: Image.Image) -> bytes:
+    output = io.BytesIO()
+    image.save(output, "JPEG", quality=95)
+    return output.getvalue()
+
+
+def augment_image(image: Image.Image, annotations: dict, steps: list[dict], seed: int | None = None) -> tuple[bytes, dict, int, int]:
     width, height = image.size
     # Albumentations sitúa los puntos en centros de píxel; las cajas, máscaras y keypoints van por sus bordes: medio píxel de diferencia.
     boxes, annotation_ids, points = [], [], []
@@ -400,11 +416,9 @@ def augment_image(data: bytes, annotations: dict, steps: list[dict], seed: int |
                 output_annotations.append({**annotation, "rings": rings})
         else:
             output_annotations.append(dict(annotation))
-    output = io.BytesIO()
-    Image.fromarray(transformed["image"]).save(output, "JPEG", quality=95)
     augmented = {key: value for key, value in annotations.items() if key != "annotations"}
     augmented["annotations"] = output_annotations
-    return output.getvalue(), augmented, width, height
+    return encode_jpeg(Image.fromarray(transformed["image"])), augmented, width, height
 
 
 def store_raw_version(
@@ -413,6 +427,7 @@ def store_raw_version(
     prefix: str,
     augmentations: list[dict] | None = None,
     augmentation_copies: int = 1,
+    preprocessing: dict | None = None,
 ) -> tuple[str, list[str], list[tuple[str, bytes]]]:
     entries: list[ImageEntry] = []
     skipped: list[str] = []
@@ -425,23 +440,44 @@ def store_raw_version(
         except ValueError:
             skipped.append(item.resource_name)
             continue
-        file_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).name}"
-        storage.copy_image(item.resource_prefix, prefix + file_name)
-        entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
         if len(thumbs) < THUMB_LIMIT:
             thumbnail = make_thumbnail(data)
             if thumbnail:
                 thumbs.append((item.task_id, thumbnail))
-        if augmentations and item.split == "train":
+        # La configuración va por tipo de recurso; hoy solo hay imágenes.
+        steps = (preprocessing or {}).get(RESOURCE_TYPE_NAMES[item.resource_type])
+        augmented = bool(augmentations) and item.split == "train"
+        folder, stem = f"images/{item.split}/{index:05d}_", Path(item.resource_name).stem
+        image = None
+        if steps or augmented:
+            with Image.open(io.BytesIO(data)) as source:
+                image = source.convert("RGB")
+        if steps:
+            variants = preprocess_image(image, item.data, steps)
+        else:
+            # Sin preprocesado se copia el archivo original, sin recomprimirlo.
+            file_name = folder + Path(item.resource_name).name
+            storage.copy_image(item.resource_prefix, prefix + file_name)
+            entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
+            variants = [("", image, item.data)]
+        for suffix, variant, variant_data in variants:
+            variant_id = item.task_id + suffix
+            if steps:
+                file_name = f"{folder}{stem}{suffix}.jpg"
+                storage.upload_bytes(prefix + file_name, encode_jpeg(variant))
+                data_by_task[variant_id] = variant_data
+                entries.append({"task_id": variant_id, "file_name": file_name, "width": variant.width, "height": variant.height})
+            if not augmented:
+                continue
             for copy_index in range(1, augmentation_copies + 1):
-                augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(data, item.data, augmentations)
-                task_id = f"{item.task_id}:augmented:{copy_index}"
-                augmented_name = f"images/{item.split}/{index:05d}_{Path(item.resource_name).stem}_aug_{copy_index:02d}.jpg"
+                augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(variant, variant_data, augmentations)
+                task_id = f"{variant_id}:augmented:{copy_index}"
+                augmented_name = f"{folder}{stem}{suffix}_aug_{copy_index:02d}.jpg"
                 storage.upload_bytes(prefix + augmented_name, augmented_data)
                 data_by_task[task_id] = augmented_annotations
                 entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
     augmentation_config = {"copies_per_training_image": augmentation_copies, "steps": augmentations} if augmentations else None
-    for name, content in raw_files(project, entries, data_by_task, augmentation_config).items():
+    for name, content in raw_files(project, entries, data_by_task, augmentation_config, preprocessing).items():
         storage.upload_bytes(prefix + name, content.encode(), "application/json")
     return prefix + "annotations.json", skipped, thumbs
 
@@ -490,7 +526,7 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
         ]
         data_by_task = {str(annotation["image_id"]): annotation["data"] for annotation in document["annotations"]}
         if export_format == "raw":
-            files = raw_files(project, entries, data_by_task, document.get("augmentations"))
+            files = raw_files(project, entries, data_by_task, document.get("augmentations"), document.get("preprocessing"))
         else:
             files = EXPORTERS[export_format](project, entries, data_by_task)
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:

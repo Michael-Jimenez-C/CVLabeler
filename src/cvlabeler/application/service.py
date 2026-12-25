@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from cvlabeler.application import cleanup, exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
+from cvlabeler.application.preprocessing import map_classes, resolve_classes, validate_image_steps
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     ALLOWED_JOB_TRANSITIONS,
@@ -830,13 +831,11 @@ def preview_augmentation(db: Session, project: Project, data: AugmentationPrevie
     if task is None:
         raise ValueError("No hay imágenes etiquetadas en estado dataset para previsualizar")
     image, _ = storage.download_image(task.resource.prefix)
+    with Image.open(BytesIO(image)) as source:
+        converted = source.convert("RGB")
     if data.original:
-        with Image.open(BytesIO(image)) as source:
-            converted = source.convert("RGB")
-            output = BytesIO()
-            converted.save(output, "JPEG", quality=95)
-        return output.getvalue()
-    augmented, _, _, _ = exporters.augment_image(image, task.data, [step.model_dump() for step in data.augmentations], data.seed)
+        return exporters.encode_jpeg(converted)
+    augmented, _, _, _ = exporters.augment_image(converted, task.data, [step.model_dump() for step in data.augmentations], data.seed)
     return augmented
 
 
@@ -852,11 +851,24 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
     )
     if not tasks:
         raise ValueError("No hay imágenes etiquetadas en estado dataset para versionar")
+    project_type = ProjectType(project.project_type)
+    preprocessing = data.preprocessing.model_dump()
+    validate_image_steps(project_type, preprocessing["image"])
+    classes, class_mapping = resolve_classes(project_type, project.project_metadata.get("classes", []), preprocessing["classes"])
+    data_by_task = {task.id: map_classes(dict(task.data), class_mapping) for task in tasks}
+    if project_type == ProjectType.CLASSIFICATION and class_mapping:
+        # Sin su clase, una imagen de clasificación no aporta nada; en el resto queda como imagen sin objetos.
+        tasks = [task for task in tasks if data_by_task[task.id]["annotations"]]
+        if not tasks:
+            raise ValueError("Ninguna imagen conserva su clase tras el preprocesado")
     if data.keep_splits:
         splits = {task.id: task.split or "train" for task in tasks}
     else:
         splits = planned_splits(tasks, data.split_proportions)
-    items = [ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], dict(task.data)) for task in tasks]
+    items = [
+        ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], data_by_task[task.id], ResourceType(task.resource.type))
+        for task in tasks
+    ]
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
     # Sufijo único: el número se reutiliza al borrar la última versión y podría haber un borrado pendiente de su prefijo.
     prefix = f"exports/{project.id}/versions/v{number}-{uuid4().hex[:8]}/"
@@ -864,11 +876,17 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
     thumb_keys = {}
     try:
         key, skipped, thumbs = store_raw_version(
-            project,
+            # Copia sin sesión: las clases de la versión pueden diferir de las del proyecto.
+            Project(
+                name=project.name,
+                project_type=project.project_type,
+                project_metadata={"classes": classes},
+            ),
             items,
             raw_prefix,
             [step.model_dump() for step in data.augmentations],
             data.augmentation_copies,
+            {key: value for key, value in preprocessing.items() if value},
         )
         thumb_keys = {task_id: f"{prefix}thumbs/{index:03d}.jpg" for index, (task_id, _) in enumerate(thumbs)}
         for task_id, thumbnail in thumbs:

@@ -160,6 +160,17 @@ export type Augmentation =
   | { type: "blur"; limit: number; probability: number }
   | { type: "noise"; std: number; probability: number };
 
+export interface ImagePreprocessing {
+  tile?: { columns: number; rows: number };
+  resize?: { mode: "stretch" | "letterbox"; width: number; height: number; color: string };
+}
+
+/** Una clave por tipo de recurso; `classes` se aplica a todos (id -> nombre nuevo, o `null` para omitir la clase). */
+export interface Preprocessing {
+  classes?: Record<string, string | null>;
+  image?: ImagePreprocessing;
+}
+
 export interface DatasetVersion {
   id: number;
   number: number;

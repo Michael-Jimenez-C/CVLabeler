@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob } from "../api";
-import type { Augmentation, DatasetSplit, DatasetVersion, ProjectDetail, SplitProportions, VersionDetail } from "../types";
+import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
@@ -70,10 +70,9 @@ export default function Versions({ projectId, navigate }: Props) {
         </div>
       </section>}
     </div>}
-    {creating && <CreateVersionModal
-      projectId={projectId}
+    {creating && project && <CreateVersionModal
+      project={project}
       imageCount={datasetImages}
-      classesCount={project?.classes.length || 0}
       unannotated={unannotated}
       canKeep={datasetJobs.some((job) => job.has_splits)}
       onClose={() => setCreating(false)}
@@ -115,10 +114,141 @@ function AugmentationFields({ step, disabled, onChange }: { step: Augmentation; 
   </div>;
 }
 
-function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, canKeep, onClose, onDone }: { projectId: number; imageCount: number; classesCount: number; unannotated: number; canKeep: boolean; onClose: () => void; onDone: (id: number) => Promise<void> }) {
+type PreprocessingStep = "classes" | "tile" | "resize";
+
+// En el orden en que los aplica el servidor.
+const PREPROCESSING_LABELS: Record<PreprocessingStep, string> = { classes: "Clases", tile: "Tiling", resize: "Resize" };
+
+function preprocessingSteps(value: Preprocessing): PreprocessingStep[] {
+  return (Object.keys(PREPROCESSING_LABELS) as PreprocessingStep[]).filter((step) => step === "classes" ? !!Object.keys(value.classes || {}).length : !!value.image?.[step]);
+}
+
+function withoutStep(value: Preprocessing, step: PreprocessingStep): Preprocessing {
+  if (step === "classes") return { ...value, classes: undefined };
+  const image: ImagePreprocessing = { ...value.image, [step]: undefined };
+  return { ...value, image: image.tile || image.resize ? image : undefined };
+}
+
+function withDefaultStep(value: Preprocessing, step: PreprocessingStep): Preprocessing {
+  if (step === "tile") return { ...value, image: { ...value.image, tile: { columns: 2, rows: 2 } } };
+  if (step === "resize") return { ...value, image: { ...value.image, resize: { mode: "letterbox", width: 640, height: 640, color: "#000000" } } };
+  return value;
+}
+
+function PreprocessingSettings({ project, value, disabled, onChange }: { project: ProjectDetail; value: Preprocessing; disabled: boolean; onChange: (value: Preprocessing) => void }) {
+  const [editing, setEditing] = useState<PreprocessingStep>();
+  const steps = preprocessingSteps(value);
+  // Una etiqueta de imagen completa (clasificación o caption) no describe cada tesela.
+  const canTile = project.project_type_id !== 2 && project.project_type_id !== 4;
+  const available = (Object.keys(PREPROCESSING_LABELS) as PreprocessingStep[]).filter((step) => !steps.includes(step) && (step !== "tile" || canTile) && (step !== "classes" || project.classes.length > 1));
+  return <><div className="augmentation-settings">
+    {steps.map((step, index) => <div className="augmentation-step" key={step}>
+      <div className="augmentation-step-title"><strong>{index + 1}. {PREPROCESSING_LABELS[step]}</strong><span><button className="secondary augmentation-edit" onClick={() => setEditing(step)} disabled={disabled}><Eye size={15} /> Configurar</button><button className="icon-button" aria-label={`Eliminar ${PREPROCESSING_LABELS[step]}`} onClick={() => onChange(withoutStep(value, step))} disabled={disabled}><X size={15} /></button></span></div>
+    </div>)}
+    {!steps.length && <p className="augmentation-empty">Elige un paso para configurarlo y ver su resultado antes de agregarlo.</p>}
+    {!!available.length && <div className="augmentation-picker" aria-label="Agregar preprocesado">
+      {available.map((step) => <button key={step} onClick={() => setEditing(step)} disabled={disabled}><Plus size={16} /><span>{PREPROCESSING_LABELS[step]}</span></button>)}
+    </div>}
+    {!available.length && <div className="distribution-note"><span>Ya agregaste todos los pasos disponibles.</span></div>}
+    <div className="distribution-note"><span>Se aplica a train, valid y test antes de la augmentation, siempre en el orden clases, tiling y resize. Las imágenes modificadas se guardan como JPEG; las originales del proyecto no cambian.</span></div>
+  </div>
+    {editing && <PreprocessingModal project={project} step={editing} isNew={!steps.includes(editing)} value={steps.includes(editing) ? value : withDefaultStep(value, editing)} onApply={onChange} onClose={() => setEditing(undefined)} />}
+  </>;
+}
+
+function PreprocessingModal({ project, step, isNew, value, onApply, onClose }: { project: ProjectDetail; step: PreprocessingStep; isNew: boolean; value: Preprocessing; onApply: (value: Preprocessing) => void; onClose: () => void }) {
+  const [edited, setEdited] = useState(value);
+  const [imageUrl, setImageUrl] = useState<string>();
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (step === "classes") return;
+    const controller = new AbortController();
+    // Con `original` el servidor ignora los pasos, pero exige al menos uno.
+    apiBlob(`/api/projects/${project.id}/augmentations/preview`, {
+      method: "POST", body: JSON.stringify({ augmentations: [{ type: "grayscale" }], original: true }), signal: controller.signal,
+    }).then((blob) => setImageUrl(URL.createObjectURL(blob))).catch((reason) => { if (!controller.signal.aborted) setError((reason as Error).message); });
+    return () => controller.abort();
+  }, [project.id, step]);
+  useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
+  const { tile, resize } = edited.image || {};
+  const classGroups = resolvedClasses(project.classes, edited.classes || {});
+  const conflict = project.project_type_id === 3 && classGroups.some((group) => group.some((item) => JSON.stringify(item.keypoints) !== JSON.stringify(group[0].keypoints)));
+  const valid = step === "classes" ? !!classGroups.length && !conflict && Object.values(edited.classes || {}).some((change) => change === null || change.trim())
+    : step === "tile" ? !!tile && [tile.columns, tile.rows].every((count) => Number.isInteger(count) && count >= 1 && count <= 10) && tile.columns * tile.rows > 1
+      : !!resize && [resize.width, resize.height].every((size) => Number.isInteger(size) && size >= 32 && size <= 4096);
+  const setTile = (values: Partial<NonNullable<ImagePreprocessing["tile"]>>) => tile && setEdited({ ...edited, image: { ...edited.image, tile: { ...tile, ...values } } });
+  const setResize = (values: Partial<NonNullable<ImagePreprocessing["resize"]>>) => resize && setEdited({ ...edited, image: { ...edited.image, resize: { ...resize, ...values } } });
+  return <div className="modal-backdrop augmentation-preview-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal augmentation-preview-modal" role="dialog" aria-modal="true" aria-labelledby="preprocessing-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
+    <div className="augmentation-preview-heading"><div><span className="eyebrow">PREPROCESADO</span><h2 id="preprocessing-title">{PREPROCESSING_LABELS[step]}</h2></div></div>
+    {step === "classes" ? <ClassFields classes={project.classes} changes={edited.classes || {}} conflict={conflict} onChange={(classes) => setEdited({ ...edited, classes })} /> : <div className="augmentation-preview-body">
+      <div className="augmentation-compare">
+        <figure>{imageUrl ? <img src={imageUrl} alt="Imagen original" onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} /> : <div className="augmentation-loading">Cargando original…</div>}<figcaption>Original</figcaption></figure>
+        <figure>{!imageUrl ? <div className="augmentation-loading">Generando preview…</div> : <div className="preprocessing-result">
+          {step === "tile" && tile && valid && size && <svg viewBox={`0 0 ${size.width} ${size.height}`} role="img" aria-label="Resultado de Tiling"><image href={imageUrl} width="100%" height="100%" />
+            {Array.from({ length: tile.columns - 1 }, (_, index) => <line key={`c${index}`} x1={size.width * (index + 1) / tile.columns} x2={size.width * (index + 1) / tile.columns} y2={size.height} />)}
+            {Array.from({ length: tile.rows - 1 }, (_, index) => <line key={`r${index}`} y1={size.height * (index + 1) / tile.rows} y2={size.height * (index + 1) / tile.rows} x2={size.width} />)}
+          </svg>}
+          {step === "resize" && resize && valid && <svg viewBox={`0 0 ${resize.width} ${resize.height}`} role="img" aria-label="Resultado de Resize"><rect width="100%" height="100%" fill={resize.color} /><image href={imageUrl} width="100%" height="100%" preserveAspectRatio={resize.mode === "stretch" ? "none" : "xMidYMid meet"} /></svg>}
+        </div>}<figcaption>{step === "tile" ? "Teselas" : "Redimensionada"}</figcaption></figure>
+      </div>
+      <div className="augmentation-params">
+        {step === "tile" && tile && <><label><span>Columnas (1–10)</span><input type="number" min={1} max={10} value={tile.columns} onChange={(event) => setTile({ columns: Number(event.target.value) })} /></label><label><span>Filas (1–10)</span><input type="number" min={1} max={10} value={tile.rows} onChange={(event) => setTile({ rows: Number(event.target.value) })} /></label></>}
+        {step === "resize" && resize && <>
+          <label><span>Ajuste</span><select value={resize.mode} onChange={(event) => setResize({ mode: event.target.value as "stretch" | "letterbox" })}><option value="letterbox">Letterbox (con relleno)</option><option value="stretch">Estirar</option></select></label>
+          <label><span>Ancho (32–4096 px)</span><input type="number" min={32} max={4096} value={resize.width} onChange={(event) => setResize({ width: Number(event.target.value) })} /></label>
+          <label><span>Alto (32–4096 px)</span><input type="number" min={32} max={4096} value={resize.height} onChange={(event) => setResize({ height: Number(event.target.value) })} /></label>
+          {resize.mode === "letterbox" && <label><span>Color de relleno</span><input type="color" value={resize.color} onChange={(event) => setResize({ color: event.target.value })} /></label>}
+        </>}
+      </div>
+    </div>}
+    {step === "resize" && tile && <div className="distribution-note"><span>Con tiling, el resize se aplica a cada tesela; la muestra usa la imagen completa.</span></div>}
+    {error && <div className="error-message">{error}</div>}
+    <div className="modal-actions"><button className="secondary" onClick={onClose}>Cancelar</button><button className="primary" onClick={() => { onApply(edited); onClose(); }} disabled={!valid}>{isNew ? "Agregar" : "Guardar cambios"}</button></div>
+  </section></div>;
+}
+
+/** Clases que quedarán en la versión; las que comparten nombre, sin distinguir mayúsculas, se unen. */
+function resolvedClasses(classes: LabelClass[], changes: Record<string, string | null>) {
+  const groups = new Map<string, LabelClass[]>();
+  for (const item of classes) {
+    const change = changes[item.id];
+    if (change === null) continue;
+    const name = (change?.trim() || item.name).toLowerCase();
+    groups.set(name, [...(groups.get(name) || []), item]);
+  }
+  return [...groups.values()];
+}
+
+function ClassFields({ classes, changes, conflict, onChange }: { classes: LabelClass[]; changes: Record<string, string | null>; conflict: boolean; onChange: (changes: Record<string, string | null>) => void }) {
+  const setChange = (id: number, change: string | null) => {
+    const next = { ...changes };
+    if (change === "") delete next[id];
+    else next[id] = change;
+    onChange(next);
+  };
+  const resolved = resolvedClasses(classes, changes);
+  return <><div className="preprocessing-classes"><table>
+    <thead><tr><th>Clase original</th><th>Incluir</th><th>Renombrar</th></tr></thead>
+    <tbody>{classes.map((item) => {
+      const included = changes[item.id] !== null;
+      return <tr key={item.id} className={included ? "" : "omitted"}>
+        <td title={item.name}><i style={{ background: item.color }} />{item.name}</td>
+        <td><input type="checkbox" aria-label={`Incluir ${item.name}`} checked={included} onChange={(event) => setChange(item.id, event.target.checked ? "" : null)} /></td>
+        <td><input type="text" aria-label={`Nombre nuevo de ${item.name}`} placeholder={item.name} maxLength={50} value={changes[item.id] || ""} onChange={(event) => setChange(item.id, event.target.value)} disabled={!included} /></td>
+      </tr>;
+    })}</tbody>
+  </table></div>
+    {conflict && <div className="error-message">No se pueden unir clases con distinta plantilla de keypoints.</div>}
+    <div className="distribution-note"><span>La versión tendrá <strong>{resolved.length}</strong> de <strong>{classes.length}</strong> clases. Si dejas el nombre vacío se usa el original; las clases con el mismo nombre se unen.</span></div></>;
+}
+
+function CreateVersionModal({ project, imageCount, unannotated, canKeep, onClose, onDone }: { project: ProjectDetail; imageCount: number; unannotated: number; canKeep: boolean; onClose: () => void; onDone: (id: number) => Promise<void> }) {
   const [name, setName] = useState(() => new Date().toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" }));
   const [keep, setKeep] = useState(canKeep);
   const [proportions, setProportions] = useState<SplitProportions>({ train: 70, valid: 20, test: 10 });
+  const [preprocess, setPreprocess] = useState(false);
+  const [preprocessing, setPreprocessing] = useState<Preprocessing>({});
   const [augment, setAugment] = useState(false);
   const [copies, setCopies] = useState(1);
   const [steps, setSteps] = useState<Augmentation[]>([]);
@@ -130,9 +260,9 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     setBusy(true);
     setError("");
     try {
-      const version = await api<DatasetVersion>(`/api/projects/${projectId}/versions`, {
+      const version = await api<DatasetVersion>(`/api/projects/${project.id}/versions`, {
         method: "POST",
-        body: JSON.stringify({ name: name.trim() || undefined, export_format: "raw", split_proportions: proportions, keep_splits: keep, augmentations: augment ? steps : [], augmentation_copies: copies }),
+        body: JSON.stringify({ name: name.trim() || undefined, export_format: "raw", split_proportions: proportions, keep_splits: keep, preprocessing: preprocess ? preprocessing : {}, augmentations: augment ? steps : [], augmentation_copies: copies }),
       });
       await onDone(version.id);
     } catch (reason) {
@@ -144,15 +274,18 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
     <span className="eyebrow">NUEVA VERSIÓN</span><h2 id="create-version-title">Crear versión</h2>
     <p>Congela las imágenes en estado dataset con sus anotaciones raw canónicas y un reparto train/valid/test. COCO o YOLO se generan al descargar.</p>
     <label className="version-name-field"><span>Nombre de la versión</span><input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} disabled={busy} /></label>
-    <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{classesCount}</strong> · Sin etiquetar (no se incluyen): <strong>{unannotated}</strong></span></div>
+    <div className="distribution-note"><span>Imágenes: <strong>{imageCount}</strong> · Clases: <strong>{project.classes.length}</strong> · Sin etiquetar (no se incluyen): <strong>{unannotated}</strong></span></div>
     {canKeep && <SplitModeSelector keep={keep} disabled={busy} onChange={setKeep} />}
     {!keep && <>
       <h3 className="version-section-title">Train/Test split</h3>
       <SplitLabels proportions={proportions} imageCount={imageCount} />
       <SplitSlider proportions={proportions} disabled={busy} onBoundary={(handle, value) => setProportions((current) => applyBoundary(current, handle, value))} />
     </>}
+    <h3 className="version-section-title">Preprocesado</h3>
+    <div className="split-mode-selector"><button className={!preprocess ? "selected" : ""} onClick={() => setPreprocess(false)} disabled={busy}><strong>Sin preprocesado</strong><small>Conservar las imágenes y clases tal como están.</small></button><button className={preprocess ? "selected" : ""} onClick={() => setPreprocess(true)} disabled={busy}><strong>Con preprocesado</strong><small>Redimensionar, dividir en teselas o cambiar clases en todos los splits.</small></button></div>
+    {preprocess && <PreprocessingSettings project={project} value={preprocessing} disabled={busy} onChange={setPreprocessing} />}
     <h3 className="version-section-title">Augmentation</h3>
-    <div className="split-mode-selector"><button className={!augment ? "selected" : ""} onClick={() => setAugment(false)} disabled={busy}><strong>Sin augmentation</strong><small>Exportar únicamente las imágenes originales.</small></button><button className={augment ? "selected" : ""} onClick={() => setAugment(true)} disabled={busy}><strong>Con augmentation</strong><small>Generar copias de las imágenes de entrenamiento.</small></button></div>
+    <div className="split-mode-selector"><button className={!augment ? "selected" : ""} onClick={() => setAugment(false)} disabled={busy}><strong>Sin augmentation</strong><small>No generar copias adicionales.</small></button><button className={augment ? "selected" : ""} onClick={() => setAugment(true)} disabled={busy}><strong>Con augmentation</strong><small>Generar copias de las imágenes de entrenamiento.</small></button></div>
     {augment && <div className="augmentation-settings">
       <label><span>Copias por imagen</span><input type="number" min={1} max={10} value={copies} onChange={(event) => setCopies(Number(event.target.value))} disabled={busy} /></label>
       {steps.map((step, index) => <div className="augmentation-step" key={step.type}>
@@ -163,11 +296,11 @@ function CreateVersionModal({ projectId, imageCount, classesCount, unannotated, 
         {availableAugmentations.map((type) => <button key={type} onClick={() => setPreviewStep({ step: defaultAugmentation(type), index: null })} disabled={busy}><Plus size={16} /><span>{AUGMENTATION_LABELS[type]}</span></button>)}
       </div>}
       {!availableAugmentations.length && <div className="distribution-note"><span>Ya agregaste todas las aumentaciones disponibles.</span></div>}
-      <div className="distribution-note"><span>Se conservan las imágenes originales. Las anotaciones espaciales se transforman junto con cada copia.</span></div>
+      <div className="distribution-note"><span>Cada copia se suma a su imagen de partida. Las anotaciones espaciales se transforman junto con cada copia.</span></div>
     </div>}
     {error && <div className="error-message">{error}</div>}
-    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
-  </section>{previewStep && <AugmentationPreviewModal projectId={projectId} step={previewStep.step} isNew={previewStep.index === null} onApply={(next) => { setSteps((current) => previewStep.index === null ? [...current, next] : current.map((item, itemIndex) => itemIndex === previewStep.index ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (preprocess && !preprocessingSteps(preprocessing).length) || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
+  </section>{previewStep && <AugmentationPreviewModal projectId={project.id} step={previewStep.step} isNew={previewStep.index === null} onApply={(next) => { setSteps((current) => previewStep.index === null ? [...current, next] : current.map((item, itemIndex) => itemIndex === previewStep.index ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
 }
 
 function AugmentationPreviewModal({ projectId, step, isNew, onApply, onClose }: { projectId: number; step: Augmentation; isNew: boolean; onApply: (step: Augmentation) => void; onClose: () => void }) {

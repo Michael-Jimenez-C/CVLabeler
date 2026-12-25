@@ -16,6 +16,7 @@ cvlabeler/
 │       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
 │       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
+│       │   ├── preprocessing.py        # Preprocesado de versiones: clases, tiling y resize
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI

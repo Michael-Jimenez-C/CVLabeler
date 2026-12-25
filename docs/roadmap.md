@@ -27,7 +27,7 @@ Lista de trabajo del 2026-12-22 para acercar CVLabeler a la experiencia de Robof
 - [x] **Tags por imagen:** asignables desde la imagen, una selección o un job, y con filtros (ver `docs/frontend.md`).
 - [ ] **Versiones parciales por tag** y otros metadatos por imagen.
 - [x] **Detección de duplicados:** solo copias exactas; las repetidas reutilizan la imagen existente (ver `docs/decisions.md`).
-- [ ] **Preprocesado en versiones:** resize, letterbox, tiling y remapeo u omisión de clases.
+- [x] **Preprocesado en versiones:** resize, letterbox, tiling y renombrado, unión u omisión de clases (ver `docs/api.md`).
 
 ## Trabajo en equipo
 
