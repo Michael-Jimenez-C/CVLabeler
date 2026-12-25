@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileImage, FileText, ImagePlus, Upload as UploadIcon, X } from "lucide-react";
 import { api, createJobWithImages, uploadDataset } from "../api";
 import { isAnnotationFile, isDatasetImage, parseDataset, type Dataset } from "../dataset";
@@ -16,6 +16,7 @@ const IGNORED_RE = /(^|\/)(__MACOSX\/|\.|readme[^/]*$)/i; // metadatos de macOS,
 const MAX_LISTED = 200;
 
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+const jobPath = (id: number, skipped: number) => `/jobs/${id}${skipped ? `?omitted=${skipped}` : ""}`;
 const fromFile = (file: File): DatasetFile => ({ path: file.webkitRelativePath || file.name, size: file.size, file: async () => file });
 
 export default function Upload({ projectId, navigate }: Props) {
@@ -28,6 +29,7 @@ export default function Upload({ projectId, navigate }: Props) {
   const [datasetError, setDatasetError] = useState("");
   const [keepContours, setKeepContours] = useState(false);
   const [uploaded, setUploaded] = useState(0);
+  const skipped = useRef(0);
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -76,8 +78,8 @@ export default function Upload({ projectId, navigate }: Props) {
     let done = uploaded;
     let job: Job | undefined;
     try {
-      await uploadDataset(workspaceId, projectId, name.trim() || defaultName, ready, uploaded, (count, target) => { done = count; job = target; setUploaded(count); });
-      if (job) navigate(`/jobs/${job.id}`);
+      await uploadDataset(workspaceId, projectId, name.trim() || defaultName, ready, uploaded, (count, target, omitted) => { done = count; job = target; skipped.current += omitted; setUploaded(count); });
+      if (job) navigate(jobPath(job.id, skipped.current));
     } catch (reason) {
       const detail = (reason as Error).message;
       // `fetch` rechaza con TypeError si se corta la red: no se sabe si el último lote llegó a guardarse.
@@ -95,8 +97,8 @@ export default function Upload({ projectId, navigate }: Props) {
       return;
     }
     try {
-      const { job } = await createJobWithImages(projectId, name.trim() || defaultName, files.map((item) => item.file));
-      navigate(`/jobs/${job.id}`);
+      const { job, skipped } = await createJobWithImages(projectId, name.trim() || defaultName, files.map((item) => item.file));
+      navigate(jobPath(job.id, skipped));
     } catch (reason) {
       setError((reason as Error).message);
       setBusy(false);
@@ -105,7 +107,7 @@ export default function Upload({ projectId, navigate }: Props) {
 
   if (videoFile) return <VideoStep file={videoFile} classes={project?.classes || []} projectId={projectId} allowLabeling={project?.project_type_id === 1} jobName={name.trim() || defaultName}
     onFrames={(frames) => { setFiles([...files, ...frames.map(fromFile)]); setVideoFile(undefined); }}
-    onJobCreated={(id) => navigate(`/jobs/${id}`)}
+    onJobCreated={(id, skipped) => navigate(jobPath(id, skipped))}
     onCancel={() => setVideoFile(undefined)} />;
 
   return <ProjectLayout project={project} navigate={navigate} active="upload">
@@ -116,7 +118,7 @@ export default function Upload({ projectId, navigate }: Props) {
       </label>
       <FileDropzone icon={ImagePlus} title="Arrastra y suelta imágenes, video o un dataset" hint="PNG, JPG, WEBP o video (MP4, WebM), que se divide en frames. Para importar anotaciones COCO o YOLO, suelta la carpeta o el ZIP con las imágenes y sus etiquetas" accept="image/*,video/*,.json,.txt,.yaml,.yml,.names,.zip" multiple folders disabled={locked || reading} onFiles={(list) => void addFiles(list)} />
       {files.length > 0 && <div className="upload-list">
-        <div className="upload-list-header"><strong>{plural(files.length, hasAnnotations ? "archivo seleccionado" : "imagen seleccionada", hasAnnotations ? "archivos seleccionados" : "imágenes seleccionadas")}</strong><button className="back-link" onClick={() => { setFiles([]); setUploaded(0); setError(""); }} disabled={busy}>Limpiar</button></div>
+        <div className="upload-list-header"><strong>{plural(files.length, hasAnnotations ? "archivo seleccionado" : "imagen seleccionada", hasAnnotations ? "archivos seleccionados" : "imágenes seleccionadas")}</strong><button className="back-link" onClick={() => { setFiles([]); setUploaded(0); skipped.current = 0; setError(""); }} disabled={busy}>Limpiar</button></div>
         <ul>{files.slice(0, MAX_LISTED).map((file, index) => {
           const Icon = isAnnotationFile(file.path) ? FileText : FileImage;
           return <li key={`${file.path}-${file.size}-${index}`}><Icon size={14} /><span title={file.path}>{baseName(file.path)}</span><button aria-label={`Quitar ${baseName(file.path)}`} onClick={() => setFiles(files.filter((_, i) => i !== index))} disabled={locked}><X size={13} /></button></li>;

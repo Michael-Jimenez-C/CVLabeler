@@ -20,7 +20,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
 from math import ceil
 from pathlib import Path
 from urllib.parse import urlparse
@@ -35,16 +34,17 @@ from sqlalchemy.orm import Session
 from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
-    image_size,
+    add_task,
     normalize_keypoints,
     normalize_skeleton,
     sanitize_image,
+    store_image,
     transfer_class,
     validated_task_data,
 )
-from cvlabeler.domain import PROJECT_TYPE_NAMES, ROBOFLOW_PROJECT_TYPES, JobStatus, ProjectType, ResourceType
-from cvlabeler.infrastructure import roboflow, secrets, storage
-from cvlabeler.infrastructure.database import ImportJob, IntegrationCredential, LabelingJob, Project, Resource, Task, User
+from cvlabeler.domain import PROJECT_TYPE_NAMES, ROBOFLOW_PROJECT_TYPES, JobStatus, ProjectType
+from cvlabeler.infrastructure import roboflow, secrets
+from cvlabeler.infrastructure.database import ImportJob, IntegrationCredential, LabelingJob, Project, User
 from cvlabeler.presentation.schemas import AnnotationInput, AnnotationsInput
 
 logger = logging.getLogger(__name__)
@@ -609,10 +609,12 @@ def finish(db: Session, job_id: str, status: str, *, error: str | None = None, m
         db.commit()
 
 
-def summary_message(dataset: ParsedDataset, skipped: int, dropped: int) -> str | None:
+def summary_message(dataset: ParsedDataset, skipped: int, dropped: int, repeated: int = 0) -> str | None:
     notes = []
     if skipped:
         notes.append(f"{skipped} imágenes no se pudieron leer y se omitieron")
+    if repeated:
+        notes.append(f"{repeated} imágenes ya estaban en el proyecto y se omitieron")
     if dataset.missing_files:
         notes.append(f"{dataset.missing_files} imágenes del export no venían en el archivo")
     if dropped:
@@ -642,6 +644,7 @@ def import_images(
     db.commit()
     pending_keys: list[str] = []
     dropped = dataset.dropped_annotations
+    repeated = 0
     try:
         for position, (image, content) in enumerate(contents, start=1):
             progress.check()
@@ -655,22 +658,17 @@ def import_images(
                 continue
             dropped += rejected
             labeling_job = job_for(image, done)
-            key = storage.image_key(project.workspace_id, image.name)
-            storage.upload_image(key, BytesIO(content[0]), content[1])
-            pending_keys.append(key)
-            width, height = image_size(content[0])
-            resource = Resource(name=image.name[:255], workspace_id=project.workspace_id, prefix=key, type=int(ResourceType.IMAGE), width=width, height=height)
-            db.add(resource)
-            db.flush()
-            db.add(
-                Task(id=str(uuid4()), resource_id=resource.id, labeling_job_id=labeling_job.id, project_id=project.id, data=data, done=done, split=image.split)
-            )
-            job.processed += 1
+            resource = store_image(db, project, image.name, content[0], content[1], pending_keys)
+            if add_task(db, labeling_job, resource, data, done, image.split) is None:
+                repeated += 1
+                job.skipped += 1
+            else:
+                job.processed += 1
             if position % COMMIT_EVERY == 0:
                 job.heartbeat_at = datetime.now(timezone.utc)
                 db.commit()
                 pending_keys = []
-        job.message = summary_message(dataset, job.skipped, dropped)
+        job.message = summary_message(dataset, job.skipped - repeated, dropped, repeated)
         db.commit()
         pending_keys = []
     finally:

@@ -196,6 +196,10 @@ export interface Task {
   image_url: string;
 }
 
+export interface UploadedTask extends Task {
+  file_index: number;
+}
+
 export interface JobDetail extends Job {
   project: Project;
   project_id: number;

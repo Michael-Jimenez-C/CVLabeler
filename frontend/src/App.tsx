@@ -44,7 +44,7 @@ export default function App() {
 
   const navigate = (next: string) => {
     window.history.pushState({}, "", next);
-    setPath(next);
+    setPath(window.location.pathname); // sin los parámetros de `next`
     window.scrollTo(0, 0);
   };
 

@@ -14,7 +14,7 @@ cvlabeler/
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
-│       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones
+│       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados

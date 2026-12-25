@@ -1,7 +1,9 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from io import BytesIO
 from math import cos, pi, sin
+from pathlib import PurePosixPath
 from random import shuffle
 from uuid import uuid4
 
@@ -121,6 +123,67 @@ def sanitize_image(stream) -> tuple[bytes, str]:
 def image_size(data: bytes) -> tuple[int, int]:
     with Image.open(BytesIO(data)) as image:
         return image.size
+
+
+def image_hash(data: bytes) -> str:
+    return sha256(data).hexdigest()
+
+
+def store_image(db: Session, project: Project, filename: str, content: bytes, content_type: str, uploaded: list[str]) -> Resource:
+    """Devuelve el recurso del workspace con ese mismo contenido o, si no existe, sube la imagen y lo crea.
+
+    `content` es la salida de `sanitize_image`. Añade a `uploaded` la clave subida, para borrarla si la transacción falla.
+    """
+    digest = image_hash(content)
+    # Hasta confirmar, otra subida de la misma imagen en el workspace espera aquí en lugar de duplicarla.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{project.workspace_id}:{digest}", 0))))
+    in_project = Resource.id.in_(select(Task.resource_id).where(Task.project_id == project.id))
+    resource = db.scalar(
+        select(Resource)
+        .where(Resource.workspace_id == project.workspace_id, Resource.hash == digest)
+        .order_by(in_project.desc(), Resource.id)
+        .limit(1)
+        .with_for_update(read=True, key_share=True)
+    )
+    if resource is not None:
+        return resource
+    key = storage.image_key(project.workspace_id, filename)
+    uploaded.append(key)
+    storage.upload_image(key, BytesIO(content), content_type)
+    width, height = image_size(content)
+    resource = Resource(
+        name=PurePosixPath(filename).name[:255],
+        workspace_id=project.workspace_id,
+        prefix=key,
+        type=int(ResourceType.IMAGE),
+        width=width,
+        height=height,
+        hash=digest,
+    )
+    db.add(resource)
+    db.flush()
+    return resource
+
+
+def add_task(db: Session, job: LabelingJob, resource: Resource, data: dict | None = None, done: bool = False, split: str | None = None) -> Task | None:
+    """Crea la task de la imagen en `job`; si el proyecto ya la tiene, solo completa una task vacía y en etiquetado.
+
+    Devuelve `None` si la imagen se omite porque ya estaba en el proyecto.
+    """
+    data = data or {"annotations": []}
+    task = db.scalar(select(Task).where(Task.resource_id == resource.id, Task.project_id == job.project_id).options(joinedload(Task.job)))
+    if task is None:
+        task = Task(id=str(uuid4()), resource_id=resource.id, labeling_job_id=job.id, project_id=job.project_id, data=data, done=done, split=split)
+        db.add(task)
+        db.flush()
+        return task
+    has_labels = done or data.get("annotations") or data.get("caption")
+    untouched = not (task.done or task.data.get("annotations") or task.data.get("caption"))
+    if not has_labels or not untouched or JobStatus(task.job.status) not in (JobStatus.UNASSIGNED, JobStatus.IN_PROGRESS):
+        return None
+    task.data, task.done, task.split = data, done, split or task.split
+    db.flush()
+    return task
 
 
 def encrypt_stored_api_keys() -> None:

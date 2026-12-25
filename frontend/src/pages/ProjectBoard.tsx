@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Clock3, FolderOpen, MoreHorizontal, Pencil, Plus, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
 import { api } from "../api";
-import type { Job, JobStatus, ProjectDetail, User } from "../types";
+import type { Job, JobStatus, ProjectDetail, UploadedTask, User } from "../types";
 import { JOB_TRANSITIONS } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
+import OmittedNote from "../components/OmittedNote";
 import MergeModal from "../components/MergeModal";
 import PromptModal from "../components/PromptModal";
 import ConfirmModal from "../components/ConfirmModal";
@@ -34,6 +35,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   const [invalidColumn, setInvalidColumn] = useState<Job["status"]>();
   const [dragJob, setDragJob] = useState<Job>();
   const [error, setError] = useState("");
+  const [omitted, setOmitted] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const load = () => api<ProjectDetail>(`/api/projects/${projectId}`).then(setProject).catch((reason) => setError(reason.message));
   useEffect(() => { void load(); }, [projectId]);
@@ -60,7 +62,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     const data = new FormData();
     Array.from(files).forEach((file) => data.append("files", file));
     setError("");
-    try { await api(`/api/jobs/${uploadJob}/tasks`, { method: "POST", body: data }); await load(); }
+    try { const created = await api<UploadedTask[]>(`/api/jobs/${uploadJob}/tasks`, { method: "POST", body: data }); setOmitted(files.length - created.length); await load(); }
     catch (reason) { setError((reason as Error).message); }
     if (fileInput.current) fileInput.current.value = "";
   };
@@ -121,6 +123,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     <header className="workspace-header"><div><span className="eyebrow">PROYECTO</span><h1>Annotate</h1></div><button className="secondary" onClick={() => setNewJobOpen(true)}><Plus size={17} /> Nuevo job</button></header>
     <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="board" />
     {error && <div className="error-message board-error">{error}</div>}
+    {omitted > 0 && <OmittedNote count={omitted} />}
     <div className="job-board" aria-busy={loading}>
       {columns.map((column) => {
         const jobs = project?.jobs.filter((job) => job.status === column.key) || [];

@@ -73,7 +73,7 @@ interface Props {
   allowLabeling: boolean;
   jobName: string;
   onFrames: (frames: File[]) => void;
-  onJobCreated: (jobId: number) => void;
+  onJobCreated: (jobId: number, skipped: number) => void;
   onCancel: () => void;
 }
 
@@ -173,14 +173,16 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   const finishLabeling = () => run(async () => {
     const frames = await extractFrames();
     setProgress("Creando job…");
-    const { job, tasks } = await createJobWithImages(projectId, jobName, frames);
+    const { job, tasks, skipped } = await createJobWithImages(projectId, jobName, frames);
     for (let i = 0; i < times.length; i++) {
       const annotations = annotationsAt(tracks, times[i]);
       if (!annotations.length) continue;
+      const task = tasks.get(i);
+      if (!task) continue; // frame que ya estaba en el proyecto
       setProgress(`Guardando anotaciones ${i + 1}/${times.length}…`);
-      await api(`/api/tasks/${tasks[i].id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, done: true }) });
+      await api(`/api/tasks/${task.id}/annotations`, { method: "PUT", body: JSON.stringify({ annotations, done: true }) });
     }
-    onJobCreated(job.id);
+    onJobCreated(job.id, skipped);
   });
   const exportTimeline = () => {
     const content = {

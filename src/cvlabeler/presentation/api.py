@@ -3,7 +3,6 @@ import secrets
 import time
 from asyncio import to_thread
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -18,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 from cvlabeler.application import cleanup, exporters, health, importers, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
+    add_task,
     assign_task_splits,
     close_account,
     copy_project_labels,
@@ -27,7 +27,6 @@ from cvlabeler.application.service import (
     delete_unlinked_resources,
     delete_workspace,
     get_valid_invitation,
-    image_size,
     job_dict,
     merge_projects,
     move_tasks,
@@ -37,6 +36,7 @@ from cvlabeler.application.service import (
     register_user,
     sanitize_image,
     save_annotations,
+    store_image,
     task_dict,
     update_project_classes,
     version_dict,
@@ -793,12 +793,12 @@ async def upload_labels(
         images = {file.filename or "": file.file for file in files}
         try:
             check_files(data, images, len(files))
-            job, added = import_labels(db, project, user, data, images)
+            job, added, skipped = import_labels(db, project, user, data, images)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except (ClientError, BotoCoreError, OSError) as error:
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-        return {"job": job_dict(db, job), "imported": len(data.images), "added_classes": added}
+        return {"job": job_dict(db, job), "imported": len(data.images) - skipped, "skipped": skipped, "added_classes": added}
 
     return await to_thread(work)
 
@@ -1374,41 +1374,26 @@ async def upload_tasks(
         if not files or len(files) > 100:
             raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
         created = []
-        for file in files:
-            filename = Path(file.filename or "imagen").name[:255]
-            try:
-                data, content_type = sanitize_image(file.file)
-            except ValueError as error:
-                raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
-            key = storage.image_key(job.project.workspace_id, filename)
-            try:
-                storage.upload_image(key, BytesIO(data), content_type)
-            except (ClientError, BotoCoreError, OSError) as error:
+        uploaded: list[str] = []
+        try:
+            for index, file in enumerate(files):
+                filename = Path(file.filename or "imagen").name[:255]
+                try:
+                    data, content_type = sanitize_image(file.file)
+                except ValueError as error:
+                    raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
+                task = add_task(db, job, store_image(db, job.project, filename, data, content_type, uploaded))
+                if task is not None:
+                    created.append({**task_dict(task), "file_index": index})
+            if created:
+                job.status = int(JobStatus.IN_PROGRESS)
+                job.assigned_id = user.id
+            db.commit()
+        except BaseException as error:
+            cleanup.rollback_and_delete(db, uploaded)
+            if isinstance(error, (ClientError, BotoCoreError, OSError)):
                 raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-            width, height = image_size(data)
-            resource = Resource(
-                name=filename,
-                workspace_id=job.project.workspace_id,
-                prefix=key,
-                type=int(ResourceType.IMAGE),
-                width=width,
-                height=height,
-            )
-            db.add(resource)
-            db.flush()
-            task = Task(
-                id=str(uuid4()),
-                resource_id=resource.id,
-                labeling_job_id=job.id,
-                project_id=job.project_id,
-                data={"annotations": []},
-            )
-            db.add(task)
-            db.flush()
-            created.append(task_dict(task))
-        job.status = int(JobStatus.IN_PROGRESS)
-        job.assigned_id = user.id
-        db.commit()
+            raise
         return created
 
     return await to_thread(work)

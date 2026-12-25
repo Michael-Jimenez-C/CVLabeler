@@ -1,4 +1,4 @@
-"""Salud del dataset: estadísticas de las imágenes etiquetadas y medición de las imágenes sin dimensiones."""
+"""Salud del dataset: estadísticas de las imágenes etiquetadas y medición de las imágenes sin dimensiones o hash."""
 
 import logging
 from collections import Counter
@@ -6,10 +6,10 @@ from statistics import median
 
 import numpy as np
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application.service import image_size, task_dict
+from cvlabeler.application.service import image_hash, image_size, task_dict
 from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project, Resource, Task
@@ -157,18 +157,26 @@ def project_health(db: Session, project: Project) -> dict:
 
 
 def measure_images(db: Session) -> bool:
-    """Guarda las dimensiones de un lote de imágenes anteriores a `resources.width`; devuelve si conviene seguir."""
-    resources = db.scalars(select(Resource).where(Resource.width.is_(None)).order_by(Resource.id).limit(MEASURE_BATCH)).all()
+    """Guarda las dimensiones y el hash de un lote de imágenes que no los tienen; devuelve si conviene seguir."""
+    pending = or_(Resource.width.is_(None), Resource.hash.is_(None))
+    resources = db.scalars(select(Resource).where(pending).order_by(Resource.id).limit(MEASURE_BATCH)).all()
     for resource in resources:
         try:
-            resource.width, resource.height = image_size(storage.download_image(resource.prefix)[0])
+            content = storage.download_image(resource.prefix)[0]
         except (ClientError, BotoCoreError) as error:
             if not isinstance(error, ClientError) or error.response["Error"]["Code"] not in {"404", "NoSuchKey"}:
                 logger.warning("No se pudieron medir las imágenes pendientes: %s", error)
                 db.commit()
                 return False
+            # Los valores vacíos evitan reintentarla siempre.
             resource.width = resource.height = 0
-        except (OSError, ValueError):
-            resource.width = resource.height = 0  # ilegible: 0 evita reintentarla siempre
+            resource.hash = ""
+            continue
+        resource.hash = image_hash(content)
+        if resource.width is None:
+            try:
+                resource.width, resource.height = image_size(content)
+            except (OSError, ValueError):
+                resource.width = resource.height = 0
     db.commit()
     return len(resources) == MEASURE_BATCH

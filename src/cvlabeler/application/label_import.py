@@ -1,9 +1,6 @@
 import logging
 from collections import Counter
-from io import BytesIO
-from pathlib import PurePosixPath
 from typing import BinaryIO
-from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,18 +8,18 @@ from sqlalchemy.orm import Session
 from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
-    image_size,
+    add_task,
     normalize_keypoint_colors,
     normalize_keypoints,
     normalize_skeleton,
     normalize_skeleton_positions,
     sanitize_image,
+    store_image,
     transfer_class,
     validated_task_data,
 )
-from cvlabeler.domain import JobStatus, ProjectType, ResourceType
-from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, Task, User
+from cvlabeler.domain import JobStatus, ProjectType
+from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, User
 from cvlabeler.presentation.schemas import AnnotationsInput, LabelClassInput, LabelImageInput, LabelsInput
 
 MAX_LABELS_BYTES = 50 * 1024 * 1024
@@ -84,21 +81,19 @@ def check_files(data: LabelsInput, files: dict[str, BinaryIO], file_count: int) 
         raise ValueError(f"Cada imagen debe tener un archivo y una entrada en `labels`; sin pareja: {', '.join(unmatched[:5])}")
 
 
-def import_labels(db: Session, project: Project, user: User, data: LabelsInput, files: dict[str, BinaryIO]) -> tuple[LabelingJob, list[str]]:
-    """Crea una task etiquetada por imagen en el job indicado por nombre; devuelve el job y las clases añadidas."""
+def import_labels(db: Session, project: Project, user: User, data: LabelsInput, files: dict[str, BinaryIO]) -> tuple[LabelingJob, list[str], int]:
+    """Crea una task etiquetada por imagen en el job indicado por nombre;
+    devuelve el job, las clases añadidas y las imágenes omitidas por estar ya en el proyecto."""
     plan_labels(project, data)  # rechaza datos inválidos antes de subir nada a S3
     uploaded: list[str] = []
-    sizes: list[tuple[int, int]] = []
+    resources: list[Resource] = []
     try:
         for image in data.images:
             try:
                 content, content_type = sanitize_image(files[image.file_name])
             except ValueError as error:
                 raise ValueError(f"{image.file_name}: {error}") from error
-            key = storage.image_key(project.workspace_id, image.file_name)
-            uploaded.append(key)
-            sizes.append(image_size(content))
-            storage.upload_image(key, BytesIO(content), content_type)
+            resources.append(store_image(db, project, image.file_name, content, content_type, uploaded))
         # El bloqueo evita que lotes simultáneos dupliquen clases o el job; se replanifica con las clases vigentes.
         locked = db.scalar(select(Project).where(Project.id == project.id).with_for_update().execution_options(populate_existing=True))
         if locked is None:
@@ -118,28 +113,10 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
         job.status = int(JobStatus.IN_PROGRESS)
         job.assigned_id = job.assigned_id or user.id
         db.flush()
-        for image, key, (width, height), task_data in zip(data.images, uploaded, sizes, tasks_data, strict=True):
-            resource = Resource(
-                name=PurePosixPath(image.file_name).name[:255],
-                workspace_id=locked.workspace_id,
-                prefix=key,
-                type=int(ResourceType.IMAGE),
-                width=width,
-                height=height,
-            )
-            db.add(resource)
-            db.flush()
-            db.add(
-                Task(
-                    id=str(uuid4()),
-                    resource_id=resource.id,
-                    labeling_job_id=job.id,
-                    project_id=locked.id,
-                    data=task_data,
-                    done=image_done(image),
-                    split=image.split,
-                )
-            )
+        skipped = 0
+        for image, resource, task_data in zip(data.images, resources, tasks_data, strict=True):
+            if add_task(db, job, resource, task_data, image_done(image), image.split) is None:
+                skipped += 1
         added = [item["name"] for item in classes if item["id"] not in previous]
         if added:
             locked.project_metadata = {**locked.project_metadata, "classes": classes}
@@ -151,4 +128,4 @@ def import_labels(db: Session, project: Project, user: User, data: LabelsInput, 
             logger.exception("No se pudieron borrar las imágenes S3 de una importación fallida")
         raise
     db.expire(job, ["tasks"])
-    return job, added
+    return job, added, skipped

@@ -51,6 +51,10 @@ En `Projects`, los admins ven **Importar**, que abre `/import/roboflow`. Las dos
 
 - **Formularios que suben archivos:** usan siempre el diseño de la página «Subir datos» mediante `components/FileDropzone.tsx` (zona de arrastrar y soltar con icono, título, formatos aceptados y botón «Seleccionar archivo(s)»), seguido de la lista `.upload-list` con los archivos elegidos y la opción de quitarlos. No se usan `<input type="file">` visibles. Lo aplican `Upload` y los pesos `.pt` de `Models`. Los botones de cabecera que abren el selector directamente (por ejemplo «Subir imágenes» en un job) no son formularios y no llevan zona de arrastre.
 
+## Imágenes repetidas
+
+Las subidas avisan con `OmittedNote` de cuántas imágenes se omitieron por estar ya en el proyecto; al crear un job, `Upload` pasa el número en `/jobs/{id}?omitted=N`. `createJobWithImages` devuelve las tasks por posición del archivo, para que el etiquetado de video no guarde las formas en otro frame; las de los frames omitidos no se guardan.
+
 ## Recursos del workspace
 
 `Resources` muestra únicamente los recursos del workspace activo, en páginas de 100 obtenidas del backend. Permite filtrar por tipo de recurso, proyecto o recursos sin proyecto. La selección conserva los recursos elegidos al cambiar de página; “Seleccionar todo en esta página” agrega o quita solo los visibles y el contador incluye todas las páginas. El borrado individual o múltiple exige confirmación y solo elimina recursos sin tasks: si la selección incluye recursos anclados, el diálogo indica cuántos se conservarán. Una imagen compartida muestra un proyecto y `+N` por los demás.
