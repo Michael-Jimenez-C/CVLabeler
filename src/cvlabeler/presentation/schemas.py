@@ -21,8 +21,17 @@ def normalize_name(value: str) -> str:
     return value
 
 
+def normalize_tag(value: str) -> str:
+    """En minúsculas y con espacios simples, para que «ACME» y « acme » sean el mismo tag."""
+    value = " ".join(value.replace("\x00", "").split()).lower()
+    if not 1 <= len(value) <= 50:
+        raise ValueError("Cada tag debe tener entre 1 y 50 caracteres")
+    return value
+
+
 # Identificadores UUID manejados como strings en su forma canónica; los mal formados responden 422.
 UuidStr = Annotated[str, AfterValidator(lambda value: str(UUID(value)))]
+TagStr = Annotated[str, AfterValidator(normalize_tag)]
 # JSONB no admite el carácter nulo.
 StorableText = Annotated[str, AfterValidator(lambda value: value.replace("\x00", ""))]
 
@@ -270,6 +279,26 @@ class WorkspaceSwitchInput(BaseModel):
 
 class ResourceDeleteInput(BaseModel):
     resource_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+class ResourceTagsInput(BaseModel):
+    """Tags que se añaden o quitan a las imágenes elegidas directamente, por sus tasks o por un job entero."""
+
+    add: list[TagStr] = Field(default_factory=list, max_length=20)
+    remove: list[TagStr] = Field(default_factory=list, max_length=20)
+    resource_ids: list[int] | None = Field(default=None, min_length=1, max_length=1000)
+    task_ids: list[UuidStr] | None = Field(default=None, min_length=1, max_length=1000)
+    job_id: int | None = None
+
+    @model_validator(mode="after")
+    def valid_request(self):
+        if sum(value is not None for value in (self.resource_ids, self.task_ids, self.job_id)) != 1:
+            raise ValueError("Indica solo uno de resource_ids, task_ids o job_id")
+        if not self.add and not self.remove:
+            raise ValueError("Indica al menos un tag para añadir o quitar")
+        if set(self.add) & set(self.remove):
+            raise ValueError("Un tag no puede añadirse y quitarse a la vez")
+        return self
 
 
 class WorkspaceCreateInput(BaseModel):

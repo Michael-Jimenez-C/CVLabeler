@@ -11,7 +11,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
-from sqlalchemy import delete, func, literal, select, update
+from sqlalchemy import and_, delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import cleanup, exporters, health, importers, prelabeling, service
@@ -39,6 +39,7 @@ from cvlabeler.application.service import (
     store_image,
     task_dict,
     update_project_classes,
+    update_resource_tags,
     version_dict,
 )
 from cvlabeler.application.yolo_prelabel import read_class_names
@@ -88,7 +89,9 @@ from cvlabeler.presentation.schemas import (
     ProjectMergeInput,
     RegisterInput,
     ResourceDeleteInput,
+    ResourceTagsInput,
     RoboflowConnectInput,
+    TagStr,
     TaskReviewInput,
     TaskSelectionInput,
     TasksUpdateInput,
@@ -1012,6 +1015,7 @@ async def list_project_tasks(
     split: Literal["train", "valid", "test", "none"] | None = None,
     assigned_id: UuidStr | None = None,
     name: str | None = Query(default=None, max_length=255),
+    tag: TagStr | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     workspace_id: str = Depends(current_workspace_id),
@@ -1027,6 +1031,8 @@ async def list_project_tasks(
             filters.append(Task.job.has(LabelingJob.assigned_id == assigned_id))
         if name:
             filters.append(Task.resource.has(Resource.name.icontains(name, autoescape=True)))
+        if tag is not None:
+            filters.append(Task.resource.has(Resource.tags.contains([tag])))
         total = db.scalar(select(func.count(Task.id)).where(*filters)) or 0
         tasks = db.scalars(
             select(Task).where(*filters).options(joinedload(Task.resource)).order_by(Task.resource_id).offset((page - 1) * page_size).limit(page_size)
@@ -1103,6 +1109,7 @@ async def list_resources(
     resource_type: ResourceType | None = None,
     project_id: int | None = Query(default=None, ge=1),
     orphans_only: bool = False,
+    tag: TagStr | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     workspace_id: str = Depends(current_workspace_id),
@@ -1116,6 +1123,8 @@ async def list_resources(
             filters.append(Resource.type == int(resource_type))
         if project_id is not None:
             filters.append(task_query.where(Task.project_id == project_id).exists())
+        if tag is not None:
+            filters.append(Resource.tags.contains([tag]))
         if orphans_only:
             filters.append(~task_query.exists())
         total = db.scalar(select(func.count(Resource.id)).join(UserWorkspace, UserWorkspace.workspace_id == Resource.workspace_id).where(*filters)) or 0
@@ -1148,6 +1157,7 @@ async def list_resources(
                 "project_id": resource_project,
                 "project_name": project_name,
                 "project_count": count,
+                "tags": resource.tags,
                 "image_url": f"/api/resources/{resource.id}/image",
             }
             for resource, resource_project, project_name, count in rows
@@ -1160,6 +1170,55 @@ async def list_resources(
             "page_size": page_size,
             "pages": max(1, (total + page_size - 1) // page_size),
         }
+
+    return await to_thread(work)
+
+
+@router.get("/tags")
+async def list_tags(
+    project_id: int | None = Query(default=None, ge=1),
+    job_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        filters = [Resource.workspace_id == workspace_id]
+        if project_id is not None:
+            project = user_project(db, user, project_id, workspace_id)
+            filters.append(Resource.id.in_(select(Task.resource_id).where(Task.project_id == project.id)))
+        if job_id is not None:
+            job = user_job(db, user, job_id, workspace_id)
+            filters.append(Resource.id.in_(select(Task.resource_id).where(Task.labeling_job_id == job.id)))
+        tag = func.unnest(Resource.tags).column_valued("tag", joins_implicitly=True)
+        rows = db.execute(select(tag, func.count(Resource.id)).where(*filters).group_by(tag).order_by(tag)).all()
+        return [{"name": name, "count": count} for name, count in rows]
+
+    return await to_thread(work)
+
+
+@router.patch("/resources/tags")
+async def update_tags(
+    data: ResourceTagsInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+):
+    def work():
+        linked = select(Task.resource_id)
+        if data.job_id is not None:
+            condition = Resource.id.in_(linked.where(Task.labeling_job_id == user_job(db, user, data.job_id, workspace_id).id))
+        elif data.task_ids is not None:
+            ids = set(data.task_ids)
+            in_workspace = Task.project_id.in_(select(Project.id).where(Project.workspace_id == workspace_id))
+            if db.scalar(select(func.count(Task.id)).where(Task.id.in_(ids), in_workspace)) != len(ids):
+                raise HTTPException(status_code=404, detail="Una o más imágenes no existen en este workspace")
+            condition = Resource.id.in_(linked.where(Task.id.in_(ids)))
+        else:
+            condition = Resource.id.in_(set(data.resource_ids))
+        updated = update_resource_tags(db, and_(condition, Resource.workspace_id == workspace_id), data.add, data.remove)
+        if data.resource_ids is not None and updated != len(set(data.resource_ids)):
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Uno o más recursos no existen en este workspace")
+        db.commit()
+        return {"updated": updated}
 
     return await to_thread(work)
 

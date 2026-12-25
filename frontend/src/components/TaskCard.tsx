@@ -2,6 +2,7 @@ import { CheckCircle2 } from "lucide-react";
 import { ringsPath } from "../mask";
 import type { Annotation, LabelClass, Project, Task } from "../types";
 import { skeletonFor } from "../types";
+import TagList from "./TagList";
 
 function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]; classes: LabelClass[] }) {
   return <svg viewBox="0 0 1 1" preserveAspectRatio="none">{annotations.filter((annotation) => annotation.type !== "classification").map((annotation) => annotation.type === "polygon"
@@ -16,5 +17,5 @@ function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]
 }
 
 export default function TaskCard({ task, project, onOpen }: { task: Task; project?: Project; onOpen: () => void }) {
-  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={`${task.image_url}?thumb=true`} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{project?.project_type_id === 4 ? task.caption || "Sin descripción" : project?.project_type_id === 2 ? project?.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div></button>;
+  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={`${task.image_url}?thumb=true`} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{project?.project_type_id === 4 ? task.caption || "Sin descripción" : project?.project_type_id === 2 ? project?.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div><TagList tags={task.tags} /></button>;
 }

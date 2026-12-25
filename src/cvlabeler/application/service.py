@@ -8,7 +8,7 @@ from random import shuffle
 from uuid import uuid4
 
 from PIL import ExifTags, Image, ImageOps
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ARRAY, ColumnElement, Text, all_, cast, delete, func, select, update
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from cvlabeler.application import cleanup, exporters
@@ -773,6 +773,16 @@ def move_tasks(tasks: list[Task], target: LabelingJob) -> None:
         task.job = target
 
 
+def update_resource_tags(db: Session, condition: ColumnElement[bool], add: list[str], remove: list[str]) -> int:
+    """Añade y quita tags a las imágenes que cumplen la condición; devuelve cuántas son."""
+    # Se bloquean por orden de id para que dos cambios simultáneos no se crucen.
+    ids = db.scalars(select(Resource.id).where(condition).order_by(Resource.id).with_for_update(key_share=True)).all()
+    tag = func.unnest(Resource.tags.op("||")(cast(add, ARRAY(Text)))).column_valued("tag")
+    tags = func.array(select(tag).where(tag != all_(cast(remove, ARRAY(Text)))).distinct().order_by(tag).correlate(Resource).scalar_subquery())
+    db.execute(update(Resource).where(condition).values(tags=tags).execution_options(synchronize_session=False))
+    return len(ids)
+
+
 def delete_unlinked_resources(db: Session, resource_ids: list[int]) -> list[str]:
     """Elimina los recursos que ya no tienen tasks en ningún proyecto; devuelve las claves S3 que hay que borrar tras confirmar."""
     # El bloqueo va antes de comprobar las tasks: serializa los borrados simultáneos de una imagen compartida y las copias que la enlazan.
@@ -992,6 +1002,7 @@ def task_dict(task: Task) -> dict:
         "name": task.resource.name,
         "done": task.done,
         "split": task.split,
+        "tags": task.resource.tags,
         "annotations": task.data.get("annotations", []),
         "caption": task.data.get("caption", ""),
         "image_url": f"/api/tasks/{task.id}/image",

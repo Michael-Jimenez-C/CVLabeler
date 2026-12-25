@@ -911,3 +911,15 @@ a.primary { text-decoration: none; }
 .health-card summary span { margin: 0 10px; color: #a8bbd1; font-size: 11px; }
 .health-card details .image-grid { margin-top: 14px; }
 @media (max-width: 760px) { .health-content { padding: 4px 14px 25px; } }
+
+.tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border: 0; border-radius: 4px; background: #38bdf819; color: #7dd3fc; font-size: 9px; overflow-wrap: anywhere; text-align: left; }
+.image-card > .tag-list { display: flex; margin: 4px 0 0; white-space: normal; }
+.image-card > .tag-list, .resource-card > .tag-list { max-height: 42px; overflow: hidden; }
+.resource-card > .tag-list { margin: 0 11px 11px; }
+.tag-options { max-height: 220px; overflow-y: auto; }
+.tags-modal .tag-options label.checkbox-row { margin: 0; padding: 7px 4px; cursor: pointer; }
+.tags-modal .tag-options span { min-width: 0; overflow-wrap: anywhere; }
+.tags-modal .tag-options small { flex: 0 0 auto; margin: 0 0 0 auto; }
+.tag-create { width: 100%; margin: -8px 0 12px; overflow-wrap: anywhere; }
+.context-menu button:disabled { opacity: .45; cursor: not-allowed; }

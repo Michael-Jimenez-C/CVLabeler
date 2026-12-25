@@ -191,6 +191,7 @@ export interface Task {
   name: string;
   done: boolean;
   split: DatasetSplit | null;
+  tags: string[];
   annotations: Annotation[];
   caption: string;
   image_url: string;
@@ -245,6 +246,11 @@ export interface TaskDetail extends Task {
   task_ids: string[];
 }
 
+export interface TagCount {
+  name: string;
+  count: number;
+}
+
 export interface WorkspaceResource {
   id: number;
   name: string;
@@ -252,6 +258,7 @@ export interface WorkspaceResource {
   project_id: number | null;
   project_name: string | null;
   project_count: number;
+  tags: string[];
   image_url: string;
 }
 

@@ -24,7 +24,8 @@ Lista de trabajo del 2026-12-22 para acercar CVLabeler a la experiencia de Robof
 - [ ] **Segmentación asistida tipo SAM:** un clic en el objeto genera la máscara.
 - [x] **Vista de dataset:** todas las imágenes del proyecto, con filtros por clase, split, etiquetador o nombre y acciones en lote (mover, borrar, cambiar split) (ver `docs/frontend.md`).
 - [x] **Salud del dataset:** balance de clases, imágenes nulas, tamaños, mapa de calor de posiciones y anotaciones sospechosas (ver `docs/api.md`).
-- [ ] **Tags y metadatos por imagen:** para filtrar y crear versiones parciales (ver `docs/frontend.md`).
+- [x] **Tags por imagen:** asignables desde la imagen, una selección o un job, y con filtros (ver `docs/frontend.md`).
+- [ ] **Versiones parciales por tag** y otros metadatos por imagen.
 - [x] **Detección de duplicados:** solo copias exactas; las repetidas reutilizan la imagen existente (ver `docs/decisions.md`).
 - [ ] **Preprocesado en versiones:** resize, letterbox, tiling y remapeo u omisión de clases.
 

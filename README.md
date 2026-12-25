@@ -135,7 +135,9 @@ Con el job en revisión, el editor pasa a modo revisión de solo lectura: un pan
 
 Desde el menú de cada tarjeta del board se pueden renombrar los jobs y fusionarlos con otros de la misma columna: el job seleccionado con más imágenes se conserva y recibe todas las imágenes (con sus anotaciones y splits), y los demás desaparecen del board.
 
-La pestaña **Dataset** reúne las imágenes de todos los jobs del proyecto. Se filtran por nombre, clase, split o etiquetador (la persona asignada al job) y, al seleccionar varias, se les puede cambiar el split, moverlas a otro job o eliminarlas de forma permanente.
+La pestaña **Dataset** reúne las imágenes de todos los jobs del proyecto. Se filtran por nombre, clase, split, tag o etiquetador (la persona asignada al job) y, al seleccionar varias, se les puede cambiar el split o los tags, moverlas a otro job o eliminarlas de forma permanente.
+
+Los **tags** clasifican imágenes con texto libre, por ejemplo `cliente:acme`. Se marcan o crean con **Añadir tag…** en el menú de cada job del tablero (se aplica a todas sus imágenes) y con el botón **Tags** dentro del job, en la selección de Dataset y Recursos y en el editor. Un tag pertenece a la imagen, así que se ve en todos los proyectos que la usan.
 
 Subir una imagen que ya existe en el workspace no la duplica: se reutiliza el archivo guardado. Si además ya está en ese proyecto, se omite y se avisa. Solo se reconocen copias exactas y nunca se comparten imágenes entre workspaces.
 

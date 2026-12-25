@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Clock3, FolderOpen, MoreHorizontal, Pencil, Plus, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
+import { Check, ChevronDown, Clock3, FolderOpen, MoreHorizontal, Pencil, Plus, Tag, Trash2, Upload, UserPlus, UserRound, UsersRound, X, Combine } from "lucide-react";
 import { api } from "../api";
 import type { Job, JobStatus, ProjectDetail, UploadedTask, User } from "../types";
 import { JOB_TRANSITIONS } from "../types";
@@ -7,11 +7,12 @@ import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitModal from "../components/SplitModal";
 import OmittedNote from "../components/OmittedNote";
 import MergeModal from "../components/MergeModal";
+import TagsModal from "../components/TagsModal";
 import PromptModal from "../components/PromptModal";
 import ConfirmModal from "../components/ConfirmModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
-type JobAction = Job["status"] | "assign" | "delete" | "rename" | "merge";
+type JobAction = Job["status"] | "assign" | "delete" | "rename" | "merge" | "tags";
 const columns = [
   { key: "unassigned", title: "Sin asignar", subtitle: "Imágenes por organizar" },
   { key: "in_progress", title: "En etiquetado", subtitle: "Trabajo en curso" },
@@ -27,6 +28,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
   const [assignmentTarget, setAssignmentTarget] = useState<number>();
   const [splitRequest, setSplitRequest] = useState<{ jobs: Job[]; target: "review" | "dataset" }>();
   const [mergeJob, setMergeJob] = useState<Job>();
+  const [tagsJob, setTagsJob] = useState<Job>();
   const [newJobOpen, setNewJobOpen] = useState(false);
   const [renameJob, setRenameJob] = useState<Job>();
   const [deleteJob, setDeleteJob] = useState<Job>();
@@ -70,6 +72,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     setMenuJob(undefined);
     if (action === "assign") { setAssignJob(job); return; }
     if (action === "merge") { setMergeJob(job); return; }
+    if (action === "tags") { setTagsJob(job); return; }
     if (action === "rename") { setRenameJob(job); return; }
     if (action === "delete") { setDeleteJob(job); return; }
     setError("");
@@ -147,6 +150,7 @@ export default function ProjectBoard({ projectId, navigate }: Props) {
     }} />}
     {splitRequest && <SplitModal jobs={splitRequest.jobs} target={splitRequest.target} onClose={() => setSplitRequest(undefined)} onDone={load} />}
     {mergeJob && <MergeModal job={mergeJob} jobs={project?.jobs.filter((job) => job.status === mergeJob.status) || []} onClose={() => setMergeJob(undefined)} onDone={load} />}
+    {tagsJob && <TagsModal target={{ job_id: tagsJob.id }} count={tagsJob.image_count} onClose={() => setTagsJob(undefined)} onDone={() => undefined} />}
     {newJobOpen && <PromptModal title="Nuevo lote" label="Nombre del lote" defaultValue={`Lote ${(project?.jobs.length || 0) + 1}`} busy={busy} onSubmit={(tag) => void addJob(tag)} onClose={() => setNewJobOpen(false)} />}
     {renameJob && <PromptModal title="Renombrar lote" label="Nuevo nombre del lote" defaultValue={renameJob.tag} busy={busy} onSubmit={(tag) => void rename(tag)} onClose={() => setRenameJob(undefined)} />}
     {deleteJob && <ConfirmModal title={`Eliminar “${deleteJob.tag}”`} message={`Se eliminarán sus ${deleteJob.image_count} imágenes y sus anotaciones. Las imágenes que también estén en otros proyectos se conservan en ellos. Esta acción no se puede deshacer.`} busy={busy} onConfirm={() => void removeJob()} onClose={() => setDeleteJob(undefined)} />}
@@ -162,6 +166,7 @@ function JobCard({ job, menuOpen, onMenu, onAction, onOpen, onUpload, onDragStar
       {moveTargets.map((target) => <button role="menuitem" key={target} onClick={() => onAction(target)}>{target === "unassigned" ? <FolderOpen size={15} /> : target === "dataset" ? <Check size={15} /> : <Clock3 size={15} />} {moveLabels[target]}</button>)}
       <button role="menuitem" onClick={() => onAction("assign")}><UserPlus size={15} /> Asignar etiquetado</button>
       <button role="menuitem" onClick={() => onAction("rename")}><Pencil size={15} /> Renombrar</button>
+      <button role="menuitem" disabled={!job.image_count} title={job.image_count ? undefined : "El job no tiene imágenes"} onClick={() => onAction("tags")}><Tag size={15} /> Añadir tag…</button>
       <button role="menuitem" onClick={() => onAction("merge")}><Combine size={15} /> Fusionar…</button>
       <div className="menu-separator" /><button role="menuitem" className="danger" onClick={() => onAction("delete")}><Trash2 size={15} /> Eliminar job</button>
     </div>}</div>
