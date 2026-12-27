@@ -13,10 +13,11 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from cvlabeler.application import cleanup, exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
-from cvlabeler.application.preprocessing import map_classes, resolve_classes, validate_image_steps
+from cvlabeler.application.preprocessing import map_classes, resolve_classes, unique_labels, validate_image_steps
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     ALLOWED_JOB_TRANSITIONS,
+    CLASSLESS_PROJECT_TYPES,
     JOB_STATUS_NAMES,
     PROJECT_TYPE_NAMES,
     RESOURCE_TYPE_NAMES,
@@ -49,11 +50,13 @@ from cvlabeler.infrastructure.database import (
     run_migrations,
 )
 from cvlabeler.presentation.schemas import (
+    MAX_QA_PAIRS,
     AnnotationsInput,
     AugmentationPreviewInput,
     ClassesUpdateInput,
     LabelCopyInput,
     ProjectInput,
+    QuestionsUpdateInput,
     RegisterInput,
     SplitProportionsInput,
     VersionInput,
@@ -166,6 +169,11 @@ def store_image(db: Session, project: Project, filename: str, content: bytes, co
     return resource
 
 
+def has_labels(data: dict | None) -> bool:
+    data = data or {}
+    return bool(data.get("annotations") or data.get("caption") or data.get("qa"))
+
+
 def add_task(db: Session, job: LabelingJob, resource: Resource, data: dict | None = None, done: bool = False, split: str | None = None) -> Task | None:
     """Crea la task de la imagen en `job`; si el proyecto ya la tiene, solo completa una task vacía y en etiquetado.
 
@@ -178,9 +186,9 @@ def add_task(db: Session, job: LabelingJob, resource: Resource, data: dict | Non
         db.add(task)
         db.flush()
         return task
-    has_labels = done or data.get("annotations") or data.get("caption")
-    untouched = not (task.done or task.data.get("annotations") or task.data.get("caption"))
-    if not has_labels or not untouched or JobStatus(task.job.status) not in (JobStatus.UNASSIGNED, JobStatus.IN_PROGRESS):
+    labeled = done or has_labels(data)
+    untouched = not (task.done or has_labels(task.data))
+    if not labeled or not untouched or JobStatus(task.job.status) not in (JobStatus.UNASSIGNED, JobStatus.IN_PROGRESS):
         return None
     task.data, task.done, task.split = data, done, split or task.split
     db.flush()
@@ -214,6 +222,8 @@ def initialize_database() -> None:
                 ProjectType.IMAGE_CAPTIONING: "Describe el contenido de la imagen completa",
                 ProjectType.INSTANCE_SEGMENTATION: "Pinta la máscara de cada objeto por separado",
                 ProjectType.SEMANTIC_SEGMENTATION: "Pinta a qué clase pertenece cada píxel, sin separar objetos",
+                ProjectType.MULTILABEL_CLASSIFICATION: "Asigna una o varias clases a la imagen completa",
+                ProjectType.VISUAL_QA: "Responde preguntas sobre la imagen",
             },
             StatusRecord: {
                 JobStatus.UNASSIGNED: "Sin asignar",
@@ -398,13 +408,33 @@ def normalize_keypoint_colors(values: list[str | None] | None, keypoint_count: i
     return colors
 
 
+def normalize_questions(values: list[str]) -> list[str]:
+    if any(not value for value in values):
+        raise ValueError("Las preguntas no pueden estar vacías")
+    if len({value.lower() for value in values}) != len(values):
+        raise ValueError("Las preguntas del proyecto no pueden repetirse")
+    return values
+
+
+def update_project_questions(db: Session, project: Project, data: QuestionsUpdateInput) -> list[str]:
+    """Cambia las preguntas base; las respuestas guardadas en las imágenes conservan su propio texto."""
+    if ProjectType(project.project_type) != ProjectType.VISUAL_QA:
+        raise ValueError("Este tipo de proyecto no usa preguntas")
+    questions = normalize_questions(data.questions)
+    project.project_metadata = {**project.project_metadata, "questions": questions}
+    db.commit()
+    return questions
+
+
 def create_project(db: Session, user: User, data: ProjectInput, workspace_id: str) -> Project:
     if not db.get(UserWorkspace, (workspace_id, user.id)):
         raise ValueError("El usuario no pertenece a ese workspace")
-    captioning = data.project_type == ProjectType.IMAGE_CAPTIONING
+    classless = data.project_type in CLASSLESS_PROJECT_TYPES
+    if data.questions and data.project_type != ProjectType.VISUAL_QA:
+        raise ValueError("Este tipo de proyecto no usa preguntas")
     classes = (
         []
-        if captioning
+        if classless
         else [
             {
                 "id": index,
@@ -416,13 +446,13 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
             if name.strip()
         ]
     )
-    if not captioning and not classes:
+    if not classless and not classes:
         raise ValueError("Agrega al menos una clase")
     project = Project(
         workspace_id=workspace_id,
         name=data.name.strip(),
         project_type=int(data.project_type),
-        project_metadata={"classes": classes},
+        project_metadata={"classes": classes, **({"questions": normalize_questions(data.questions)} if data.project_type == ProjectType.VISUAL_QA else {})},
     )
     db.add(project)
     db.flush()
@@ -434,9 +464,9 @@ def create_project(db: Session, user: User, data: ProjectInput, workspace_id: st
 
 def update_project_classes(db: Session, project: Project, data: ClassesUpdateInput) -> list[dict]:
     project_type = ProjectType(project.project_type)
-    if project_type == ProjectType.IMAGE_CAPTIONING:
+    if project_type in CLASSLESS_PROJECT_TYPES:
         if data.classes or data.merges or data.delete_annotations:
-            raise ValueError("Los proyectos de image captioning no usan clases")
+            raise ValueError("Este tipo de proyecto no usa clases")
         return []
     existing = {item["id"]: item for item in project.project_metadata.get("classes", [])}
     tasks = list(db.scalars(select(Task).where(Task.project_id == project.id)))
@@ -545,7 +575,7 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
                 changed = True
             updated.append(annotation)
         if changed:
-            task.data = {**(task.data or {}), "annotations": updated}
+            task.data = {**(task.data or {}), "annotations": unique_labels(updated)}
             if not updated:
                 task.done = False
     project.project_metadata = {**project.project_metadata, "classes": classes}
@@ -577,8 +607,16 @@ def combine_task_work(kept: Task, other: Task, project_type: ProjectType) -> tup
     data, extra = kept.data or {"annotations": []}, other.data or {"annotations": []}
     if project_type in (ProjectType.CLASSIFICATION, ProjectType.IMAGE_CAPTIONING):
         # Solo admiten una clase o un texto: prevalece la task que se conserva, salvo que esté vacía.
-        has_work = kept.done or data.get("annotations") or data.get("caption")
-        return (data, kept.done) if has_work else (extra, other.done)
+        return (data, kept.done) if kept.done or has_labels(data) else (extra, other.done)
+    if project_type == ProjectType.VISUAL_QA:
+        # Si ambas responden la misma pregunta, prevalece la task que se conserva.
+        done = kept.done or other.done
+        pairs = [pair for pair in data.get("qa", []) if pair["answer"]]
+        for candidates in (extra.get("qa", []), data.get("qa", [])):
+            questions = {pair["question"].lower() for pair in pairs}
+            pairs += [pair for pair in candidates if pair["question"].lower() not in questions and (pair["answer"] or not done)]
+        # Una imagen terminada no puede conservar borradores incompletos.
+        return {**data, "qa": [pair for pair in pairs if not done or (pair["question"] and pair["answer"])]}, done
     annotations = list(data.get("annotations", []))
 
     def label(annotation: dict) -> dict:
@@ -618,7 +656,7 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
                 for annotation in data.get("annotations", [])
                 if annotation.get("class_id") in mapping
             ]
-            task.data = {**data, "annotations": annotations}
+            task.data = {**data, "annotations": unique_labels(annotations)}
             previous = merged.get(task.resource_id)
             if previous is not None:
                 # Se conserva la task más avanzada, para no sacar del dataset una imagen ya aprobada.
@@ -645,6 +683,13 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
                 model.config = config
         db.execute(update(PredictionRequest).where(PredictionRequest.project_id == source.id).values(project_id=target.id))
     target.project_metadata = {**target.project_metadata, "classes": classes}
+    if project_type == ProjectType.VISUAL_QA:
+        questions: dict[str, str] = {}
+        for question in (item for project in [target, *sources] for item in project.project_metadata.get("questions", [])):
+            questions.setdefault(question.lower(), question)
+        if len(questions) > MAX_QA_PAIRS:
+            raise ValueError(f"Los proyectos suman más de {MAX_QA_PAIRS} preguntas base distintas")
+        target.project_metadata = {**target.project_metadata, "questions": list(questions.values())}
     db.flush()
     for source in sources:
         db.expire(source, ["jobs"])
@@ -662,8 +707,8 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
     if source.project_type != target.project_type:
         raise ValueError("Solo se pueden copiar etiquetas entre proyectos del mismo tipo")
     project_type = ProjectType(target.project_type)
-    if project_type == ProjectType.IMAGE_CAPTIONING:
-        raise ValueError("Los proyectos de image captioning no tienen clases que copiar")
+    if project_type in CLASSLESS_PROJECT_TYPES:
+        raise ValueError("Este tipo de proyecto no tiene clases que copiar")
     # Dos copias simultáneas al mismo destino chocarían al crear tasks de la misma imagen.
     db.refresh(target, with_for_update={"key_share": True})
     source_classes = {item["id"]: item for item in source.project_metadata.get("classes", [])}
@@ -700,6 +745,7 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             for annotation in (task.data or {}).get("annotations", [])
             if annotation.get("class_id") in mapping
         ]
+        annotations = unique_labels(annotations)
         if annotations or data.include_unlabeled:
             if task.resource_id in existing:
                 skipped += 1
@@ -935,12 +981,16 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
         ProjectType.IMAGE_CAPTIONING: set(),
         ProjectType.INSTANCE_SEGMENTATION: {"polygon", "mask"},
         ProjectType.SEMANTIC_SEGMENTATION: {"polygon", "mask"},
+        ProjectType.MULTILABEL_CLASSIFICATION: {"classification"},
+        ProjectType.VISUAL_QA: set(),
     }[project_type]
     if any(annotation.type not in allowed_types for annotation in data.annotations):
         raise ValueError("El tipo de anotación no corresponde al proyecto")
     if project_type == ProjectType.CLASSIFICATION:
         if len(data.annotations) > 1 or (data.done and len(data.annotations) != 1):
             raise ValueError("Selecciona una clase para clasificar la imagen")
+    if project_type == ProjectType.MULTILABEL_CLASSIFICATION and len({annotation.class_id for annotation in data.annotations}) != len(data.annotations):
+        raise ValueError("Una imagen no puede tener la misma clase dos veces")
     if project_type == ProjectType.KEYPOINTS:
         for annotation in data.annotations:
             expected = len(classes[annotation.class_id].get("keypoints", []))
@@ -952,6 +1002,12 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
             raise ValueError("Escribe una descripción antes de guardar")
     elif data.caption is not None:
         raise ValueError("Este tipo de proyecto no admite captions")
+    pairs = [{"id": pair.id, "question": pair.question, "answer": pair.answer.strip()} for pair in data.qa or []]
+    if project_type == ProjectType.VISUAL_QA:
+        if data.done and (not pairs or any(not pair["question"] or not pair["answer"] for pair in pairs)):
+            raise ValueError("Completa todas las preguntas y respuestas antes de terminar la imagen")
+    elif data.qa is not None:
+        raise ValueError("Este tipo de proyecto no admite preguntas y respuestas")
     task_data = {
         "annotations": [
             annotation.model_dump(exclude_none=True, exclude=None if annotation.source else {"model_id", "confidence"}) for annotation in data.annotations
@@ -959,6 +1015,8 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
     }
     if project_type == ProjectType.IMAGE_CAPTIONING:
         task_data["caption"] = caption
+    if project_type == ProjectType.VISUAL_QA:
+        task_data["qa"] = pairs
     return task_data
 
 
@@ -979,6 +1037,7 @@ def project_dict(db: Session, project: Project, *, include_class_counts: bool = 
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "project_type_id": project.project_type,
         "classes": project.project_metadata.get("classes", []),
+        "questions": project.project_metadata.get("questions", []),
         "class_counts": class_counts,
         "image_count": image_count,
         "annotated_count": annotated_count,
@@ -1032,5 +1091,6 @@ def task_dict(task: Task) -> dict:
         "tags": task.resource.tags,
         "annotations": task.data.get("annotations", []),
         "caption": task.data.get("caption", ""),
+        "qa": task.data.get("qa", []),
         "image_url": f"/api/tasks/{task.id}/image",
     }

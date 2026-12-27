@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, HeartPulse } from "lucide-react";
 import { api } from "../api";
+import { isClassless, isImageLevel } from "../types";
 import type { DatasetHealth, HealthIssueType, HealthWarning, ProjectDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import TaskCard from "../components/TaskCard";
@@ -51,7 +52,7 @@ export default function Health({ projectId, navigate }: Props) {
 
   const content = project && health && (() => {
     const typeId = project.project_type_id;
-    const spatial = typeId !== 2 && typeId !== 4;
+    const spatial = !isImageLevel(typeId);
     const names = new Map(project.classes.map((item) => [item.id, item]));
     const classes = [...health.classes].sort((a, b) => b.annotations - a.annotations);
     const mostAnnotations = classes[0]?.annotations || 0;
@@ -71,7 +72,7 @@ export default function Health({ projectId, navigate }: Props) {
       <p className="classes-note">Se analizan las imágenes etiquetadas de todos los jobs, estén o no en el dataset.</p>
       <div className="health-tiles">{tiles.map(([label, value, detail]) => <div className="health-card" key={label}><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>)}</div>
 
-      {typeId !== 4 && <section className="health-card">
+      {!isClassless(typeId) && <section className="health-card">
         <h2>Balance de clases</h2>
         <div className="health-table-wrap"><table className="health-table">
           <thead><tr><th>Clase</th><th className="health-bar-column">Anotaciones</th><th /><th>Imágenes</th>{SPLITS.map((split) => <th key={split}>{split}</th>)}<th className="health-warnings">Avisos</th></tr></thead>

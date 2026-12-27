@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import image_hash, image_size, task_dict
-from cvlabeler.domain import ProjectType
+from cvlabeler.domain import CLASSLESS_PROJECT_TYPES, ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import Project, Resource, Task
 
@@ -138,8 +138,8 @@ def project_health(db: Session, project: Project) -> dict:
     return {
         "images": db.scalar(select(func.count(Task.id)).where(Task.project_id == project.id)) or 0,
         "labeled": labeled,
-        # En captioning ninguna imagen tiene anotaciones y en clasificación siempre hay una: no existen las nulas.
-        "null_images": None if project_type in (ProjectType.IMAGE_CAPTIONING, ProjectType.CLASSIFICATION) else null_images,
+        # En captioning y preguntas ninguna imagen tiene anotaciones y en clasificación siempre hay una: no existen las nulas.
+        "null_images": None if project_type in CLASSLESS_PROJECT_TYPES | {ProjectType.CLASSIFICATION} else null_images,
         "annotations": annotation_count,
         "splits": splits,
         "classes": list(classes.values()),

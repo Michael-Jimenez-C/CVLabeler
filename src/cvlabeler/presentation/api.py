@@ -27,6 +27,7 @@ from cvlabeler.application.service import (
     delete_unlinked_resources,
     delete_workspace,
     get_valid_invitation,
+    has_labels,
     job_dict,
     merge_projects,
     move_tasks,
@@ -39,6 +40,7 @@ from cvlabeler.application.service import (
     store_image,
     task_dict,
     update_project_classes,
+    update_project_questions,
     update_resource_tags,
     version_dict,
 )
@@ -87,6 +89,7 @@ from cvlabeler.presentation.schemas import (
     PrelabelInput,
     ProjectInput,
     ProjectMergeInput,
+    QuestionsUpdateInput,
     RegisterInput,
     ResourceDeleteInput,
     ResourceTagsInput,
@@ -733,6 +736,25 @@ async def update_classes(
     return await to_thread(work)
 
 
+@router.patch("/projects/{project_id}/questions")
+async def update_questions(
+    project_id: int,
+    data: QuestionsUpdateInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        project = user_project(db, user, project_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        try:
+            return {"questions": update_project_questions(db, project, data)}
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    return await to_thread(work)
+
+
 @router.post("/projects/{project_id}/merge")
 async def merge_project(
     project_id: int,
@@ -883,7 +905,7 @@ async def get_version(version_id: int, db: Session = Depends(get_db), user: User
             {
                 "task_id": item.task_id,
                 "split": item.split,
-                "annotated": bool(item.data.get("annotations") or item.data.get("caption")),
+                "annotated": has_labels(item.data),
                 "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
             }
             for item in version.items
@@ -1470,6 +1492,7 @@ async def get_task(task_id: UuidStr, db: Session = Depends(get_db), user: User =
             "project_id": task.project_id,
             "project_type_id": task.job.project.project_type,
             "classes": task.job.project.project_metadata.get("classes", []),
+            "questions": task.job.project.project_metadata.get("questions", []),
             "task_ids": siblings,
         }
 

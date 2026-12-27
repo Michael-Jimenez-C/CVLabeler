@@ -1,3 +1,4 @@
+import { isImageLevel } from "./types";
 import type { Point, ProjectDetail, ProjectTypeId } from "./types";
 import type { DatasetFile } from "./zip";
 
@@ -18,6 +19,7 @@ export interface DatasetImage {
   split?: Split;
   annotations: (Shape & { class_name: string })[];
   caption?: string;
+  qa?: { question: string; answer: string }[];
   done?: boolean;
 }
 export interface Dataset {
@@ -40,10 +42,13 @@ const MAX_MASK_POINTS = 20_000;
 const MAX_RINGS = 500;
 const MAX_KEYPOINTS = 50;
 const MAX_CAPTION = 2000;
+const MAX_QUESTION = 500;
+const MAX_QA_PAIRS = 100;
 
 const IMAGE_RE = /\.(jpe?g|png|webp)$/i;
 const ANNOTATION_RE = /\.(json|txt|ya?ml|names)$/i;
 const CAPTIONING = 4;
+const VISUAL_QA = 8;
 
 export const isDatasetImage = (path: string) => IMAGE_RE.test(path);
 export const isAnnotationFile = (path: string) => ANNOTATION_RE.test(path);
@@ -169,7 +174,7 @@ class Converter {
 
   /** `raw` es la caja normalizada (esquina, ancho, alto) y `contours`, las partes del objeto normalizadas. */
   shapes(raw: number[] | undefined, contours: Point[][]): Shape[] {
-    if (this.type === 2) return [{ type: "classification" }];
+    if (this.type === 2 || this.type === 7) return [{ type: "classification" }];
     const rings = contours
       .map((ring) => ring.map(({ x, y }) => ({ x: round(clamp(x)), y: round(clamp(y)) })))
       .filter((ring) => ring.length >= 3 && ring.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)) && this.bounds([ring]));
@@ -228,6 +233,7 @@ class Converter {
 
   add(image: DatasetImage, name: string, shapes: Shape[]) {
     if (!shapes.length) { this.dropped++; return; }
+    if (this.type === 7 && image.annotations.some((item) => item.class_name.toLowerCase() === name.toLowerCase())) return;
     const limit = this.type === 2 ? 1 : MAX_ANNOTATIONS;
     const room = Math.max(0, limit - image.annotations.length);
     this.extraLabels += Math.max(0, shapes.length - room);
@@ -308,6 +314,15 @@ async function parseCoco(documents: CocoDocument[], images: Map<DatasetFile, Dat
           else if (image.caption) converter.extraLabels++;
           else image.caption = caption;
         }
+        continue;
+      }
+      if (converter.type === VISUAL_QA) {
+        const pairs = items.map((item) => ({ question: clean(item.question, MAX_QUESTION), answer: clean(item.answer, MAX_CAPTION) }));
+        const valid = pairs.filter((pair) => pair.question);
+        converter.dropped += pairs.length - valid.length;
+        const previous = image.qa || [];
+        image.qa = [...previous, ...valid].slice(0, MAX_QA_PAIRS);
+        converter.extraLabels += previous.length + valid.length - image.qa.length;
         continue;
       }
       if (!items.length) continue;
@@ -439,7 +454,7 @@ function yoloLabels(files: DatasetFile[], images: Map<DatasetFile, DatasetImage>
 }
 
 async function parseYolo(files: DatasetFile[], labels: Map<DatasetImage, DatasetFile>, converter: Converter) {
-  if (converter.type === 2 || converter.type === CAPTIONING) throw new Error("Las etiquetas YOLO (.txt) no se pueden importar en proyectos de clasificación ni de captioning; usa COCO");
+  if (isImageLevel(converter.type)) throw new Error("Las etiquetas YOLO (.txt) no se pueden importar en este tipo de proyecto; usa COCO");
   const { names, pointSize } = await yoloNames(files);
   if (!names.size) throw new Error("Falta el archivo con los nombres de las clases YOLO: añade el data.yaml (o classes.txt) del dataset");
   for (const [image, source] of labels) {

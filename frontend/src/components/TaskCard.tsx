@@ -16,6 +16,20 @@ function AnnotationOverlay({ annotations, classes }: { annotations: Annotation[]
   </svg>;
 }
 
+function summary(task: Task, project?: Project) {
+  const type = project?.project_type_id;
+  if (type === 4) return task.caption || "Sin descripción";
+  if (type === 8) {
+    const answered = task.qa.filter((pair) => pair.question && pair.answer).length;
+    return answered ? `${answered} ${answered === 1 ? "respuesta" : "respuestas"}` : "Sin respuestas";
+  }
+  if (type === 2 || type === 7) {
+    const names = task.annotations.map((annotation) => project?.classes.find((item) => item.id === annotation.class_id)?.name).filter(Boolean);
+    return names.join(", ") || (type === 7 && task.done ? "Ninguna clase" : "Sin clase");
+  }
+  return task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`;
+}
+
 export default function TaskCard({ task, project, onOpen }: { task: Task; project?: Project; onOpen: () => void }) {
-  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={`${task.image_url}?thumb=true`} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{project?.project_type_id === 4 ? task.caption || "Sin descripción" : project?.project_type_id === 2 ? project?.classes.find((item) => item.id === task.annotations[0]?.class_id)?.name || "Sin clase" : task.done && !task.annotations.length ? "Nula" : `${task.annotations.length} anotaciones`}</small>{task.split && <span className="split-badge">{task.split}</span>}</div><TagList tags={task.tags} /></button>;
+  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={`${task.image_url}?thumb=true`} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{summary(task, project)}</small>{task.split && <span className="split-badge">{task.split}</span>}</div><TagList tags={task.tags} /></button>;
 }

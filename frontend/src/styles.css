@@ -457,6 +457,7 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .classes-head, .classes-row { display: grid; grid-template-columns: 32px 1fr 80px 28px 28px; gap: 10px; align-items: center; }
 .classes-head { padding: 0 6px; color: #59799e; font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; }
 .classes-row { padding: 5px 6px; border: 1px solid transparent; border-radius: 8px; }
+.classes-row.question-row { grid-template-columns: 24px 1fr 28px; color: #59799e; font-size: 11px; }
 .classes-row:hover { border-color: #2d3a4d; background: #1b2531; }
 .classes-row input[type="color"], .keypoint-colors input[type="color"] { width: 24px; height: 24px; padding: 0; border: 1px solid #394e6b; border-radius: 6px; background: none; cursor: pointer; justify-self: center; }
 .classes-row input[type="color"]::-webkit-color-swatch-wrapper, .keypoint-colors input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
@@ -752,6 +753,7 @@ a.primary { text-decoration: none; }
 }
 
 .create-project-modal { width: min(590px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+.create-project-modal textarea { display: block; width: 100%; margin-top: 8px; padding: 12px 13px; border: 1px solid #394e6b; border-radius: 8px; background: #18212d; color: inherit; font: inherit; font-size: 14px; resize: vertical; }
 .project-type-options { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 20px 0; }
 .project-type-options button { display: flex; align-items: center; gap: 11px; padding: 13px; border: 1px solid #394e6b; border-radius: 9px; background: #1e2633; color: #a8bbd1; text-align: left; }
 .project-type-options button:hover { border-color: #8b5cf6; }
@@ -791,7 +793,7 @@ a.primary { text-decoration: none; }
 .metadata-stage { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: auto; padding: 30px; background: #111821; }
 .metadata-image { display: grid; place-items: center; max-width: 100%; max-height: 100%; }
 .metadata-image img { display: block; max-width: 100%; max-height: calc(100vh - 150px); object-fit: contain; box-shadow: 0 8px 35px #0006; }
-.metadata-editor { padding: 25px 20px; border-left: 1px solid #32435a; background: #18212d; }
+.metadata-editor { min-height: 0; overflow-y: auto; padding: 25px 20px; border-left: 1px solid #32435a; background: #18212d; }
 .metadata-editor h2 { margin: 10px 0; font-size: 20px; }
 .metadata-editor > p { color: #7996b7; font-size: 12px; line-height: 1.6; }
 .metadata-editor label { display: block; margin: 24px 0 8px; color: #a8bbd1; font-size: 11px; font-weight: 650; }
@@ -806,6 +808,16 @@ a.primary { text-decoration: none; }
 .classification-options svg { color: #c4b5fd; }
 .metadata-preview { position: absolute; left: 20px; right: 20px; bottom: 20px; max-width: 700px; margin: auto; padding: 12px 15px; border: 1px solid #32435a; border-radius: 8px; background: #18212dee; color: #d1dae6; font-size: 12px; line-height: 1.5; }
 .metadata-preview p { margin: 0; }
+.metadata-preview dl { display: grid; gap: 8px; max-height: 40vh; margin: 0; overflow-y: auto; }
+.metadata-preview dt { color: #7996b7; font-size: 11px; }
+.metadata-preview dd { margin: 0; white-space: pre-wrap; }
+.qa-list { display: grid; gap: 14px; margin-top: 18px; }
+.qa-question { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #d1dae6; font-size: 12px; }
+.qa-question > span { color: #59799e; font-size: 10px; }
+.qa-question strong { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.qa-question input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid #394e6b; border-radius: 6px; outline: none; background: #101823; color: #eaeef4; font-size: 12px; }
+.qa-question input:focus { border-color: #8b5cf6; }
+.qa-add { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 11px; }
 @media (max-width: 760px) {
   .metadata-mode { grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr) auto; }
   .metadata-editor { padding: 16px; border-top: 1px solid #32435a; border-left: 0; }

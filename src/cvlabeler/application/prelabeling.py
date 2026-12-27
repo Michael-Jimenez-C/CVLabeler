@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application.service import CLASS_COLORS, transfer_class, validated_task_data
+from cvlabeler.application.service import CLASS_COLORS, has_labels, transfer_class, validated_task_data
 from cvlabeler.config import MODEL_ALLOW_LOCAL_URLS, YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
@@ -43,12 +43,14 @@ LLM_PRESETS = {
 }
 
 ACCEPTED_LABELS = {
-    ProjectType.BOUNDING_BOXES: {"annotation_types": ["box", "polygon", "mask"], "caption": False},
-    ProjectType.CLASSIFICATION: {"annotation_types": ["classification"], "caption": False},
-    ProjectType.KEYPOINTS: {"annotation_types": ["keypoints"], "caption": False},
-    ProjectType.IMAGE_CAPTIONING: {"annotation_types": [], "caption": True},
-    ProjectType.INSTANCE_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False},
-    ProjectType.SEMANTIC_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False},
+    ProjectType.BOUNDING_BOXES: {"annotation_types": ["box", "polygon", "mask"], "caption": False, "qa": False},
+    ProjectType.CLASSIFICATION: {"annotation_types": ["classification"], "caption": False, "qa": False},
+    ProjectType.KEYPOINTS: {"annotation_types": ["keypoints"], "caption": False, "qa": False},
+    ProjectType.IMAGE_CAPTIONING: {"annotation_types": [], "caption": True, "qa": False},
+    ProjectType.INSTANCE_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False, "qa": False},
+    ProjectType.SEMANTIC_SEGMENTATION: {"annotation_types": ["polygon", "mask"], "caption": False, "qa": False},
+    ProjectType.MULTILABEL_CLASSIFICATION: {"annotation_types": ["classification"], "caption": False, "qa": False},
+    ProjectType.VISUAL_QA: {"annotation_types": [], "caption": False, "qa": True},
 }
 
 
@@ -253,6 +255,7 @@ def project_summary(project: Project) -> dict:
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "project_type_id": project.project_type,
         "classes": [{key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item} for item in project.project_metadata.get("classes", [])],
+        "questions": project.project_metadata.get("questions", []),
     }
 
 
@@ -367,15 +370,14 @@ def apply_results(db: Session, request: PredictionRequest, results: list[Predict
         for annotation in result.annotations:
             annotation.source, annotation.model_id = "model", request.model_id
         try:
-            data = validated_task_data(task.job.project, AnnotationsInput(annotations=result.annotations, caption=result.caption, done=False))
+            data = validated_task_data(task.job.project, AnnotationsInput(annotations=result.annotations, caption=result.caption, qa=result.qa, done=False))
         except ValueError as error:
             rejected.append({"task_id": result.task_id, "error": str(error)})
             continue
         db.execute(delete(Prediction).where(Prediction.request_id == request.id, Prediction.task_id == task.id))
         db.add(Prediction(task_id=task.id, request_id=request.id, data=data))
         accepted += 1
-        current = task.data or {}
-        if not task.done and not current.get("annotations") and not current.get("caption") and task.job.status in EDITABLE_JOB_STATUSES:
+        if not task.done and not has_labels(task.data) and task.job.status in EDITABLE_JOB_STATUSES:
             task.data = data
             applied += 1
     db.flush()

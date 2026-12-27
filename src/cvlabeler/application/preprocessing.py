@@ -9,14 +9,14 @@ from collections.abc import Iterator
 from PIL import Image, ImageColor
 
 from cvlabeler.application.masks import clip_ring, ring_arrays, signed_area
-from cvlabeler.domain import ProjectType
+from cvlabeler.domain import IMAGE_LEVEL_PROJECT_TYPES, ProjectType
 
 FULL_TILE_AREA = 1 - 1e-9
 
 
 def validate_image_steps(project_type: ProjectType, steps: dict | None) -> None:
-    if steps and steps.get("tile") and project_type in (ProjectType.CLASSIFICATION, ProjectType.IMAGE_CAPTIONING):
-        raise ValueError("El tiling no está disponible en clasificación ni captioning: la etiqueta describe la imagen completa")
+    if steps and steps.get("tile") and project_type in IMAGE_LEVEL_PROJECT_TYPES:
+        raise ValueError("El tiling no está disponible en este tipo de proyecto: la etiqueta describe la imagen completa")
 
 
 def resolve_classes(project_type: ProjectType, classes: list[dict], changes: dict[int, str | None]) -> tuple[list[dict], dict[int, int | None]]:
@@ -50,6 +50,19 @@ def resolve_classes(project_type: ProjectType, classes: list[dict], changes: dic
     return resolved, mapping
 
 
+def unique_labels(annotations: list[dict]) -> list[dict]:
+    """Quita las etiquetas de imagen completa repetidas que aparecen al unir clases; las formas no cambian."""
+    seen = set()
+    kept = []
+    for annotation in annotations:
+        if annotation.get("type") == "classification":
+            if annotation["class_id"] in seen:
+                continue
+            seen.add(annotation["class_id"])
+        kept.append(annotation)
+    return kept
+
+
 def map_classes(data: dict, mapping: dict[int, int | None]) -> dict:
     """Cambia la clase de las anotaciones; las que apuntan a `None` se omiten."""
     if not mapping:
@@ -59,7 +72,7 @@ def map_classes(data: dict, mapping: dict[int, int | None]) -> dict:
         class_id = mapping.get(annotation["class_id"], annotation["class_id"])
         if class_id is not None:
             annotations.append({**annotation, "class_id": class_id})
-    return {**data, "annotations": annotations}
+    return {**data, "annotations": unique_labels(annotations)}
 
 
 def preprocess_image(image: Image.Image, data: dict, steps: dict) -> Iterator[tuple[str, Image.Image, dict]]:

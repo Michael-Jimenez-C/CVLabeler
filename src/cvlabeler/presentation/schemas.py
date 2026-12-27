@@ -87,6 +87,10 @@ class AccountDeleteInput(BaseModel):
     confirmation: str = Field(min_length=1, max_length=20)
 
 
+MAX_QA_PAIRS = 100
+QuestionText = Annotated[StorableText, AfterValidator(str.strip), Field(max_length=500)]
+
+
 HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 
 
@@ -95,6 +99,11 @@ class ProjectInput(BaseModel):
     project_type: ProjectType = ProjectType.BOUNDING_BOXES
     classes: list[str] = Field(default_factory=list)
     keypoints: list[str] | None = Field(default=None, max_length=50)
+    questions: list[QuestionText] = Field(default_factory=list, max_length=MAX_QA_PAIRS)
+
+
+class QuestionsUpdateInput(BaseModel):
+    questions: list[QuestionText] = Field(max_length=MAX_QA_PAIRS)
 
 
 class ClassInput(BaseModel):
@@ -436,9 +445,16 @@ class AnnotationInput(AnnotationShapeInput):
     confidence: float | None = Field(default=None, ge=0, le=1)
 
 
+class QaPairInput(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid4()), max_length=100)
+    question: QuestionText = ""
+    answer: StorableText = Field(default="", max_length=2000)
+
+
 class AnnotationsInput(BaseModel):
     annotations: list[AnnotationInput] = Field(max_length=2000)
     caption: StorableText | None = Field(default=None, max_length=2000)
+    qa: list[QaPairInput] | None = Field(default=None, max_length=MAX_QA_PAIRS)
     done: bool
 
 
@@ -463,7 +479,8 @@ class LabelImageInput(BaseModel):
     split: Literal["train", "valid", "test"] | None = None
     annotations: list[LabelAnnotationInput] = Field(default_factory=list, max_length=2000)
     caption: StorableText | None = Field(default=None, max_length=2000)
-    done: bool | None = None  # None: terminada solo si trae anotaciones o caption
+    qa: list[QaPairInput] | None = Field(default=None, max_length=MAX_QA_PAIRS)
+    done: bool | None = None  # None: terminada solo si trae anotaciones, caption o preguntas
 
 
 class LabelsInput(BaseModel):
@@ -536,6 +553,7 @@ class PredictionResultInput(BaseModel):
     task_id: str = Field(min_length=1, max_length=36)
     annotations: list[AnnotationInput] = Field(default_factory=list, max_length=2000)
     caption: StorableText | None = Field(default=None, max_length=2000)
+    qa: list[QaPairInput] | None = Field(default=None, max_length=MAX_QA_PAIRS)
 
 
 class PredictionResultsInput(BaseModel):

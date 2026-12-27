@@ -29,7 +29,7 @@ export default function TaskPrelabelModal({ taskId, models, selected, onSelect, 
     if (!open.current) return;
     const rejected = result.summary?.rejected[0];
     if (result.prediction) {
-      if (result.prediction.annotations.length || result.prediction.caption) onResult(result.prediction);
+      if (result.prediction.annotations.length || result.prediction.caption || result.prediction.qa?.length) onResult(result.prediction);
       else stop("El modelo no encontró nada en esta imagen. Las anotaciones no cambiaron.");
     } else if (rejected) stop(`El resultado del modelo no es válido: ${rejected.error}`);
     else if (result.status === "failed" || result.status === "expired" || result.status === "completed") stop(result.error || "El modelo no devolvió ningún resultado.");

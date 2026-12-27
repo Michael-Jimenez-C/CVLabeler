@@ -14,6 +14,7 @@ import Classes from "./pages/Classes";
 import Models from "./pages/Models";
 import JobGrid from "./pages/JobGrid";
 import Annotator from "./pages/Annotator";
+import Questions from "./pages/Questions";
 import Resources from "./pages/Resources";
 import Organization from "./pages/Organization";
 import Account, { type AccountSection } from "./pages/Account";
@@ -56,6 +57,7 @@ export default function App() {
   const healthMatch = path.match(/^\/projects\/(\d+)\/health$/);
   const versionsMatch = path.match(/^\/projects\/(\d+)\/versions$/);
   const classesMatch = path.match(/^\/projects\/(\d+)\/classes$/);
+  const questionsMatch = path.match(/^\/projects\/(\d+)\/questions$/);
   const modelsMatch = path.match(/^\/projects\/(\d+)\/models$/);
   const uploadMatch = path.match(/^\/projects\/(\d+)\/upload$/);
   const accountMatch = path.match(/^\/account(?:\/(password|workspaces|api-keys|danger))?$/);
@@ -73,6 +75,7 @@ export default function App() {
   if (healthMatch) return <Health {...common} projectId={Number(healthMatch[1])} />;
   if (versionsMatch) return <Versions {...common} projectId={Number(versionsMatch[1])} />;
   if (classesMatch) return <Classes {...common} projectId={Number(classesMatch[1])} />;
+  if (questionsMatch) return <Questions {...common} projectId={Number(questionsMatch[1])} />;
   if (modelsMatch) return <Models {...common} projectId={Number(modelsMatch[1])} />;
   if (uploadMatch) return <Upload {...common} projectId={Number(uploadMatch[1])} />;
   if (jobMatch) return <JobGrid {...common} jobId={Number(jobMatch[1])} />;

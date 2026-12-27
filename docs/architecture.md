@@ -62,13 +62,14 @@ cvlabeler/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
 │   │       ├── Dataset.tsx             # Imágenes de todo el proyecto, filtros y acciones en lote
+│   │       ├── Questions.tsx           # Preguntas base de los proyectos de preguntas y respuestas
 │   │       ├── Health.tsx              # Balance de clases, mapa de calor, tamaños y anotaciones sospechosas
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job
-│   │       ├── Annotator.tsx           # Editores de cajas, polígonos, máscaras, keypoints, clasificación y captions
+│   │       ├── Annotator.tsx           # Editores de cajas, polígonos, máscaras, keypoints, clasificación, captions y preguntas
 │   │       ├── Resources.tsx           # Recursos paginados, filtros, selección y borrado de huérfanos
 │   │       ├── Account.tsx             # Perfil, contraseña, workspaces y cierre de cuenta
 │   │       ├── RoboflowImport.tsx      # Conexión de API keys de Roboflow e importación de proyectos de sus workspaces

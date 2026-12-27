@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Images, Tag, Trash2, X } from "lucide-react";
 import { api } from "../api";
+import { isClassless } from "../types";
 import type { ProjectDetail, TagCount, TaskPage } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import TaskCard from "../components/TaskCard";
@@ -96,7 +97,7 @@ export default function Dataset({ projectId, navigate }: Props) {
     <section className="image-browser dataset-browser">
       <div className="resource-filters">
         <label>Nombre<input type="search" value={search} maxLength={255} placeholder="Buscar imagen" onChange={(event) => setSearch(event.target.value)} /></label>
-        {project?.project_type_id !== 4 && <label>Clase<select value={filters.class_id} onChange={(event) => changeFilters({ class_id: event.target.value })}><option value="">Todas</option>{project?.classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        {!isClassless(project?.project_type_id) && <label>Clase<select value={filters.class_id} onChange={(event) => changeFilters({ class_id: event.target.value })}><option value="">Todas</option>{project?.classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <label>Split<select value={filters.split} onChange={(event) => changeFilters({ split: event.target.value })}><option value="">Todos</option><option value="train">Train</option><option value="valid">Valid</option><option value="test">Test</option><option value="none">Sin split</option></select></label>
         <label>Etiquetador<select value={filters.assigned_id} onChange={(event) => changeFilters({ assigned_id: event.target.value })}><option value="">Todos</option>{[...labelers].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
         <TagFilter tags={tags} value={filters.tag} onChange={(tag) => changeFilters({ tag })} />

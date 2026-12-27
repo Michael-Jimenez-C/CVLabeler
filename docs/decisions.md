@@ -124,3 +124,7 @@ Los pasos se ejecutan al crear la versión y no al descargar, para que siga sien
 Un `.pt` puede ejecutar código al cargarse y cualquier usuario es admin de su propio workspace, así que el rol no protege al worker. En vez de crear un administrador del servidor que gestione los pesos de todos, cada admin sigue subiendo los suyos, pero solo se aceptan modelos estándar: la app rechaza al subir lo que no reconoce y el worker carga siempre con la lista de clases permitidas de Ultralytics, sin alternativa insegura. A cambio, los modelos con capas propias deben usar el método API.
 
 Reduce el riesgo, no lo elimina: un fallo de PyTorch o Ultralytics, o un modelo que agote la memoria, siguen afectando al worker. Por eso YOLO se considera una opción para instalaciones propias con usuarios de confianza. Cuándo revisarla: si se ofrece a muchas personas, aislar la inferencia en un proceso sin credenciales o admitir solo un formato sin pickle, como ONNX.
+
+## 2026-12-27 — Preguntas y respuestas: el texto de la pregunta se guarda en cada imagen
+
+Las preguntas base del proyecto (`project_metadata.questions`) son una plantilla del editor, no una entidad con id a la que apunten las respuestas. Cada par guarda su pregunta completa, lo que permite mezclar preguntas comunes y propias de cada imagen, y que las versiones y exports se entiendan solos. A cambio, corregir una pregunta base no cambia las imágenes ya respondidas. Cuándo revisarla: si hacen falta estadísticas por pregunta, respuestas de opción cerrada o renombrar preguntas en lo ya etiquetado.

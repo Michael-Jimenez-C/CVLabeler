@@ -18,7 +18,7 @@ from cvlabeler.application.service import (
     transfer_class,
     validated_task_data,
 )
-from cvlabeler.domain import JobStatus, ProjectType
+from cvlabeler.domain import CLASSLESS_PROJECT_TYPES, JobStatus, ProjectType
 from cvlabeler.infrastructure.database import LabelingJob, Project, Resource, User
 from cvlabeler.presentation.schemas import AnnotationsInput, LabelClassInput, LabelImageInput, LabelsInput
 
@@ -42,14 +42,18 @@ def new_class(name: str, definition: LabelClassInput | None, position: int, proj
 
 
 def image_done(image: LabelImageInput) -> bool:
-    return image.done if image.done is not None else bool(image.annotations or (image.caption or "").strip())
+    if image.done is not None:
+        return image.done
+    # Las preguntas sin responder se importan como pendientes.
+    answered = bool(image.qa) and all(pair.question and pair.answer.strip() for pair in image.qa)
+    return bool(image.annotations or (image.caption or "").strip() or answered)
 
 
 def plan_labels(project: Project, data: LabelsInput) -> tuple[list[dict], list[dict]]:
     """Resuelve las clases por nombre y valida las anotaciones; devuelve las clases finales y el `Task.data` de cada imagen."""
     project_type = ProjectType(project.project_type)
-    if project_type == ProjectType.IMAGE_CAPTIONING and (data.classes or any(image.annotations for image in data.images)):
-        raise ValueError("Los proyectos de image captioning no usan clases ni anotaciones")
+    if project_type in CLASSLESS_PROJECT_TYPES and (data.classes or any(image.annotations for image in data.images)):
+        raise ValueError("Este tipo de proyecto no usa clases ni anotaciones")
     classes = [dict(item) for item in project.project_metadata.get("classes", [])]
     class_ids = {item["name"].strip().lower(): item["id"] for item in classes}
     definitions = {item.name.lower(): item for item in data.classes}
@@ -66,7 +70,9 @@ def plan_labels(project: Project, data: LabelsInput) -> tuple[list[dict], list[d
             for annotation in image.annotations
         ]
         try:
-            tasks_data.append(validated_task_data(target, AnnotationsInput(annotations=annotations, caption=image.caption, done=image_done(image))))
+            tasks_data.append(
+                validated_task_data(target, AnnotationsInput(annotations=annotations, caption=image.caption, qa=image.qa, done=image_done(image)))
+            )
         except ValueError as error:
             raise ValueError(f"{image.file_name}: {error}") from error
     return classes, tasks_data

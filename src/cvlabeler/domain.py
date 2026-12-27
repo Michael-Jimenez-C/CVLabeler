@@ -8,6 +8,8 @@ class ProjectType(IntEnum):
     IMAGE_CAPTIONING = 4
     INSTANCE_SEGMENTATION = 5
     SEMANTIC_SEGMENTATION = 6
+    MULTILABEL_CLASSIFICATION = 7
+    VISUAL_QA = 8
 
 
 class JobStatus(IntEnum):
@@ -36,9 +38,15 @@ PROJECT_TYPE_NAMES = {
     ProjectType.IMAGE_CAPTIONING: "Image captioning",
     ProjectType.INSTANCE_SEGMENTATION: "Instance segmentation",
     ProjectType.SEMANTIC_SEGMENTATION: "Semantic segmentation",
+    ProjectType.MULTILABEL_CLASSIFICATION: "Multi-label classification",
+    ProjectType.VISUAL_QA: "Visual question answering",
 }
 
 SEGMENTATION_PROJECT_TYPES = frozenset({ProjectType.INSTANCE_SEGMENTATION, ProjectType.SEMANTIC_SEGMENTATION})
+# Sin clases ni anotaciones: la etiqueta es un texto o una lista de preguntas y respuestas.
+CLASSLESS_PROJECT_TYPES = frozenset({ProjectType.IMAGE_CAPTIONING, ProjectType.VISUAL_QA})
+# La etiqueta describe la imagen completa, sin coordenadas.
+IMAGE_LEVEL_PROJECT_TYPES = CLASSLESS_PROJECT_TYPES | {ProjectType.CLASSIFICATION, ProjectType.MULTILABEL_CLASSIFICATION}
 
 JOB_STATUS_NAMES = {
     JobStatus.UNASSIGNED: "unassigned",

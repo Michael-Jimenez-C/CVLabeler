@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob } from "../api";
+import { isImageLevel } from "../types";
 import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
@@ -138,8 +139,8 @@ function withDefaultStep(value: Preprocessing, step: PreprocessingStep): Preproc
 function PreprocessingSettings({ project, value, disabled, onChange }: { project: ProjectDetail; value: Preprocessing; disabled: boolean; onChange: (value: Preprocessing) => void }) {
   const [editing, setEditing] = useState<PreprocessingStep>();
   const steps = preprocessingSteps(value);
-  // Una etiqueta de imagen completa (clasificación o caption) no describe cada tesela.
-  const canTile = project.project_type_id !== 2 && project.project_type_id !== 4;
+  // Una etiqueta de imagen completa no describe cada tesela.
+  const canTile = !isImageLevel(project.project_type_id);
   const available = (Object.keys(PREPROCESSING_LABELS) as PreprocessingStep[]).filter((step) => !steps.includes(step) && (step !== "tile" || canTile) && (step !== "classes" || project.classes.length > 1));
   return <><div className="augmentation-settings">
     {steps.map((step, index) => <div className="augmentation-step" key={step}>

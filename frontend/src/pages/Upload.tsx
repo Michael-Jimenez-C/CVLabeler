@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FileImage, FileText, ImagePlus, Upload as UploadIcon, X } from "lucide-react";
 import { api, createJobWithImages, uploadDataset } from "../api";
 import { isAnnotationFile, isDatasetImage, parseDataset, type Dataset } from "../dataset";
+import { isClassless } from "../types";
 import type { Job, Organization, ProjectDetail } from "../types";
 import { baseName, readZip, type DatasetFile } from "../zip";
 import { ProjectLayout } from "../components/Layout";
@@ -138,15 +139,16 @@ interface SummaryProps { dataset: Dataset; project: ProjectDetail; keepContours:
 function DatasetSummary({ dataset, project, keepContours, disabled, onKeepContours }: SummaryProps) {
   const { format, images, classes, warnings } = dataset;
   const captioning = project.project_type_id === 4;
-  const labels = images.reduce((sum, image) => sum + (captioning ? Number(Boolean(image.caption)) : image.annotations.length), 0);
-  const pending = images.filter((image) => !image.done && !image.annotations.length && !image.caption).length;
+  const classless = isClassless(project.project_type_id);
+  const labels = images.reduce((sum, image) => sum + (captioning ? Number(Boolean(image.caption)) : image.annotations.length + (image.qa?.length || 0)), 0);
+  const pending = images.filter((image) => !image.done && !image.annotations.length && !image.caption && !image.qa?.some((pair) => pair.answer)).length;
   const splits = (["train", "valid", "test"] as const).map((split) => ({ split, count: images.filter((image) => image.split === split).length })).filter((item) => item.count);
   const known = new Set(project.classes.map((item) => item.name.trim().toLowerCase()));
   const added = classes.filter((item) => !known.has(item.name.toLowerCase()));
   return <section className="dataset-summary" aria-label="Resumen del dataset">
-    <p><strong>Dataset {format}</strong> · {plural(images.length, "imagen", "imágenes")} · {captioning ? plural(labels, "descripción", "descripciones") : plural(labels, "anotación", "anotaciones")}{pending > 0 && ` · ${pending.toLocaleString()} sin etiquetar`}</p>
+    <p><strong>Dataset {format}</strong> · {plural(images.length, "imagen", "imágenes")} · {captioning ? plural(labels, "descripción", "descripciones") : classless ? plural(labels, "pregunta", "preguntas") : plural(labels, "anotación", "anotaciones")}{pending > 0 && ` · ${pending.toLocaleString()} sin etiquetar`}</p>
     {splits.length > 0 && <p>Reparto: {splits.map(({ split, count }) => `${split} ${count.toLocaleString()}`).join(" · ")}</p>}
-    {!captioning && <p>{plural(classes.length, "clase", "clases")}{added.length > 0 && <>; se {added.length === 1 ? "creará" : "crearán"}: <strong>{added.slice(0, 20).map((item) => item.name).join(", ")}{added.length > 20 && ` y ${added.length - 20} más`}</strong></>}</p>}
+    {!classless && <p>{plural(classes.length, "clase", "clases")}{added.length > 0 && <>; se {added.length === 1 ? "creará" : "crearán"}: <strong>{added.slice(0, 20).map((item) => item.name).join(", ")}{added.length > 20 && ` y ${added.length - 20} más`}</strong></>}</p>}
     {project.project_type_id === 1 && dataset.hasContours && <label><input type="checkbox" checked={keepContours} disabled={disabled} onChange={(event) => onKeepContours(event.target.checked)} /> Conservar los polígonos en lugar de convertirlos en cajas</label>}
     {warnings.length > 0 && <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
     <p>Si ya hay un job sin asignar o en etiquetado con ese nombre, las imágenes se añaden a él.</p>

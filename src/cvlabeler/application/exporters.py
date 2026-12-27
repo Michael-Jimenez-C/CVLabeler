@@ -120,6 +120,11 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                 annotations.append({"id": next_id, "image_id": index, "caption": data["caption"]})
                 next_id += 1
             continue
+        if project_type == ProjectType.VISUAL_QA:
+            for pair in data.get("qa", []):
+                annotations.append({"id": next_id, "image_id": index, "question": pair["question"], "answer": pair["answer"]})
+                next_id += 1
+            continue
         for annotation in data.get("annotations", []):
             item = {
                 "id": next_id,

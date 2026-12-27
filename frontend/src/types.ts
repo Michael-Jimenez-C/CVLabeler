@@ -106,7 +106,17 @@ export interface ClassificationAnnotation extends AnnotationBase {
 
 export type Annotation = BoxAnnotation | PolygonAnnotation | MaskAnnotation | KeypointAnnotation | ClassificationAnnotation;
 
-export type ProjectTypeId = 1 | 2 | 3 | 4 | 5 | 6;
+export type ProjectTypeId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+/** Image captioning y preguntas y respuestas no usan clases ni anotaciones. */
+export const isClassless = (type?: ProjectTypeId) => type === 4 || type === 8;
+/** La etiqueta describe la imagen completa, sin coordenadas. */
+export const isImageLevel = (type?: ProjectTypeId) => type === 2 || type === 7 || isClassless(type);
+
+export interface QaPair {
+  id: string;
+  question: string;
+  answer: string;
+}
 
 export interface Project {
   id: number;
@@ -114,6 +124,7 @@ export interface Project {
   project_type: string;
   project_type_id: ProjectTypeId;
   classes: LabelClass[];
+  questions: string[]; // preguntas base; solo en preguntas y respuestas
   class_counts: Record<string, number>;
   image_count: number;
   annotated_count: number;
@@ -208,6 +219,7 @@ export interface Task {
   tags: string[];
   annotations: Annotation[];
   caption: string;
+  qa: QaPair[];
   image_url: string;
 }
 
@@ -257,6 +269,7 @@ export interface TaskDetail extends Task {
   project_id: number;
   project_type_id: ProjectTypeId;
   classes: LabelClass[];
+  questions: string[];
   task_ids: string[];
 }
 
@@ -357,6 +370,7 @@ export interface PrelabelResponse extends PredictionRequest {
 export interface TaskData {
   annotations: Annotation[];
   caption?: string;
+  qa?: QaPair[];
 }
 
 export interface TaskPrelabel extends PredictionRequest {
