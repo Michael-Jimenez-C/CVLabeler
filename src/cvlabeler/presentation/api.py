@@ -42,7 +42,7 @@ from cvlabeler.application.service import (
     update_resource_tags,
     version_dict,
 )
-from cvlabeler.application.yolo_prelabel import read_class_names
+from cvlabeler.application.yolo_prelabel import inspect_weights
 from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
 from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, API_KEY_CAPABILITIES, JOB_STATUS_NAMES, JobStatus, ResourceType
 from cvlabeler.infrastructure import roboflow, storage
@@ -1615,7 +1615,10 @@ async def upload_model_weights(
         file.file.seek(0)
         if not size or size > prelabeling.MAX_WEIGHTS_BYTES:
             raise HTTPException(status_code=413, detail=f"Los pesos deben ocupar entre 1 byte y {prelabeling.MAX_WEIGHTS_BYTES // (1024 * 1024)} MB")
-        class_names = read_class_names(file.file)
+        try:
+            class_names = inspect_weights(file.file)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         file.file.seek(0)
         key = f"models/{model.project_id}/{model.id}/{uuid4().hex}.pt"
         try:

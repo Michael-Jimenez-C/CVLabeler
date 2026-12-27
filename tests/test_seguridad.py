@@ -21,6 +21,7 @@ for _name, _value in {
 }.items():
     os.environ.setdefault(_name, _value)
 
+import importlib.util  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
 import pickle  # noqa: E402
@@ -33,16 +34,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 from pathlib import Path  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 
-from fastapi import FastAPI  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
 from cvlabeler.application import prelabeling  # noqa: E402
-from cvlabeler.application.yolo_prelabel import read_class_names  # noqa: E402
+from cvlabeler.application.llm_prelabel import FatalPredictionError  # noqa: E402
+from cvlabeler.application.yolo_prelabel import inspect_weights, load_yolo  # noqa: E402
 from cvlabeler.domain import ProjectType  # noqa: E402
 from cvlabeler.infrastructure import secrets  # noqa: E402
 from cvlabeler.infrastructure.database import ModelRecord, Project, User, UserWorkspace, get_db  # noqa: E402
 from cvlabeler.presentation import api  # noqa: E402
 from cvlabeler.presentation.schemas import ModelInput  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 WORKSPACE_ID = "11111111-1111-4111-8111-111111111111"
 USER_ID = "22222222-2222-4222-8222-222222222222"
@@ -168,9 +169,28 @@ class YoloWeightsUploadTest(unittest.TestCase):
         self.assertGreaterEqual(response.status_code, 400, f"VULNERABLE: la subida de pesos respondió {response.status_code} en lugar de rechazarse")
 
     def test_leer_los_nombres_de_clase_no_ejecuta_el_pickle(self):
-        """Control: la lectura propia de la app (unpickler inerte) no ejecuta la carga. Debe pasar siempre."""
-        read_class_names(io.BytesIO(self.weights))
-        self.assertFalse(self.marker.exists(), "read_class_names ejecutó el código del pickle")
+        """La revisión de la app (unpickler inerte) rechaza el archivo sin ejecutar la carga."""
+        with self.assertRaisesRegex(ValueError, "exec"):
+            inspect_weights(io.BytesIO(self.weights))
+        self.assertFalse(self.marker.exists(), "inspect_weights ejecutó el código del pickle")
+
+    @unittest.skipUnless(importlib.util.find_spec("ultralytics"), "necesita el extra yolo-cpu o yolo-cuda")
+    def test_el_worker_no_ejecuta_el_pickle(self):
+        """La barrera principal: aunque el archivo ya estuviera en S3, el worker no ejecuta su código al cargarlo."""
+        path = Path(self.temp.name) / "modelo.pt"
+        path.write_bytes(self.weights)
+        with self.assertRaises(FatalPredictionError):
+            load_yolo(str(path))
+        self.assertFalse(self.marker.exists(), "VULNERABLE: el worker ejecutó el código del .pt al cargarlo")
+
+    @unittest.skipUnless(importlib.util.find_spec("ultralytics"), "necesita el extra yolo-cpu o yolo-cuda")
+    def test_sin_carga_segura_no_se_cargan_pesos(self):
+        from ultralytics.nn import tasks
+
+        with patch.object(tasks, "SAFE_LOAD", False), patch("ultralytics.YOLO") as yolo:
+            with self.assertRaisesRegex(FatalPredictionError, "carga segura"):
+                load_yolo("modelo.pt")
+        yolo.assert_not_called()
 
 
 class ModelUrlSsrfTest(unittest.TestCase):

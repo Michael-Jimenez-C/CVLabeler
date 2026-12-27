@@ -6,6 +6,7 @@ Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o 
 """
 
 import hashlib
+import os
 import pickle
 import zipfile
 from io import BytesIO
@@ -50,22 +51,39 @@ class _Inert:
         pass
 
 
+# Lo que puede pedir un checkpoint de Ultralytics. Es un primer filtro para avisar al subir: la barrera que
+# impide ejecutar código es la carga restringida del worker (`load_yolo`).
+ALLOWED_PACKAGES = ("torch.nn", "torch._utils", "torch.storage", "torchvision.transforms", "ultralytics", "numpy", "pathlib")
+ALLOWED_MODULES = {"torch", "collections"}
+ALLOWED_BUILTINS = {"getattr", "set", "frozenset", "dict", "list", "tuple", "slice", "int", "float", "complex", "bool", "str", "bytes", "bytearray"}
+
+
+def is_expected_global(module: str, name: str) -> bool:
+    if "." in name:  # nombre anidado: permitiría alcanzar otros módulos, como `os.system`
+        return False
+    if module in ("builtins", "__builtin__"):
+        return name in ALLOWED_BUILTINS
+    if module == "_codecs":
+        return name == "encode"  # escalares de NumPy en pickles de protocolo 2
+    return module in ALLOWED_MODULES or any(module == package or module.startswith(f"{package}.") for package in ALLOWED_PACKAGES)
+
+
 class _InertUnpickler(pickle.Unpickler):
+    def __init__(self, stream: BinaryIO):
+        super().__init__(stream)
+        self.unexpected: list[str] = []
+
     def find_class(self, module, name):
+        if not is_expected_global(module, name):
+            self.unexpected.append(f"{module}.{name}")
         return _Inert
 
     def persistent_load(self, pid):
         return None
 
 
-def read_class_names(stream: BinaryIO) -> list[str]:
-    """Lee los nombres de clase de un .pt sin PyTorch ni ejecutar su código; lista vacía si no se reconocen."""
+def class_names_of(checkpoint) -> list[str]:
     try:
-        with zipfile.ZipFile(stream) as archive:
-            entry = next(item for item in archive.infolist() if item.filename.endswith("/data.pkl"))
-            if entry.file_size > MAX_PICKLE_BYTES:
-                return []
-            checkpoint = _InertUnpickler(BytesIO(archive.read(entry))).load()
         # Mismo orden de preferencia que Ultralytics: EMA y después el modelo.
         names = getattr(checkpoint.get("ema") or checkpoint["model"], "names", None)
         if isinstance(names, dict):
@@ -74,8 +92,30 @@ def read_class_names(stream: BinaryIO) -> list[str]:
             return []
         cleaned = (str(name).replace("\x00", "").strip() for name in names)
         return list(dict.fromkeys(name for name in cleaned if name))
-    except Exception:  # un pickle arbitrario puede fallar de cualquier forma; los pesos se validan al cargarlos
+    except Exception:  # el contenido es arbitrario; sin nombres reconocibles los pesos siguen siendo utilizables
         return []
+
+
+def inspect_weights(stream: BinaryIO) -> list[str]:
+    """Revisa un .pt sin PyTorch ni ejecutar su código y devuelve sus nombres de clase (vacío si no se reconocen).
+
+    Lanza ValueError si no es un checkpoint legible o pide algo ajeno a un modelo YOLO estándar.
+    """
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            entry = next(item for item in archive.infolist() if item.filename.endswith("/data.pkl"))
+            if entry.file_size > MAX_PICKLE_BYTES:
+                raise ValueError("pickle demasiado grande")
+            unpickler = _InertUnpickler(BytesIO(archive.read(entry)))
+        checkpoint = unpickler.load()
+    except Exception as error:  # un pickle arbitrario puede fallar de cualquier forma
+        raise ValueError("El archivo no es un modelo .pt de Ultralytics válido") from error
+    if unpickler.unexpected:
+        raise ValueError(
+            f"El archivo .pt contiene código o tipos no permitidos ({unpickler.unexpected[0][:100]}). "
+            "Solo se admiten modelos YOLO estándar de Ultralytics; para uno personalizado usa el método API externa"
+        )
+    return class_names_of(checkpoint)
 
 
 def cached_weights(key: str) -> str:
@@ -96,6 +136,26 @@ def clamp(value: float) -> float:
     return min(max(float(value), 0.0), 1.0)
 
 
+def load_yolo(path: str):
+    """Carga los pesos solo en el modo restringido de Ultralytics (`torch.load(weights_only=True)` y lista de clases permitidas).
+
+    Ultralytics vuelve a la carga normal, que ejecuta código, si su versión o la de PyTorch no lo admiten: aquí se rechaza.
+    """
+    os.environ["ULTRALYTICS_SAFE_LOAD"] = "true"  # se lee una sola vez, al importar ultralytics
+    try:
+        import torch
+        from ultralytics import YOLO
+        from ultralytics.nn import tasks
+    except ImportError as error:
+        raise FatalPredictionError("ultralytics no está instalado; instala el extra yolo-cpu o yolo-cuda") from error
+    if getattr(tasks, "SAFE_LOAD", False) is not True or not hasattr(torch.serialization, "get_unsafe_globals_in_checkpoint"):
+        raise FatalPredictionError("La versión instalada de ultralytics o PyTorch no admite la carga segura de pesos; actualízala")
+    try:
+        return YOLO(path)
+    except Exception as error:
+        raise FatalPredictionError("No se pudieron cargar los pesos: no son un modelo YOLO estándar de Ultralytics o contienen código no permitido") from error
+
+
 class YoloPredictor:
     def __init__(self, model: ModelRecord, project: Project):
         if YOLO_DEVICE == "none":
@@ -106,16 +166,7 @@ class YoloPredictor:
         config = model.config or {}
         if not config.get("weights_key"):
             raise FatalPredictionError("El modelo no tiene pesos .pt cargados")
-        try:
-            from ultralytics import YOLO
-        except ImportError as error:
-            raise FatalPredictionError("ultralytics no está instalado; instala el extra yolo-cpu o yolo-cuda") from error
-        try:
-            self.yolo = YOLO(cached_weights(config["weights_key"]))
-        except FatalPredictionError:
-            raise
-        except Exception as error:
-            raise FatalPredictionError("No se pudieron cargar los pesos: no parecen un modelo YOLO de Ultralytics válido") from error
+        self.yolo = load_yolo(cached_weights(config["weights_key"]))
         if project_type in SEGMENTATION_PROJECT_TYPES and self.yolo.task != "segment":
             raise FatalPredictionError("Un proyecto de segmentación necesita un modelo YOLO de segmentación (-seg)")
         self.project_type = project_type

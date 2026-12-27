@@ -318,7 +318,7 @@ export default function Models({ projectId, navigate }: Props) {
               <span>{draft.weights_file ? `${draft.weights_file.name} · ${(draft.weights_file.size / 1024 / 1024).toFixed(1)} MB` : `${draft.weights_name} (actuales)`}</span>
               {draft.weights_file && <button type="button" aria-label={`Quitar ${draft.weights_file.name}`} onClick={() => setDraft({ ...draft, weights_file: undefined })} disabled={Boolean(busy)}><X size={13} /></button>}
             </li></ul></div>}
-            <small>Un .pt puede ejecutar código al cargarse: usa solo pesos de confianza.</small>
+            <small>Solo modelos estándar de Ultralytics: los que incluyen código o capas propias se rechazan. Usa pesos de confianza.</small>
           </div>
           <label>Confianza mínima<input type="number" min={0.01} max={1} step={0.01} value={draft.confidence} required onChange={(event) => setDraft({ ...draft, confidence: Number(event.target.value) })} /></label>
           <label>Mapeo de clases (opcional)<textarea className="code-input" rows={3} value={draft.class_map} spellCheck={false} placeholder={"car = Vehículo\nperson = Persona"} onChange={(event) => setDraft({ ...draft, class_map: event.target.value })} /><small>Una línea por clase: nombre en YOLO = clase del proyecto. Sin mapeo se emparejan por nombre igual y se descartan las clases sin pareja.</small></label>

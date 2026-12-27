@@ -118,3 +118,9 @@ Como no hay catálogo, un tag desaparece con su último uso y renombrarlo exige 
 `preprocessing` separa `classes`, que solo cambia anotaciones y vale para cualquier recurso, de una clave por tipo (`image`). Hoy solo hay imágenes; un tipo nuevo añade su propia clave y su función, sin mezclar pasos incompatibles en una misma lista. Las claves desconocidas se rechazan para no ignorar en silencio un paso que el servidor no aplica.
 
 Los pasos se ejecutan al crear la versión y no al descargar, para que siga siendo un snapshot inmutable y las descargas no repitan el trabajo. El orden es fijo (clases, tiling, resize) porque el tamaño final debe ser el del resize. La configuración se guarda junto al raw en S3, como la de augmentations, sin columnas nuevas. Cuándo revisarla: si el procesamiento de datasets grandes supera el tiempo de una petición HTTP, pasar la creación a la cola del worker; si el detalle de la versión debe mostrar o filtrar la configuración, guardarla en `dataset_versions`.
+
+## 2026-12-27 — Pesos YOLO: carga restringida en lugar de un administrador de la instancia
+
+Un `.pt` puede ejecutar código al cargarse y cualquier usuario es admin de su propio workspace, así que el rol no protege al worker. En vez de crear un administrador del servidor que gestione los pesos de todos, cada admin sigue subiendo los suyos, pero solo se aceptan modelos estándar: la app rechaza al subir lo que no reconoce y el worker carga siempre con la lista de clases permitidas de Ultralytics, sin alternativa insegura. A cambio, los modelos con capas propias deben usar el método API.
+
+Reduce el riesgo, no lo elimina: un fallo de PyTorch o Ultralytics, o un modelo que agote la memoria, siguen afectando al worker. Por eso YOLO se considera una opción para instalaciones propias con usuarios de confianza. Cuándo revisarla: si se ofrece a muchas personas, aislar la inferencia en un proceso sin credenciales o admitir solo un formato sin pickle, como ONNX.

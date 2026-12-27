@@ -35,6 +35,8 @@ cvlabeler/
 │       └── presentation/
 │           ├── api.py                  # Endpoints, autorización y composición de respuestas
 │           └── schemas.py              # Contratos y validaciones Pydantic
+├── examples/
+│   └── pt_server/                      # Servidor mínimo para preetiquetar con un .pt propio (método API)
 ├── frontend/
 │   ├── src/
 │   │   ├── main.tsx                    # Bootstrap de React
