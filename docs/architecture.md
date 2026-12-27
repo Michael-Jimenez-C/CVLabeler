@@ -17,6 +17,7 @@ cvlabeler/
 │       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── preprocessing.py        # Preprocesado de versiones: clases, tiling y resize
+│       │   ├── videos.py               # Comprobación, dimensiones y miniatura de los videos subidos
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
@@ -57,6 +58,7 @@ cvlabeler/
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
 │   │   │   ├── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
 │   │   │   ├── TaskCard.tsx            # Miniatura con anotaciones, compartida por JobGrid y Dataset
+│   │   │   ├── VideoPlayer.tsx         # Reproducción por frames y controles de video, compartidos por el editor y VideoUpload
 │   │   │   └── TaskPrelabelModal.tsx   # Preetiquetado de una sola imagen desde el editor
 │   │   └── pages/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
@@ -65,7 +67,7 @@ cvlabeler/
 │   │       ├── Questions.tsx           # Preguntas base de los proyectos de preguntas y respuestas
 │   │       ├── Health.tsx              # Balance de clases, mapa de calor, tamaños y anotaciones sospechosas
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
-│   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames o etiquetar con keyframes
+│   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames, etiquetar con keyframes o subirlo completo
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job

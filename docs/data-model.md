@@ -31,15 +31,15 @@ La fuente de valores es `src/cvlabeler/domain.py`:
 | --- | --- |
 | `ProjectType` | `1 = BOUNDING_BOXES`, `2 = CLASSIFICATION`, `3 = KEYPOINTS`, `4 = IMAGE_CAPTIONING`, `5 = INSTANCE_SEGMENTATION`, `6 = SEMANTIC_SEGMENTATION`, `7 = MULTILABEL_CLASSIFICATION`, `8 = VISUAL_QA` |
 | `JobStatus` | `0 = UNASSIGNED`, `1 = IN_PROGRESS`, `2 = REVIEW`, `3 = DATASET` |
-| `ResourceType` | `1 = IMAGE` |
+| `ResourceType` | `1 = IMAGE`, `2 = VIDEO` (solo en `VIDEO_PROJECT_TYPES`: captioning y preguntas y respuestas; una descripción o unas respuestas para el video entero) |
 
 Los diccionarios `*_NAMES` convierten estos valores a nombres de API/UI. `initialize_database()` inserta nombre y descripción en las tablas de catálogo. Al cambiar un enum, sincroniza como mínimo el enum, nombres, descripciones de seed, tipos TypeScript, lógica de transiciones y comentarios de `database.sql`. No reutilices IDs numéricos ya publicados.
 
-El preetiquetado admite el método `api` en todos los tipos de proyecto, `llm` en bounding boxes (cajas) e image captioning, y `yolo` en bounding boxes (cajas o polígonos de segmentación), segmentación de instancias y semántica (solo pesos `-seg`, polígonos) y clasificación.
+El preetiquetado admite el método `api` en todos los tipos de proyecto, `llm` en bounding boxes (cajas) y captioning, y `yolo` en bounding boxes (cajas o polígonos de segmentación), segmentación de instancias y semántica (solo pesos `-seg`, polígonos) y clasificación.
 
 ## Formato de anotaciones
 
-`Task.data` guarda una lista `annotations` para cajas, polígonos, máscaras, keypoints y clasificación; image captioning añade `caption` y preguntas y respuestas `qa`, ambos con la lista vacía:
+`Task.data` guarda una lista `annotations` para cajas, polígonos, máscaras, keypoints y clasificación; captioning añade `caption` y preguntas y respuestas `qa`, ambos con la lista vacía:
 
 ```json
 {
@@ -72,7 +72,7 @@ El preetiquetado admite el método `api` en todos los tipos de proyecto, `llm` e
 - En clasificación, la lista contiene exactamente una anotación `{id, class_id, type: "classification"}` al marcar la imagen como terminada; no tiene coordenadas.
 - En clasificación multietiqueta, la lista contiene una anotación `{id, class_id, type: "classification"}` por clase, sin repetirlas. Con `done=true` puede estar vacía: ninguna clase corresponde a la imagen.
 - En preguntas y respuestas no hay clases: `Task.data` contiene `annotations: []` y `qa: [{id, question, answer}]`, con hasta 100 pares, preguntas de 500 caracteres y respuestas de 2000. Con `done=true` hay al menos un par y todos tienen pregunta y respuesta; con `done=false` se admiten incompletos. Cada par guarda el texto de su pregunta, así que cambiar `project_metadata.questions` (lista de textos sin repetir, hasta 100) no altera lo respondido. `qa` no guarda procedencia de modelo.
-- En image captioning no hay clases ni anotaciones espaciales: `Task.data` contiene `annotations: []` y `caption` (texto no vacío, hasta 2000 caracteres, cuando `done=true`).
+- En captioning no hay clases ni anotaciones espaciales: `Task.data` contiene `annotations: []` y `caption` (texto no vacío, hasta 2000 caracteres, cuando `done=true`).
 - Todas las coordenadas y dimensiones están normalizadas respecto al ancho/alto de la imagen, no en píxeles.
 - En las cajas, `x` e `y` representan la esquina superior izquierda. Las cajas guardadas antes de incorporar polígonos no tienen `type` y se siguen interpretando como `box`.
 - El backend exige valores dentro de `[0, 1]`, ancho/alto positivos y que cada caja permanezca dentro de la imagen.

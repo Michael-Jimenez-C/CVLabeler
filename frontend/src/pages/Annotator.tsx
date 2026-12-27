@@ -7,6 +7,7 @@ import { isImageLevel, keypointColor, skeletonFor } from "../types";
 import { combine, gridFor, ringsBounds, ringsContain, ringsPath, ringsRegion, strokeRegion } from "../mask";
 import type { Bounds } from "../mask";
 import { usePrelabelModels } from "../components/PrelabelModels";
+import VideoPlayer from "../components/VideoPlayer";
 import TagsModal from "../components/TagsModal";
 import TaskPrelabelModal from "../components/TaskPrelabelModal";
 
@@ -117,7 +118,9 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [notice, setNotice] = useState("");
   const [tagsOpen, setTagsOpen] = useState(false);
   const [prelabelOpen, setPrelabelOpen] = useState(false);
-  const { models, selected: prelabelModel, setSelected: setPrelabelModel } = usePrelabelModels(task?.project_id);
+  const { models: allModels, selected: prelabelModel, setSelected: setPrelabelModel } = usePrelabelModels(task?.project_id);
+  // Los videos solo se envían a modelos por API: los LLM reciben una imagen.
+  const models = task?.resource_type === "video" ? allModels.filter((model) => model.method === "api") : allModels;
   const latest = useRef<Snapshot>({ annotations, caption, qa, mark, polygonDraft });
   latest.current = { annotations, caption, qa, mark, polygonDraft };
   const lastTyping = useRef(0);
@@ -131,6 +134,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const reviewMode = task?.job_status === "review";
   const projectType = task?.project_type_id;
   const metadataMode = isImageLevel(projectType);
+  const isVideo = task?.resource_type === "video";
   const multiLabel = projectType === 7;
   const qaMode = projectType === 8;
   const keypointMode = projectType === 3;
@@ -912,11 +916,11 @@ export default function Annotator({ taskId, navigate }: Props) {
 
   if (metadataMode) return <div className={`annotator metadata-mode${reviewMode ? " review-mode" : ""}`}>
     {header}{tagsModal}
-    <main className="metadata-stage"><div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : qaMode ? <dl>{qa.map((pair) => <div key={pair.id}><dt>{pair.question}</dt><dd>{pair.answer || "Sin respuesta"}</dd></div>)}</dl> : <strong>{classNames || (multiLabel ? "Ninguna clase" : "Sin clase")}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
+    <main className={`metadata-stage ${isVideo ? "video-stage" : ""}`}>{task && isVideo ? <VideoPlayer key={task.id} url={task.image_url} name={task.name} onError={() => setError("El navegador no pudo reproducir el video")} /> : <div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>}{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : qaMode ? <dl>{qa.map((pair) => <div key={pair.id}><dt>{pair.question}</dt><dd>{pair.answer || "Sin respuesta"}</dd></div>)}</dl> : <strong>{classNames || (multiLabel ? "Ninguna clase" : "Sin clase")}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
     {!reviewMode && <aside className="metadata-editor"><div className="metadata-tools">{editActions}</div>{projectType === 2 || multiLabel ? <><span className="eyebrow">{multiLabel ? "CLASIFICACIÓN MULTIETIQUETA" : "CLASIFICACIÓN"}</span><h2>{multiLabel ? "Elige las clases" : "Elige una clase"}</h2><p>{multiLabel ? "Marca todas las que correspondan a la imagen." : "Asigna una única clase a la imagen completa."}</p><div className="classification-options">{task?.classes.map((item, index) => {
       const label = annotations.find((annotation) => annotation.class_id === item.id);
       return <button key={item.id} className={label ? "selected" : ""} aria-pressed={!!label} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span>{label?.source && <small>{confidenceLabel(label)}</small>}{index < 9 && <kbd>{index + 1}</kbd>}{label && <Check size={15} />}</button>;
-    })}{multiLabel && <button className={isNull ? "selected" : ""} aria-pressed={isNull} disabled={saving} title="La imagen queda etiquetada sin ninguna clase" onClick={() => void markAsNull()}><Ban size={14} /><span>Ninguna</span><kbd>N</kbd>{isNull && <Check size={15} />}</button>}</div></> : qaMode ? <><span className="eyebrow">PREGUNTAS Y RESPUESTAS</span><h2>Responde sobre la imagen</h2><p>{qaRows.filter(isAnswered).length} de {qaRows.length} respondidas. La imagen se completa cuando todas tienen respuesta.</p>
+    })}{multiLabel && <button className={isNull ? "selected" : ""} aria-pressed={isNull} disabled={saving} title="La imagen queda etiquetada sin ninguna clase" onClick={() => void markAsNull()}><Ban size={14} /><span>Ninguna</span><kbd>N</kbd>{isNull && <Check size={15} />}</button>}</div></> : qaMode ? <><span className="eyebrow">PREGUNTAS Y RESPUESTAS</span><h2>Responde sobre {isVideo ? "el video" : "la imagen"}</h2><p>{qaRows.filter(isAnswered).length} de {qaRows.length} respondidas. {isVideo ? "El video" : "La imagen"} se completa cuando todas tienen respuesta.</p>
       <div className="qa-list">{qa.map((pair, index) => {
         const isBase = !!task?.questions.some((question) => sameQuestion(question, pair.question)) && qa.findIndex((item) => sameQuestion(item.question, pair.question)) === index;
         const isFirstPending = qa.findIndex((item) => !item.answer.trim()) === index;
@@ -925,7 +929,7 @@ export default function Annotator({ taskId, navigate }: Props) {
           <textarea value={pair.answer} aria-label={`Respuesta ${index + 1}`} placeholder="Respuesta" maxLength={2000} rows={2} autoFocus={isFirstPending} onChange={(event) => editPair(pair.id, { answer: event.target.value })} />
         </div>;
       })}</div>
-      <button className="secondary qa-add" disabled={!task || qa.length >= 100} onClick={addPair}><Plus size={15} /> Añadir pregunta</button></> : <><span className="eyebrow">IMAGE CAPTIONING</span><h2>Describe la imagen</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {
+      <button className="secondary qa-add" disabled={!task || qa.length >= 100} onClick={addPair}><Plus size={15} /> Añadir pregunta</button></> : <><span className="eyebrow">CAPTIONING</span><h2>Describe {isVideo ? "el video" : "la imagen"}</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {
       rememberTyping("caption");
       setCaption(event.target.value);
       setDirty(true);

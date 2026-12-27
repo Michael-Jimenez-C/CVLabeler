@@ -21,6 +21,7 @@ class JobStatus(IntEnum):
 
 class ResourceType(IntEnum):
     IMAGE = 1
+    VIDEO = 2
 
 
 ALLOWED_JOB_TRANSITIONS = {
@@ -35,7 +36,7 @@ PROJECT_TYPE_NAMES = {
     ProjectType.BOUNDING_BOXES: "Bounding boxes",
     ProjectType.CLASSIFICATION: "Classification",
     ProjectType.KEYPOINTS: "Keypoints",
-    ProjectType.IMAGE_CAPTIONING: "Image captioning",
+    ProjectType.IMAGE_CAPTIONING: "Captioning",
     ProjectType.INSTANCE_SEGMENTATION: "Instance segmentation",
     ProjectType.SEMANTIC_SEGMENTATION: "Semantic segmentation",
     ProjectType.MULTILABEL_CLASSIFICATION: "Multi-label classification",
@@ -55,7 +56,9 @@ JOB_STATUS_NAMES = {
     JobStatus.DATASET: "dataset",
 }
 
-RESOURCE_TYPE_NAMES = {ResourceType.IMAGE: "image"}
+RESOURCE_TYPE_NAMES = {ResourceType.IMAGE: "image", ResourceType.VIDEO: "video"}
+# Proyectos que admiten videos completos como recurso; en los demás se dividen en imágenes.
+VIDEO_PROJECT_TYPES = CLASSLESS_PROJECT_TYPES
 
 MODEL_METHODS = ("api", "llm", "yolo")
 

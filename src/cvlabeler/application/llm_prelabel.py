@@ -1,7 +1,7 @@
 """Preetiquetado con LLMs de visión: una llamada por imagen con salida JSON estructurada.
 
 Estrategias por tipo de proyecto: bounding boxes (cajas en píxeles de la imagen enviada,
-normalizadas aquí) e image captioning. Presets: Claude (SDK oficial) y APIs compatibles con OpenAI.
+normalizadas aquí) y captioning. Presets: Claude (SDK oficial) y APIs compatibles con OpenAI.
 """
 
 import base64
@@ -204,7 +204,7 @@ def parse_json_text(text: str) -> dict:
 class LlmPredictor:
     def __init__(self, model: ModelRecord, project: Project):
         if ProjectType(project.project_type) not in (ProjectType.BOUNDING_BOXES, ProjectType.IMAGE_CAPTIONING):
-            raise FatalPredictionError("El método LLM solo admite proyectos de bounding boxes o image captioning")
+            raise FatalPredictionError("El método LLM solo admite proyectos de bounding boxes o captioning")
         try:
             self.api_key = decrypt_secret(model.api_key)
         except SecretDecryptionError as error:

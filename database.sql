@@ -197,9 +197,9 @@ COMMENT ON TABLE workspace_invitations IS 'Invitaciones de un solo uso; solo se 
 COMMENT ON TABLE api_keys IS 'API keys de usuario limitadas a un workspace; solo se guarda el hash SHA-256 y token_hint (primeros caracteres) para reconocerlas.';
 COMMENT ON COLUMN api_keys.capabilities IS 'Lista con read, write y/o versions (cvlabeler.domain.API_KEY_CAPABILITIES); nunca superan el rol del usuario.';
 COMMENT ON COLUMN api_keys.expires_at IS 'NULL si no caduca.';
-COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Image captioning; 5 = Instance segmentation; 6 = Semantic segmentation; 7 = Multi-label classification; 8 = Visual question answering. Valores definidos en cvlabeler.domain.ProjectType.';
+COMMENT ON TABLE project_types IS '1 = Bounding boxes; 2 = Classification; 3 = Keypoints; 4 = Captioning; 5 = Instance segmentation; 6 = Semantic segmentation; 7 = Multi-label classification; 8 = Visual question answering. Valores definidos en cvlabeler.domain.ProjectType.';
 COMMENT ON TABLE statuses IS '0 = unassigned; 1 = in_progress; 2 = review; 3 = dataset. Valores definidos en cvlabeler.domain.JobStatus.';
-COMMENT ON TABLE resource_types IS '1 = image. Valores definidos en cvlabeler.domain.ResourceType.';
+COMMENT ON TABLE resource_types IS '1 = image, 2 = video. Valores definidos en cvlabeler.domain.ResourceType.';
 COMMENT ON COLUMN resources.hash IS 'SHA-256 del archivo guardado, para reutilizar imágenes idénticas dentro del workspace: NULL si el worker aún no lo calculó y vacío si el archivo no existe.';
 COMMENT ON COLUMN resources.tags IS 'Tags libres de la imagen (p. ej. cliente:acme), en minúsculas y sin repetir; comunes a todos los proyectos que la usan.';
 COMMENT ON COLUMN resources.width IS 'Ancho y alto en píxeles: NULL si el worker aún no midió la imagen y 0 si no se puede leer.';

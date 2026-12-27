@@ -131,7 +131,7 @@ const PROJECT_TYPES: { id: ProjectTypeId; name: string; description: string; ico
   { id: 2, name: "Clasificación", description: "Una clase por imagen", icon: Tags },
   { id: 7, name: "Clasificación multietiqueta", description: "Varias clases por imagen", icon: ListChecks },
   { id: 3, name: "Keypoints", description: "Cajas con puntos clave", icon: Crosshair },
-  { id: 4, name: "Image captioning", description: "Descripción de la imagen", icon: FileText },
+  { id: 4, name: "Captioning", description: "Descripción de la imagen o el video", icon: FileText },
   { id: 8, name: "Preguntas y respuestas", description: "Preguntas sobre la imagen", icon: MessageCircleQuestion },
   { id: 5, name: "Instance segmentation", description: "Una máscara por objeto", icon: Brush },
   { id: 6, name: "Semantic segmentation", description: "Una clase por píxel", icon: Layers },

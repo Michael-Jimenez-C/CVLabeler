@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronsLeft, ChevronsRight, Download, MoreVertical, MousePointer2, Pause, Pentagon, Play, Scissors, Square, StepBack, StepForward, Tags, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Film, MoreVertical, MousePointer2, Pentagon, Scissors, Square, Tags, Trash2, X } from "lucide-react";
 import { api, createJobWithImages } from "../api";
 import type { Annotation, LabelClass, Point } from "../types";
+import { VideoScrubber, VideoTransport, useVideoPlayback } from "../components/VideoPlayer";
 
 type Step = "choose" | "sample" | "label";
 type Tool = "select" | "draw" | "polygon";
@@ -14,8 +15,7 @@ type Shape = Rect & { points?: Point[] };
 interface KeyframeMenu { trackId: string; t: number; x: number; y: number; time: string; error: string }
 
 const MIN_BOX = 0.005;
-const JUMP_SECONDS = 5;
-const HAS_FRAME_CALLBACK = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024; // límite del servidor (`application/videos.py`)
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
 
 function sampleTimes(duration: number, mode: SampleMode, n: number, fps: number): number[] {
@@ -23,33 +23,6 @@ function sampleTimes(duration: number, mode: SampleMode, n: number, fps: number)
   if (!Number.isFinite(interval) || interval <= 0 || duration <= 0) return [];
   const count = Math.floor(duration / interval) + 1;
   return Array.from({ length: count }, (_, i) => Math.min(i * interval, Math.max(duration - 0.05, 0)));
-}
-
-// Estima los fps con los intervalos entre frames consecutivos de una reproducción real;
-// ignora seeks y frames perdidos para que saltar por el video no altere el resultado.
-function watchFps(video: HTMLVideoElement, onEstimate: (fps: number) => void): () => void {
-  if (!HAS_FRAME_CALLBACK) return () => undefined;
-  let alive = true;
-  let last = -1;
-  const deltas: number[] = [];
-  const callback: VideoFrameRequestCallback = (_now, meta) => {
-    if (!alive) return;
-    const delta = meta.mediaTime - last;
-    if (video.paused || video.seeking) last = -1;
-    else {
-      if (last >= 0 && delta > 0 && delta < 0.2) deltas.push(delta);
-      last = meta.mediaTime;
-      if (deltas.length > 60) deltas.shift();
-      if (deltas.length >= 10) {
-        const median = [...deltas].sort((a, b) => a - b)[Math.floor(deltas.length / 2)];
-        const regular = deltas.filter((item) => Math.abs(item - median) < median * 0.25);
-        onEstimate(Math.max(1, Math.round(regular.length / regular.reduce((sum, item) => sum + item, 0))));
-      }
-    }
-    video.requestVideoFrameCallback(callback);
-  };
-  video.requestVideoFrameCallback(callback);
-  return () => { alive = false; };
 }
 
 const bboxOf = (points: Point[]): Rect => {
@@ -102,20 +75,18 @@ interface Props {
   allowLabeling: boolean;
   jobName: string;
   onFrames: (frames: File[]) => void;
+  /** Si existe, ofrece subir el video completo sin dividirlo. */
+  onVideo?: () => void;
   onJobCreated: (jobId: number, skipped: number) => void;
   onCancel: () => void;
 }
 
-export default function VideoStep({ file, classes, projectId, allowLabeling, jobName, onFrames, onJobCreated, onCancel }: Props) {
+export default function VideoStep({ file, classes, projectId, allowLabeling, jobName, onFrames, onVideo, onJobCreated, onCancel }: Props) {
   const [step, setStep] = useState<Step>("choose");
   const [tool, setTool] = useState<Tool>("draw");
-  const [duration, setDuration] = useState(0);
   const [aspect, setAspect] = useState(16 / 9);
   const [mode, setMode] = useState<SampleMode>("seconds");
   const [amount, setAmount] = useState(1);
-  const [fps, setFps] = useState(30);
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -126,7 +97,6 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   const [polyDraft, setPolyDraft] = useState<Point[]>([]);
   const [polyCursor, setPolyCursor] = useState<Point>();
   const [keyframeMenu, setKeyframeMenu] = useState<KeyframeMenu>();
-  const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawStart = useRef({ x: 0, y: 0 });
@@ -134,40 +104,11 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   const resizing = useRef<{ id: string; handle: ResizeHandle; orig: Rect } | undefined>(undefined);
   const vertexEdit = useRef<{ id: string; index: number; origPoints: Point[] } | undefined>(undefined);
   const editingOff = useRef<number | undefined>(undefined); // tiempo del keyframe "off" que se está arrastrando
-  const frameTime = useRef(0); // inicio del frame visible
-  const stepped = useRef(false); // el último desplazamiento fue con los botones: `t` se alinea al inicio del frame
   const videoUrl = useMemo(() => URL.createObjectURL(file), [file]);
   useEffect(() => () => URL.revokeObjectURL(videoUrl), [videoUrl]);
+  const playback = useVideoPlayback(videoUrl, step);
+  const { videoRef, duration, fps, t, unplayable, seek, togglePlay } = playback;
   useEffect(() => { if (!classes.some((item) => item.id === defaultClassId)) setDefaultClassId(classes[0]?.id ?? 0); }, [classes]);
-
-  // Reproduce unos frames en un video aparte y silenciado para conocer los fps antes de avanzar por frame.
-  useEffect(() => {
-    const probe = document.createElement("video");
-    probe.muted = true;
-    probe.src = videoUrl;
-    let samples = 0;
-    const stop = watchFps(probe, (estimate) => { setFps(estimate); if (++samples >= 20) probe.pause(); });
-    void probe.play().catch(() => undefined);
-    return () => { stop(); probe.pause(); probe.removeAttribute("src"); probe.load(); };
-  }, [videoUrl]);
-
-  // Afina los fps mientras suena el preview (rVFC) y mantiene `t` sincronizado.
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !HAS_FRAME_CALLBACK) return;
-    let alive = true;
-    const callback: VideoFrameRequestCallback = (_now, meta) => {
-      if (!alive) return;
-      if (!video.seeking) {
-        frameTime.current = meta.mediaTime;
-        if (!video.paused || stepped.current) setT(meta.mediaTime);
-      }
-      video.requestVideoFrameCallback(callback);
-    };
-    video.requestVideoFrameCallback(callback);
-    const stop = watchFps(video, setFps);
-    return () => { alive = false; stop(); };
-  }, [step]);
 
   const times = useMemo(() => sampleTimes(duration, mode, amount, fps), [duration, mode, amount, fps]);
   // Menor que un frame, para que frames contiguos puedan tener keyframes distintos.
@@ -218,6 +159,9 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     try { await action(); }
     catch (reason) { setError(reason instanceof Error && reason.message ? reason.message : "No se pudo procesar el video"); setBusy(false); setProgress(""); }
   };
+  const videoProblem = /\.mkv$/i.test(file.name) ? "Solo se admiten MP4 y WebM."
+    : file.size > MAX_VIDEO_BYTES ? "El video supera el límite de 500 MB."
+    : unplayable ? "Este navegador no puede reproducir el video; conviértelo a MP4 (H.264) o WebM." : "";
   const confirmSample = () => run(async () => onFrames(await extractFrames()));
   const finishLabeling = () => run(async () => {
     const frames = await extractFrames();
@@ -256,37 +200,6 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) void video.play(); else video.pause();
-  };
-  const seek = (value: number) => {
-    stepped.current = false;
-    frameTime.current = value;
-    if (videoRef.current) videoRef.current.currentTime = value;
-    setT(value);
-  };
-  // Desplaza desde el inicio del frame visible para que `t` siga alineado a los frames.
-  const shiftTime = (seconds: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    const target = Math.min(Math.max(frameTime.current + seconds, 0), duration);
-    stepped.current = video.paused;
-    frameTime.current = target;
-    // El margen evita caer en el frame anterior por redondeo; rVFC corrige después al inicio exacto.
-    video.currentTime = Math.min(target + 0.002, duration);
-    setT(target);
-  };
-  const stepFrame = (direction: 1 | -1) => {
-    videoRef.current?.pause();
-    shiftTime(direction / fps);
-  };
-  const syncTime = (event: React.SyntheticEvent<HTMLVideoElement>) => {
-    const video = event.currentTarget;
-    if (!stepped.current && !HAS_FRAME_CALLBACK) frameTime.current = video.currentTime;
-    setT(stepped.current ? frameTime.current : video.currentTime);
-  };
   const selectKeyframe = (track: Track, keyframe: Keyframe) => {
     videoRef.current?.pause();
     setKeyframeMenu(undefined);
@@ -487,16 +400,11 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   };
 
   const videoProps = {
-    ref: videoRef,
-    src: videoUrl,
+    ...playback.videoProps,
     onLoadedMetadata: (event: React.SyntheticEvent<HTMLVideoElement>) => {
-      setDuration(event.currentTarget.duration);
+      playback.videoProps.onLoadedMetadata(event);
       if (event.currentTarget.videoHeight) setAspect(event.currentTarget.videoWidth / event.currentTarget.videoHeight);
     },
-    onTimeUpdate: syncTime,
-    onSeeked: syncTime,
-    onPlay: () => { stepped.current = false; setPlaying(true); },
-    onPause: () => setPlaying(false),
     onError: () => setError("El navegador no puede decodificar este video (prueba MP4/H.264 o WebM)"),
   };
   const sampling = (compact: boolean) => (
@@ -562,20 +470,13 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
       {error && <div className="error-message annotator-error">{error}</div>}
       <div className="video-timeline">
         <div className="timeline-toolbar">
-          <div className="timeline-transport">
-            <button type="button" className="icon-button" onClick={() => shiftTime(-JUMP_SECONDS)} disabled={busy} title="Retroceder 5 segundos" aria-label="Retroceder 5 segundos"><ChevronsLeft size={16} /></button>
-            <button type="button" className="icon-button" onClick={() => stepFrame(-1)} disabled={busy} title="Retroceder 1 frame" aria-label="Retroceder 1 frame"><StepBack size={16} /></button>
-            <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)" aria-label={playing ? "Pausar" : "Reproducir"}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-            <button type="button" className="icon-button" onClick={() => stepFrame(1)} disabled={busy} title="Avanzar 1 frame" aria-label="Avanzar 1 frame"><StepForward size={16} /></button>
-            <button type="button" className="icon-button" onClick={() => shiftTime(JUMP_SECONDS)} disabled={busy} title="Avanzar 5 segundos" aria-label="Avanzar 5 segundos"><ChevronsRight size={16} /></button>
-          </div>
-          <span className="sampling-count">{t.toFixed(2)}s / {duration.toFixed(2)}s</span>
+          <VideoTransport playback={playback} disabled={busy} />
           {selected && <span className={`keyframe-mode ${editingKeyframe ? "editing" : ""}`}>{editingKeyframe ? "Editando keyframe" : "Al editar se creará un keyframe"}</span>}
           {selected && currentKeyframe && <button type="button" className="icon-button" title="Gestionar keyframe" aria-label="Gestionar keyframe" disabled={busy} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openKeyframeMenu(selected, currentKeyframe, rect.left + rect.width / 2, rect.top - 8); }}><MoreVertical size={16} /></button>}
           {sampling(true)}
         </div>
         <div className="timeline-editor">
-          <div className="timeline-scrubber"><span>Keyframes</span><div className="timeline-wrap"><input aria-label="Posición del video" type="range" min={0} max={duration} step={0.01} value={t} onChange={(event) => seek(Number(event.target.value))} disabled={busy} /></div></div>
+          <div className="timeline-scrubber"><span>Keyframes</span><div className="timeline-wrap"><VideoScrubber playback={playback} disabled={busy} /></div></div>
           <div className="timeline-tracks">
             {tracks.map((track, index) => <div className={`timeline-track ${selectedId === track.id ? "selected" : ""}`} key={track.id}>
               <button type="button" className="timeline-track-name" onClick={() => { setSelectedId(track.id); switchTool("select"); }}><i style={{ background: classFor(track.classId)?.color }} /><span>{classFor(track.classId)?.name || "Objeto"} {index + 1}</span></button>
@@ -619,6 +520,10 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
       {allowLabeling && <button className="video-option" onClick={() => setStep("label")}>
         <Tags size={22} /><strong>Etiquetar video y dividir</strong>
         <small>Dibuja cajas o polígonos sobre el video con keyframes interpolados; cada frame queda anotado al crear el job.</small>
+      </button>}
+      {onVideo && <button className="video-option" disabled={!!videoProblem} onClick={onVideo}>
+        <Film size={22} /><strong>Subir video completo</strong>
+        <small>{videoProblem || "Se etiqueta el video entero, sin dividirlo. Pasa a la lista para subirlo con el resto."}</small>
       </button>}
     </div>}
     {step === "sample" && <>

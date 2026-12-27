@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileImage, FileText, ImagePlus, Upload as UploadIcon, X } from "lucide-react";
+import { FileImage, FileText, Film, ImagePlus, Upload as UploadIcon, X } from "lucide-react";
 import { api, createJobWithImages, uploadDataset } from "../api";
 import { isAnnotationFile, isDatasetImage, parseDataset, type Dataset } from "../dataset";
 import { isClassless } from "../types";
@@ -36,6 +36,8 @@ export default function Upload({ projectId, navigate }: Props) {
   const [error, setError] = useState("");
   const defaultName = `Lote ${new Date().toLocaleDateString()}`;
   const hasAnnotations = useMemo(() => files.some((file) => isAnnotationFile(file.path)), [files]);
+  const hasOtherFiles = hasAnnotations || files.some((file) => VIDEO_RE.test(file.path));
+  const mixed = hasAnnotations && files.some((file) => VIDEO_RE.test(file.path));
   // Una importación a medias solo puede continuarse tal cual: cambiar algo repetiría u omitiría imágenes.
   const locked = busy || uploaded > 0;
   const canImport = organization?.role === "admin";
@@ -67,6 +69,7 @@ export default function Upload({ projectId, navigate }: Props) {
       }
       const usable = added.filter((file) => !IGNORED_RE.test(file.path) && (isAnnotationFile(file.path) || /\.(jpe?g|png|webp|gif|bmp|tiff?|avif)$/i.test(file.path)));
       if (!videos.length && !usable.length) { setError("Solo se admiten imágenes (PNG, JPG, WEBP), video (MP4, WebM) o datasets COCO y YOLO (también en ZIP)"); return; }
+      if (added.some((file) => VIDEO_RE.test(file.path) && !IGNORED_RE.test(file.path))) setError("Los videos dentro de un ZIP no se importan: suéltalos sueltos, uno a la vez.");
       if (usable.length) setFiles((current) => [...current, ...usable]);
       if (videos.length) setVideoFile(videos[0]);
     } catch (reason) {
@@ -107,6 +110,7 @@ export default function Upload({ projectId, navigate }: Props) {
   };
 
   if (videoFile) return <VideoStep file={videoFile} classes={project?.classes || []} projectId={projectId} allowLabeling={project?.project_type_id === 1} jobName={name.trim() || defaultName}
+    onVideo={isClassless(project?.project_type_id) ? () => { setFiles([...files, fromFile(videoFile)]); setVideoFile(undefined); } : undefined}
     onFrames={(frames) => { setFiles([...files, ...frames.map(fromFile)]); setVideoFile(undefined); }}
     onJobCreated={(id, skipped) => navigate(jobPath(id, skipped))}
     onCancel={() => setVideoFile(undefined)} />;
@@ -119,17 +123,18 @@ export default function Upload({ projectId, navigate }: Props) {
       </label>
       <FileDropzone icon={ImagePlus} title="Arrastra y suelta imágenes, video o un dataset" hint="PNG, JPG, WEBP o video (MP4, WebM), que se divide en frames. Para importar anotaciones COCO o YOLO, suelta la carpeta o el ZIP con las imágenes y sus etiquetas" accept="image/*,video/*,.json,.txt,.yaml,.yml,.names,.zip" multiple folders disabled={locked || reading} onFiles={(list) => void addFiles(list)} />
       {files.length > 0 && <div className="upload-list">
-        <div className="upload-list-header"><strong>{plural(files.length, hasAnnotations ? "archivo seleccionado" : "imagen seleccionada", hasAnnotations ? "archivos seleccionados" : "imágenes seleccionadas")}</strong><button className="back-link" onClick={() => { setFiles([]); setUploaded(0); skipped.current = 0; setError(""); }} disabled={busy}>Limpiar</button></div>
+        <div className="upload-list-header"><strong>{plural(files.length, hasOtherFiles ? "archivo seleccionado" : "imagen seleccionada", hasOtherFiles ? "archivos seleccionados" : "imágenes seleccionadas")}</strong><button className="back-link" onClick={() => { setFiles([]); setUploaded(0); skipped.current = 0; setError(""); }} disabled={busy}>Limpiar</button></div>
         <ul>{files.slice(0, MAX_LISTED).map((file, index) => {
-          const Icon = isAnnotationFile(file.path) ? FileText : FileImage;
+          const Icon = isAnnotationFile(file.path) ? FileText : VIDEO_RE.test(file.path) ? Film : FileImage;
           return <li key={`${file.path}-${file.size}-${index}`}><Icon size={14} /><span title={file.path}>{baseName(file.path)}</span><button aria-label={`Quitar ${baseName(file.path)}`} onClick={() => setFiles(files.filter((_, i) => i !== index))} disabled={locked}><X size={13} /></button></li>;
         })}{files.length > MAX_LISTED && <li><span>y {(files.length - MAX_LISTED).toLocaleString()} más</span></li>}</ul>
       </div>}
       {(reading || (hasAnnotations && !dataset && !datasetError)) && <div className="distribution-note" role="status">Leyendo el dataset…</div>}
       {dataset && project && <DatasetSummary dataset={dataset} project={project} keepContours={keepContours} disabled={locked} onKeepContours={setKeepContours} />}
       {hasAnnotations && organization && !canImport && <div className="error-message">Solo los administradores del workspace pueden importar anotaciones.</div>}
+      {mixed && <div className="error-message">Los videos completos no se pueden importar junto con anotaciones: súbelos en otro lote.</div>}
       {(error || datasetError) && <div className="error-message" role="alert">{error || datasetError}</div>}
-      <button className="primary upload-submit" disabled={busy || reading || !files.length || (hasAnnotations && (!dataset || !canImport))} onClick={() => void submit()}><UploadIcon size={17} /> {hasAnnotations ? busy ? `Importando ${uploaded} de ${dataset?.images.length}…` : uploaded ? "Continuar importación" : "Importar dataset" : busy ? "Subiendo…" : "Subir y crear job"}</button>
+      <button className="primary upload-submit" disabled={busy || reading || mixed || !files.length || (hasAnnotations && (!dataset || !canImport))} onClick={() => void submit()}><UploadIcon size={17} /> {hasAnnotations ? busy ? `Importando ${uploaded} de ${dataset?.images.length}…` : uploaded ? "Continuar importación" : "Importar dataset" : busy ? "Subiendo…" : "Subir y crear job"}</button>
     </div>
   </ProjectLayout>;
 }

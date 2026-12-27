@@ -5,6 +5,8 @@ from io import BytesIO
 from math import cos, pi, sin
 from pathlib import PurePosixPath
 from random import shuffle
+from tempfile import NamedTemporaryFile
+from typing import BinaryIO
 from uuid import uuid4
 
 from PIL import ExifTags, Image, ImageOps
@@ -14,6 +16,7 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 from cvlabeler.application import cleanup, exporters
 from cvlabeler.application.exporters import ExportItem, store_raw_version
 from cvlabeler.application.preprocessing import map_classes, resolve_classes, unique_labels, validate_image_steps
+from cvlabeler.application.videos import MAX_VIDEO_BYTES, read_video
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
 from cvlabeler.domain import (
     ALLOWED_JOB_TRANSITIONS,
@@ -138,7 +141,38 @@ def store_image(db: Session, project: Project, filename: str, content: bytes, co
 
     `content` es la salida de `sanitize_image`. Añade a `uploaded` la clave subida, para borrarla si la transacción falla.
     """
-    digest = image_hash(content)
+    return store_resource(db, project, filename, BytesIO(content), content_type, image_hash(content), image_size(content), ResourceType.IMAGE, uploaded)
+
+
+def store_video(db: Session, project: Project, filename: str, stream: BinaryIO, content_type: str, uploaded: list[str]) -> Resource:
+    """Como `store_image`, para un video: se guarda tal cual, sin recodificarlo, junto con su miniatura."""
+    with NamedTemporaryFile(suffix=".video") as file:
+        digest = sha256()
+        size = 0
+        while chunk := stream.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_VIDEO_BYTES:
+                raise ValueError(f"El video supera el límite de {MAX_VIDEO_BYTES // (1024 * 1024)} MB")
+            digest.update(chunk)
+            file.write(chunk)
+        file.flush()
+        width, height, thumbnail = read_video(file.name)
+        with open(file.name, "rb") as content:
+            return store_resource(db, project, filename, content, content_type, digest.hexdigest(), (width, height), ResourceType.VIDEO, uploaded, thumbnail)
+
+
+def store_resource(
+    db: Session,
+    project: Project,
+    filename: str,
+    content: BinaryIO,
+    content_type: str,
+    digest: str,
+    size: tuple[int, int],
+    resource_type: ResourceType,
+    uploaded: list[str],
+    thumbnail: bytes | None = None,
+) -> Resource:
     # Hasta confirmar, otra subida de la misma imagen en el workspace espera aquí en lugar de duplicarla.
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{project.workspace_id}:{digest}", 0))))
     in_project = Resource.id.in_(select(Task.resource_id).where(Task.project_id == project.id))
@@ -153,13 +187,15 @@ def store_image(db: Session, project: Project, filename: str, content: bytes, co
         return resource
     key = storage.image_key(project.workspace_id, filename)
     uploaded.append(key)
-    storage.upload_image(key, BytesIO(content), content_type)
-    width, height = image_size(content)
+    storage.upload_image(key, content, content_type)
+    if thumbnail:
+        storage.upload_bytes(storage.thumb_key(key), thumbnail)
+    width, height = size
     resource = Resource(
         name=PurePosixPath(filename).name[:255],
         workspace_id=project.workspace_id,
         prefix=key,
-        type=int(ResourceType.IMAGE),
+        type=int(resource_type),
         width=width,
         height=height,
         hash=digest,
@@ -219,7 +255,7 @@ def initialize_database() -> None:
                 ProjectType.BOUNDING_BOXES: "Localiza objetos mediante rectángulos y polígonos",
                 ProjectType.CLASSIFICATION: "Asigna una clase a la imagen completa",
                 ProjectType.KEYPOINTS: "Localiza objetos y sus puntos clave dentro de una caja",
-                ProjectType.IMAGE_CAPTIONING: "Describe el contenido de la imagen completa",
+                ProjectType.IMAGE_CAPTIONING: "Describe el contenido de la imagen o el video completos",
                 ProjectType.INSTANCE_SEGMENTATION: "Pinta la máscara de cada objeto por separado",
                 ProjectType.SEMANTIC_SEGMENTATION: "Pinta a qué clase pertenece cada píxel, sin separar objetos",
                 ProjectType.MULTILABEL_CLASSIFICATION: "Asigna una o varias clases a la imagen completa",
@@ -231,7 +267,7 @@ def initialize_database() -> None:
                 JobStatus.REVIEW: "Pendiente de revisión",
                 JobStatus.DATASET: "Aprobado para el dataset",
             },
-            ResourceTypeRecord: {ResourceType.IMAGE: "Imagen estática"},
+            ResourceTypeRecord: {ResourceType.IMAGE: "Imagen estática", ResourceType.VIDEO: "Video completo"},
         }
         names = {
             ProjectTypeRecord: PROJECT_TYPE_NAMES,
@@ -240,7 +276,9 @@ def initialize_database() -> None:
         }
         for model, values in descriptions.items():
             for enum_value, description in values.items():
-                if not db.get(model, int(enum_value)):
+                if record := db.get(model, int(enum_value)):
+                    record.name = names[model][enum_value]
+                else:
                     db.add(model(id=int(enum_value), name=names[model][enum_value], description=description))
         db.commit()
         if AUTO_SEED:
@@ -875,7 +913,13 @@ def preview_augmentation(db: Session, project: Project, data: AugmentationPrevie
     task = db.scalar(
         select(Task)
         .join(LabelingJob, Task.labeling_job_id == LabelingJob.id)
-        .where(Task.project_id == project.id, LabelingJob.status == int(JobStatus.DATASET), Task.done.is_(True))
+        .join(Resource, Task.resource_id == Resource.id)
+        .where(
+            Task.project_id == project.id,
+            LabelingJob.status == int(JobStatus.DATASET),
+            Task.done.is_(True),
+            Resource.type == int(ResourceType.IMAGE),
+        )
         .options(joinedload(Task.resource))
         .order_by(Task.id)
     )
@@ -917,7 +961,16 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
     else:
         splits = planned_splits(tasks, data.split_proportions)
     items = [
-        ExportItem(task.id, task.resource.name, task.resource.prefix, splits[task.id], data_by_task[task.id], ResourceType(task.resource.type))
+        ExportItem(
+            task.id,
+            task.resource.name,
+            task.resource.prefix,
+            splits[task.id],
+            data_by_task[task.id],
+            ResourceType(task.resource.type),
+            task.resource.width or 0,
+            task.resource.height or 0,
+        )
         for task in tasks
     ]
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
@@ -1092,5 +1145,6 @@ def task_dict(task: Task) -> dict:
         "annotations": task.data.get("annotations", []),
         "caption": task.data.get("caption", ""),
         "qa": task.data.get("qa", []),
+        "resource_type": RESOURCE_TYPE_NAMES[ResourceType(task.resource.type)],
         "image_url": f"/api/tasks/{task.id}/image",
     }

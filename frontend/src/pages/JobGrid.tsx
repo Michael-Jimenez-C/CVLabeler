@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, CheckCircle2, ChevronLeft, ChevronRight, ImagePlus, Tag, Upload, X } from "lucide-react";
 import { api } from "../api";
 import type { JobDetail, JobStatus, PrelabelResponse, UploadedTask } from "../types";
-import { JOB_TRANSITIONS } from "../types";
+import { JOB_TRANSITIONS, isClassless, uploadAccept } from "../types";
 import { ProjectLayout } from "../components/Layout";
 import OmittedNote from "../components/OmittedNote";
 import TaskCard from "../components/TaskCard";
@@ -25,6 +25,7 @@ export default function JobGrid({ jobId, navigate }: Props) {
   const [splitTarget, setSplitTarget] = useState<"review" | "dataset">();
   const [error, setError] = useState("");
   const [omitted, setOmitted] = useState(() => Number(new URLSearchParams(window.location.search).get("omitted")) || 0);
+  const [uploading, setUploading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const load = async () => { setReload((current) => current + 1); };
   useEffect(() => {
@@ -45,8 +46,11 @@ export default function JobGrid({ jobId, navigate }: Props) {
     if (!files?.length) return;
     const data = new FormData();
     Array.from(files).forEach((file) => data.append("files", file));
+    setError("");
+    setUploading(true);
     try { const created = await api<UploadedTask[]>(`/api/jobs/${jobId}/tasks`, { method: "POST", body: data }); setOmitted(files.length - created.length); await load(); }
     catch (reason) { setError((reason as Error).message); }
+    finally { setUploading(false); if (input.current) input.current.value = ""; }
   };
   const changeStatus = async (status: number) => {
     if ((status === 2 || status === 3) && job?.status_id !== status) {
@@ -90,17 +94,17 @@ export default function JobGrid({ jobId, navigate }: Props) {
   const canUpload = job ? job.status !== "review" && job.status !== "dataset" : false;
 
   return <ProjectLayout project={job?.project} navigate={navigate} active="annotate">
-    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => setConfirmFinish(true)}><CheckCircle2 size={17} /> Finalizar revisión</button>}{!!job?.image_count && <button className="secondary" onClick={() => setTagging(true)}><Tag size={17} /> Tags</button>}{canUpload && models.length > 0 && <button className="secondary" onClick={() => setPrelabelOpen(true)}><Bot size={17} /> Preetiquetar</button>}{canUpload && <button className="secondary" onClick={() => input.current?.click()}><Upload size={17} /> Subir imágenes</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
+    <header className="workspace-header job-header"><div><button className="back-link" onClick={() => navigate(`/projects/${job?.project_id}`)}><ArrowLeft size={16} /> Board</button><h1>{job?.tag || "Cargando…"}</h1></div><div className="header-actions">{job?.status === "review" && <button className="primary" onClick={() => setConfirmFinish(true)}><CheckCircle2 size={17} /> Finalizar revisión</button>}{!!job?.image_count && <button className="secondary" onClick={() => setTagging(true)}><Tag size={17} /> Tags</button>}{canUpload && models.length > 0 && <button className="secondary" onClick={() => setPrelabelOpen(true)}><Bot size={17} /> Preetiquetar</button>}{canUpload && <button className="secondary" disabled={uploading} onClick={() => input.current?.click()}><Upload size={17} /> {uploading ? "Subiendo…" : "Subir recursos"}</button>}<select value={job?.status_id ?? 0} onChange={(event) => void changeStatus(Number(event.target.value))}>{(["unassigned", "in_progress", "review", "dataset"] as JobStatus[]).filter((status) => status === job?.status || (job && JOB_TRANSITIONS[job.status].includes(status))).map((status) => <option key={status} value={{ unassigned: 0, in_progress: 1, review: 2, dataset: 3 }[status]}>{{ unassigned: "Sin asignar", in_progress: "En etiquetado", review: "Enviar a revisión", dataset: "Aprobar para dataset" }[status]}</option>)}</select></div></header>
     {error && <div className="error-message board-error">{error}</div>}
     {omitted > 0 && <OmittedNote count={omitted} />}
     <div className="job-content">
       <aside className="job-summary"><span className="eyebrow">PROGRESO</span><div className="summary-number"><strong>{progress}%</strong><span>{job?.annotated_count || 0} de {job?.image_count || 0}</span></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div><div className="summary-section"><span className="eyebrow">CLASES</span>{job?.project.classes.map((item) => <div className="class-row" key={item.id}><i style={{ background: item.color }} />{item.name}</div>)}</div><div className="summary-tip"><CheckCircle2 size={18} /><p>Selecciona una imagen para comenzar a etiquetar.</p></div></aside>
       <section className="image-browser"><div className="image-tabs"><button className={filter === "all" ? "active" : ""} onClick={() => { setFilter("all"); setPage(1); }}>Todas <span>{job?.image_count || 0}</span></button><button className={filter === "pending" ? "active" : ""} onClick={() => { setFilter("pending"); setPage(1); }}>Sin etiquetar <span>{job ? job.image_count - job.annotated_count : 0}</span></button><button className={filter === "done" ? "active" : ""} onClick={() => { setFilter("done"); setPage(1); }}>Etiquetadas <span>{job?.annotated_count || 0}</span></button></div>
-        {loading ? <div className="image-grid" role="status" aria-label="Cargando imágenes">{Array.from({ length: 18 }, (_, index) => <div className="image-card" key={index}><div className="image-thumb placeholder" /><span className="placeholder" /></div>)}</div> : tasks.length ? <div className="image-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} project={job?.project} onOpen={() => navigate(`/tasks/${task.id}`)} />)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus imágenes"}</h2><p>PNG, JPG o WEBP. Puedes subir varias a la vez.</p>{canUpload && <button className="primary" onClick={() => input.current?.click()}><Upload size={17} /> Seleccionar imágenes</button>}</div>}
+        {loading ? <div className="image-grid" role="status" aria-label="Cargando imágenes">{Array.from({ length: 18 }, (_, index) => <div className="image-card" key={index}><div className="image-thumb placeholder" /><span className="placeholder" /></div>)}</div> : tasks.length ? <div className="image-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} project={job?.project} onOpen={() => navigate(`/tasks/${task.id}`)} />)}</div> : <div className="empty-images"><ImagePlus size={38} /><h2>{job?.image_count ? "No hay imágenes en este filtro" : "Este job está listo para tus recursos"}</h2><p>PNG, JPG o WEBP{isClassless(job?.project.project_type_id) && ", y videos MP4 o WebM"}. Puedes subir varios a la vez.</p>{canUpload && <button className="primary" disabled={uploading} onClick={() => input.current?.click()}><Upload size={17} /> {uploading ? "Subiendo…" : "Seleccionar recursos"}</button>}</div>}
         {!loading && job && job.total > 0 && <nav className="resource-pagination" aria-label="Paginación de imágenes"><button className="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /> Anterior</button><span>Página {page} de {job.pages} · {job.total} imágenes</span><button className="secondary" disabled={page >= job.pages} onClick={() => setPage((current) => current + 1)}>Siguiente <ChevronRight size={16} /></button></nav>}
       </section>
     </div>
-    <input ref={input} type="file" accept="image/*" multiple hidden onChange={(event) => void upload(event.target.files)} />
+    <input ref={input} type="file" accept={uploadAccept(job?.project.project_type_id)} multiple hidden onChange={(event) => void upload(event.target.files)} />
     {job && tagging && <TagsModal target={{ job_id: job.id }} count={job.image_count} onClose={() => setTagging(false)} onDone={() => void load()} />}
     {job && splitTarget && <SplitModal jobs={[job]} target={splitTarget} onClose={() => setSplitTarget(undefined)} onDone={load} />}
     {job && confirmFinish && <ConfirmModal title="Finalizar revisión" message={`Se aprobarán ${job.annotated_count} imágenes al dataset y ${job.image_count - job.annotated_count} rechazadas volverán a etiquetado.`} confirmLabel="Finalizar revisión" danger={false} busy={busy} onConfirm={() => void finishReview()} onClose={() => setConfirmFinish(false)} />}

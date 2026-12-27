@@ -4,6 +4,7 @@ import struct
 import tarfile
 import zipfile
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Callable, TypedDict
 
 import albumentations as A
 import numpy as np
+from botocore.exceptions import ClientError
 from PIL import Image
 
 from cvlabeler.application.masks import clip_ring, mask_area, mask_polygons, rasterize, single_polygon
@@ -31,6 +33,8 @@ class ExportItem:
     split: str
     data: dict
     resource_type: ResourceType = ResourceType.IMAGE
+    width: int = 0  # solo para videos; las imágenes se miden al exportar
+    height: int = 0
 
 
 # Los archivos binarios se generan al escribirlos en el stream, para no acumularlos en memoria.
@@ -101,8 +105,25 @@ def image_dimensions(data: bytes) -> tuple[int, int]:
     raise ValueError("Formato de imagen no soportado")
 
 
+def media_id(entry: ImageEntry, identifier: int) -> dict:
+    return {"video_id" if is_video(entry) else "image_id": identifier}
+
+
+def is_video(entry: ImageEntry) -> bool:
+    return entry["file_name"].startswith("videos/")
+
+
+def media_lists(entries: list[ImageEntry]) -> dict[str, list[dict]]:
+    """Las listas `images` y, si hay alguno, `videos`; comparten numeración para que ningún id se repita."""
+    lists: dict[str, list[dict]] = {"images": []}
+    for index, entry in enumerate(entries, start=1):
+        item = {"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]}
+        lists.setdefault("videos" if is_video(entry) else "images", []).append(item)
+    return lists
+
+
 def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
-    images, annotations = [], []
+    annotations = []
     next_id = 1
     project_type = ProjectType(project.project_type)
     categories = [{"id": klass["id"], "name": klass["name"], "supercategory": "none"} for klass in project.project_metadata.get("classes", [])]
@@ -112,17 +133,16 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
             category["keypoints"] = keypoint_names
             category["skeleton"] = klass["skeleton"] if klass.get("skeleton") is not None else [[index, index + 1] for index in range(1, len(keypoint_names))]
     for index, entry in enumerate(entries, start=1):
-        images.append({"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]})
         width, height = entry["width"], entry["height"]
         data = data_by_task.get(entry["task_id"], {})
         if project_type == ProjectType.IMAGE_CAPTIONING:
             if data.get("caption"):
-                annotations.append({"id": next_id, "image_id": index, "caption": data["caption"]})
+                annotations.append({"id": next_id, **media_id(entry, index), "caption": data["caption"]})
                 next_id += 1
             continue
         if project_type == ProjectType.VISUAL_QA:
             for pair in data.get("qa", []):
-                annotations.append({"id": next_id, "image_id": index, "question": pair["question"], "answer": pair["answer"]})
+                annotations.append({"id": next_id, **media_id(entry, index), "question": pair["question"], "answer": pair["answer"]})
                 next_id += 1
             continue
         for annotation in data.get("annotations", []):
@@ -160,7 +180,7 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
             annotations.append(item)
     return {
         "annotations.json": json.dumps(
-            {"info": {"description": project.name}, "images": images, "annotations": annotations, "categories": categories}, indent=2
+            {"info": {"description": project.name}, **media_lists(entries), "annotations": annotations, "categories": categories}, indent=2
         )
     }
 
@@ -172,14 +192,11 @@ def raw_files(
     augmentations: dict | None = None,
     preprocessing: dict | None = None,
 ) -> dict[str, str]:
-    images = [
-        {"id": index, "file_name": entry["file_name"], "width": entry["width"], "height": entry["height"]} for index, entry in enumerate(entries, start=1)
-    ]
-    annotations = [{"id": index, "image_id": index, "data": data_by_task.get(entry["task_id"], {})} for index, entry in enumerate(entries, start=1)]
+    annotations = [{"id": index, **media_id(entry, index), "data": data_by_task.get(entry["task_id"], {})} for index, entry in enumerate(entries, start=1)]
     categories = [dict(klass) for klass in project.project_metadata.get("classes", [])]
     document = {
         "info": {"description": project.name, "format": "raw", "project_type": project.project_type},
-        "images": images,
+        **media_lists(entries),
         "annotations": annotations,
         "categories": categories,
     }
@@ -439,6 +456,15 @@ def store_raw_version(
     thumbs: list[tuple[str, bytes]] = []
     data_by_task = {item.task_id: item.data for item in items}
     for index, item in enumerate(items, start=1):
+        if item.resource_type == ResourceType.VIDEO:
+            # Los videos se copian tal cual: el preprocesado y las augmentations son solo para imágenes.
+            file_name = f"videos/{item.split}/{index:05d}_{Path(item.resource_name).name}"
+            storage.copy_image(item.resource_prefix, prefix + file_name)
+            entries.append({"task_id": item.task_id, "file_name": file_name, "width": item.width, "height": item.height})
+            if len(thumbs) < THUMB_LIMIT:
+                with suppress(ClientError):  # sin miniatura, la versión se crea igual
+                    thumbs.append((item.task_id, storage.download_image(storage.thumb_key(item.resource_prefix))[0]))
+            continue
         data, _ = storage.download_image(item.resource_prefix)
         try:
             width, height = image_dimensions(data)
@@ -449,7 +475,7 @@ def store_raw_version(
             thumbnail = make_thumbnail(data)
             if thumbnail:
                 thumbs.append((item.task_id, thumbnail))
-        # La configuración va por tipo de recurso; hoy solo hay imágenes.
+        # La configuración va por tipo de recurso.
         steps = (preprocessing or {}).get(RESOURCE_TYPE_NAMES[item.resource_type])
         augmented = bool(augmentations) and item.split == "train"
         folder, stem = f"images/{item.split}/{index:05d}_", Path(item.resource_name).stem
@@ -527,9 +553,10 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
             project_metadata={"classes": document.get("categories", [])},
         )
         entries = [
-            {"task_id": str(image["id"]), "file_name": image["file_name"], "width": image["width"], "height": image["height"]} for image in document["images"]
+            {"task_id": str(image["id"]), "file_name": image["file_name"], "width": image["width"], "height": image["height"]}
+            for image in sorted([*document["images"], *document.get("videos", [])], key=lambda image: image["id"])
         ]
-        data_by_task = {str(annotation["image_id"]): annotation["data"] for annotation in document["annotations"]}
+        data_by_task = {str(annotation.get("image_id", annotation.get("video_id"))): annotation["data"] for annotation in document["annotations"]}
         if export_format == "raw":
             files = raw_files(project, entries, data_by_task, document.get("augmentations"), document.get("preprocessing"))
         else:
@@ -565,9 +592,15 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
                         info = tarfile.TarInfo(entry["file_name"])
                         info.size = response["ContentLength"]
                         info.mtime = 0
-                        archive.addfile(info, body)
-                        if data := writer.drain():
-                            yield data
+                        # Como `addfile`, pero por partes: un video entero no debe acumularse en memoria.
+                        archive.fileobj.write(info.tobuf(archive.format, archive.encoding, archive.errors))
+                        for chunk in body.iter_chunks(512 * 1024):
+                            archive.fileobj.write(chunk)
+                            if data := writer.drain():
+                                yield data
+                        padding = -info.size % tarfile.BLOCKSIZE
+                        archive.fileobj.write(b"\0" * padding)
+                        archive.offset += tarfile.BLOCKSIZE + info.size + padding
                     finally:
                         body.close()
                 for name, content in files.items():

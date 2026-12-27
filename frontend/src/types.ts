@@ -107,10 +107,14 @@ export interface ClassificationAnnotation extends AnnotationBase {
 export type Annotation = BoxAnnotation | PolygonAnnotation | MaskAnnotation | KeypointAnnotation | ClassificationAnnotation;
 
 export type ProjectTypeId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-/** Image captioning y preguntas y respuestas no usan clases ni anotaciones. */
+/** Captioning y preguntas y respuestas no usan clases ni anotaciones. */
 export const isClassless = (type?: ProjectTypeId) => type === 4 || type === 8;
+/** Archivos que se pueden subir directamente a un job del proyecto. */
+export const uploadAccept = (type?: ProjectTypeId) => isClassless(type) ? "image/*,video/mp4,video/webm" : "image/*";
 /** La etiqueta describe la imagen completa, sin coordenadas. */
 export const isImageLevel = (type?: ProjectTypeId) => type === 2 || type === 7 || isClassless(type);
+
+export type ResourceKind = "image" | "video";
 
 export interface QaPair {
   id: string;
@@ -220,6 +224,7 @@ export interface Task {
   annotations: Annotation[];
   caption: string;
   qa: QaPair[];
+  resource_type: ResourceKind;
   image_url: string;
 }
 
@@ -286,6 +291,7 @@ export interface WorkspaceResource {
   project_name: string | null;
   project_count: number;
   tags: string[];
+  resource_type: ResourceKind;
   image_url: string;
 }
 

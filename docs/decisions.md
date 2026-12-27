@@ -128,3 +128,7 @@ Reduce el riesgo, no lo elimina: un fallo de PyTorch o Ultralytics, o un modelo 
 ## 2026-12-27 — Preguntas y respuestas: el texto de la pregunta se guarda en cada imagen
 
 Las preguntas base del proyecto (`project_metadata.questions`) son una plantilla del editor, no una entidad con id a la que apunten las respuestas. Cada par guarda su pregunta completa, lo que permite mezclar preguntas comunes y propias de cada imagen, y que las versiones y exports se entiendan solos. A cambio, corregir una pregunta base no cambia las imágenes ya respondidas. Cuándo revisarla: si hacen falta estadísticas por pregunta, respuestas de opción cerrada o renombrar preguntas en lo ya etiquetado.
+
+## 2026-12-27 — Video como tipo de recurso, no como tipo de proyecto
+
+Captioning y preguntas y respuestas describen el archivo entero, así que admiten videos con el mismo formato de datos y pueden mezclarlos con imágenes. El video es un `ResourceType` más; los tipos con geometría o clases siguen dividiéndolo en frames. No se recodifica: evita colas y uso de CPU, a cambio de aceptar solo MP4 y WebM y depender de los códecs del navegador. La comprobación usa el FFmpeg de OpenCV, ya instalado con albumentations. Cuándo revisarla: si hacen falta descripciones por tramos de tiempo, que necesitan otro formato de anotación, o convertir formatos no compatibles.

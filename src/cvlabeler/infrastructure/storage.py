@@ -107,8 +107,8 @@ def list_keys(prefix: str) -> list[str]:
     return [item["Key"] for page in pages for item in page.get("Contents", [])]
 
 
-def open_stream(key: str):
-    return client.get_object(Bucket=S3_BUCKET, Key=key)
+def open_stream(key: str, byte_range: str | None = None):
+    return client.get_object(Bucket=S3_BUCKET, Key=key, **({"Range": byte_range} if byte_range else {}))
 
 
 def open_cached_stream(key: str):

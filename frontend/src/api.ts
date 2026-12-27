@@ -31,22 +31,30 @@ export async function apiBlob(url: string, options: RequestInit = {}): Promise<B
   return response.blob();
 }
 
+const MAX_BATCH_IMAGES = 100;
+const MAX_BATCH_BYTES = 200 * 1024 * 1024;
+const MAX_BATCH_LABELS = 40 * 1024 * 1024; // el servidor admite 50 MB de `labels`
+
 /** `tasks` va por posición en `files`; faltan las imágenes que ya estaban en el proyecto. */
 export async function createJobWithImages(projectId: number, tag: string, files: (File | (() => Promise<File>))[]): Promise<{ job: Job; tasks: Map<number, Task>; skipped: number }> {
   const job = await api<Job>(`/api/projects/${projectId}/jobs`, { method: "POST", body: JSON.stringify({ tag }) });
   const tasks = new Map<number, Task>();
-  for (let i = 0; i < files.length; i += 100) {
+  for (let i = 0, size = 0; i < files.length; i += size) {
     const data = new FormData();
-    const batch = await Promise.all(files.slice(i, i + 100).map((file) => file instanceof File ? file : file()));
+    const batch: File[] = [];
+    for (let bytes = 0; batch.length < MAX_BATCH_IMAGES && i + batch.length < files.length;) {
+      const next = files[i + batch.length];
+      const file = next instanceof File ? next : await next();
+      if (batch.length && bytes + file.size > MAX_BATCH_BYTES) break;
+      bytes += file.size;
+      batch.push(file);
+    }
+    size = batch.length;
     batch.forEach((file) => data.append("files", file));
     for (const task of await api<UploadedTask[]>(`/api/jobs/${job.id}/tasks`, { method: "POST", body: data })) tasks.set(i + task.file_index, task);
   }
   return { job, tasks, skipped: files.length - tasks.size };
 }
-
-const MAX_BATCH_IMAGES = 100;
-const MAX_BATCH_BYTES = 200 * 1024 * 1024;
-const MAX_BATCH_LABELS = 40 * 1024 * 1024; // el servidor admite 50 MB de `labels`
 
 /**
  * Sube un dataset convertido desde la imagen `start`, en lotes que se acumulan en el job con ese nombre.

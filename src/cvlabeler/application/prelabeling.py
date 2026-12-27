@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import CLASS_COLORS, has_labels, transfer_class, validated_task_data
 from cvlabeler.config import MODEL_ALLOW_LOCAL_URLS, YOLO_DEVICE
-from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
+from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, RESOURCE_TYPE_NAMES, JobStatus, ProjectType, ResourceType
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
 from cvlabeler.infrastructure.outbound import check_model_url, open_model_url
 from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
@@ -268,7 +268,15 @@ def build_payload(model: ModelRecord, request: PredictionRequest, token: str, pr
         "results_url": f"{prefix}/results",
         "accepted_labels": {**ACCEPTED_LABELS[ProjectType(project.project_type)], "coordinates": "normalized_0_1"},
         "project": project_summary(project),
-        "tasks": [{"task_id": task.id, "name": task.resource.name, "image_url": f"{prefix}/tasks/{task.id}/image"} for task in tasks],
+        "tasks": [
+            {
+                "task_id": task.id,
+                "name": task.resource.name,
+                "resource_type": RESOURCE_TYPE_NAMES[ResourceType(task.resource.type)],
+                "image_url": f"{prefix}/tasks/{task.id}/image",
+            }
+            for task in tasks
+        ],
     }
     return {**(model.config or {}).get("body", {}), **reserved}
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Images, ShieldAlert, Tag, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Images, Play, ShieldAlert, Tag, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { Project, TagCount, User, WorkspaceResource, WorkspaceResourcePage } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
@@ -88,7 +88,7 @@ export default function Resources({ user, navigate, onLogout }: Props) {
     <main className="projects-content">
       <button className="back-link resources-back" onClick={() => navigate("/")}><ArrowLeft size={16} /> Volver a proyectos</button>
       <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Recursos</h1><p>{result.total} recursos{hasFilters ? " en este filtro" : ""} · {result.orphan_total} sin proyecto en el workspace</p></div></div>
-      <div className="resource-notice"><ShieldAlert size={18} /><p>Eliminar un proyecto conserva sus imágenes aquí. Solo puedes borrar recursos que no pertenezcan a ningún proyecto.</p></div>
+      <div className="resource-notice"><ShieldAlert size={18} /><p>Eliminar un proyecto conserva sus imágenes y videos aquí. Solo puedes borrar recursos que no pertenezcan a ningún proyecto.</p></div>
       {error && <div className="error-message">{error}</div>}
       {selected.size > 0 && <div className="resource-selection">
         <button className="icon-button" aria-label="Limpiar selección" title="Limpiar selección" onClick={() => setSelected(new Map())}><X size={17} /></button>
@@ -99,19 +99,19 @@ export default function Resources({ user, navigate, onLogout }: Props) {
         <button className="danger-button" disabled={!deletableSelected.length} title={deletableSelected.length ? undefined : "La selección no contiene recursos sin proyecto"} onClick={() => setToDelete(selectedResources)}><Trash2 size={16} /> Eliminar</button>
       </div>}
       <div className="resource-filters">
-        <label>Tipo<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="all">Todos</option><option value="1">Imágenes</option></select></label>
+        <label>Tipo<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="all">Todos</option><option value="1">Imágenes</option><option value="2">Videos</option></select></label>
         <label>Proyecto<select value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); setPage(1); }}><option value="all">Todos</option><option value="orphans">Sin proyecto</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
         <TagFilter tags={tags} value={tagFilter} onChange={(value) => { setTagFilter(value); setPage(1); }} />
       </div>
       {loading ? <div className="empty-projects"><h2>Cargando recursos…</h2></div> : resources.length ? <div className="resource-grid">{resources.map((resource) => {
         const isSelected = selected.has(resource.id);
         return <article className={`resource-card ${isSelected ? "selected" : ""}`} key={resource.id}>
-          <div className="resource-image"><img src={`${resource.image_url}?thumb=true`} alt={resource.name} loading="lazy" /><button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
+          <div className="resource-image"><img src={`${resource.image_url}?thumb=true`} alt={resource.name} loading="lazy" />{resource.resource_type === "video" && <span className="video-badge" title="Video"><Play size={12} /></span>}<button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
           <div className="resource-info"><div><strong title={resource.name}>{resource.name}</strong><small>{new Date(resource.created_at).toLocaleDateString("es")}</small></div>{!resource.project_id && <button className="icon-button resource-delete" aria-label={`Eliminar ${resource.name}`} onClick={() => setToDelete([resource])}><Trash2 size={17} /></button>}</div>
           <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}{resource.project_count > 1 && ` +${resource.project_count - 1}`}</span>
           <TagList tags={resource.tags} />
         </article>;
-      })}</div> : <div className="empty-projects"><Images size={34} /><h2>No hay recursos</h2><p>{hasFilters ? "Prueba con otros filtros." : "Las imágenes subidas a tus proyectos aparecerán aquí."}</p></div>}
+      })}</div> : <div className="empty-projects"><Images size={34} /><h2>No hay recursos</h2><p>{hasFilters ? "Prueba con otros filtros." : "Las imágenes y videos subidos a tus proyectos aparecerán aquí."}</p></div>}
       {!loading && result.total > 0 && <nav className="resource-pagination" aria-label="Paginación de recursos">
         <button className="secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /> Anterior</button>
         <span>Página {page} de {result.pages} · {PAGE_SIZE} por página</span>

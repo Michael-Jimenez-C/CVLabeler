@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload
 from cvlabeler.application import cleanup, health, importers
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
+from cvlabeler.domain import ResourceType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import PredictionRequest, Project, SessionLocal, Task
 from cvlabeler.presentation.schemas import PredictionResultInput
@@ -92,6 +93,8 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
             if task is None or (task.done and len(request.task_ids) > 1) or task.project_id != request.project_id:
                 continue
             try:
+                if task.resource.type == int(ResourceType.VIDEO):
+                    raise PredictionError("este método no admite videos; usa un modelo por API")
                 image, _ = storage.download_image(task.resource.prefix)
                 result = PredictionResultInput.model_validate({"task_id": task.id, **predictor.predict(image)})
             except (PredictionError, ValidationError, ClientError, BotoCoreError) as error:

@@ -61,7 +61,7 @@ Authorization: Bearer {API key, si se configuró}
   "results_url": "https://cvlabeler/api/prelabel/{request_id}/results",
   "accepted_labels": { "annotation_types": ["box", "polygon", "mask"], "caption": false, "coordinates": "normalized_0_1" },
   "project": { "id": 1, "project_type": "Bounding boxes", "project_type_id": 1, "classes": [{ "id": 0, "name": "car" }] },
-  "tasks": [{ "task_id": "uuid", "name": "img.jpg", "image_url": "https://cvlabeler/api/prelabel/{request_id}/tasks/{task_id}/image" }]
+  "tasks": [{ "task_id": "uuid", "name": "img.jpg", "resource_type": "image", "image_url": "https://cvlabeler/api/prelabel/{request_id}/tasks/{task_id}/image" }]
 }`;
 
 const RESPONSE_EXAMPLE = `// Respuesta inmediata con resultados

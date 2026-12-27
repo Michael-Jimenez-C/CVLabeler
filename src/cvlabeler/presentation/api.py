@@ -1,4 +1,5 @@
 import hmac
+import re
 import secrets
 import time
 from asyncio import to_thread
@@ -38,15 +39,26 @@ from cvlabeler.application.service import (
     sanitize_image,
     save_annotations,
     store_image,
+    store_video,
     task_dict,
     update_project_classes,
     update_project_questions,
     update_resource_tags,
     version_dict,
 )
+from cvlabeler.application.videos import video_content_type
 from cvlabeler.application.yolo_prelabel import inspect_weights
 from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
-from cvlabeler.domain import ALLOWED_JOB_TRANSITIONS, API_KEY_CAPABILITIES, JOB_STATUS_NAMES, JobStatus, ResourceType
+from cvlabeler.domain import (
+    ALLOWED_JOB_TRANSITIONS,
+    API_KEY_CAPABILITIES,
+    JOB_STATUS_NAMES,
+    RESOURCE_TYPE_NAMES,
+    VIDEO_PROJECT_TYPES,
+    JobStatus,
+    ProjectType,
+    ResourceType,
+)
 from cvlabeler.infrastructure import roboflow, storage
 from cvlabeler.infrastructure.database import (
     ApiKey,
@@ -138,6 +150,48 @@ def clear_login_failures(email: str) -> None:
 
 
 IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "script-src 'none'"}
+
+
+VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
+
+
+def stream_resource(resource: Resource, request: Request, thumb: bool = False) -> Response:
+    if resource.type != int(ResourceType.VIDEO):
+        return stream_s3_thumbnail(resource.prefix) if thumb else stream_s3_image(resource.prefix)
+    # La miniatura de un video se crea al subirlo.
+    return stream_s3_image(storage.thumb_key(resource.prefix)) if thumb else stream_s3_video(resource.prefix, request.headers.get("range"))
+
+
+def stream_s3_video(key: str, requested_range: str | None) -> StreamingResponse:
+    """Sirve el video completo o el rango pedido, que el navegador necesita para adelantar y retroceder."""
+    if requested_range and not re.fullmatch(r"bytes=(\d+-\d*|-\d+)", requested_range):
+        requested_range = None  # los rangos múltiples se ignoran, como permite HTTP
+    try:
+        response = storage.open_stream(key, requested_range)
+    except ClientError as error:
+        if error.response["Error"]["Code"] in {"InvalidRange", "416"}:
+            raise HTTPException(status_code=416, detail="Rango no válido") from error
+        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
+    except BotoCoreError as error:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado") from error
+    body = response["Body"]
+    content_type = response.get("ContentType", "")
+    headers = {**IMAGE_HEADERS, "Accept-Ranges": "bytes", "Content-Length": str(response["ContentLength"])}
+    if "ContentRange" in response:
+        headers["Content-Range"] = response["ContentRange"]
+
+    def stream():
+        try:
+            yield from body.iter_chunks(256 * 1024)
+        finally:
+            body.close()
+
+    return StreamingResponse(
+        stream(),
+        status_code=206 if "ContentRange" in response else 200,
+        media_type=content_type if content_type in VIDEO_CONTENT_TYPES else "application/octet-stream",
+        headers=headers,
+    )
 
 
 def stream_s3_image(key: str) -> StreamingResponse:
@@ -1180,6 +1234,7 @@ async def list_resources(
                 "project_name": project_name,
                 "project_count": count,
                 "tags": resource.tags,
+                "resource_type": RESOURCE_TYPE_NAMES[ResourceType(resource.type)],
                 "image_url": f"/api/resources/{resource.id}/image",
             }
             for resource, resource_project, project_name, count in rows
@@ -1247,11 +1302,16 @@ async def update_tags(
 
 @router.get("/resources/{resource_id}/image")
 async def get_resource_image(
-    resource_id: int, thumb: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+    resource_id: int,
+    request: Request,
+    thumb: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
 ):
     def work():
         resource = user_resource(db, user, resource_id, workspace_id)
-        return stream_s3_thumbnail(resource.prefix) if thumb else stream_s3_image(resource.prefix)
+        return stream_resource(resource, request, thumb)
 
     return await to_thread(work)
 
@@ -1451,19 +1511,25 @@ async def upload_tasks(
     def work():
         job = user_job(db, user, job_id, workspace_id)
         if JobStatus(job.status) in (JobStatus.REVIEW, JobStatus.DATASET):
-            raise HTTPException(status_code=409, detail="No se pueden subir imágenes a un job en revisión o dataset")
+            raise HTTPException(status_code=409, detail="No se pueden subir recursos a un job en revisión o dataset")
         if not files or len(files) > 100:
-            raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 imágenes")
+            raise HTTPException(status_code=422, detail="Selecciona entre 1 y 100 archivos")
         created = []
         uploaded: list[str] = []
         try:
             for index, file in enumerate(files):
                 filename = Path(file.filename or "imagen").name[:255]
                 try:
-                    data, content_type = sanitize_image(file.file)
+                    if video_type := video_content_type(file.file):
+                        if ProjectType(job.project.project_type) not in VIDEO_PROJECT_TYPES:
+                            raise ValueError("Este tipo de proyecto no admite videos completos; divídelo en imágenes")
+                        resource = store_video(db, job.project, filename, file.file, video_type, uploaded)
+                    else:
+                        data, content_type = sanitize_image(file.file)
+                        resource = store_image(db, job.project, filename, data, content_type, uploaded)
                 except ValueError as error:
                     raise HTTPException(status_code=415, detail=f"{filename}: {error}") from error
-                task = add_task(db, job, store_image(db, job.project, filename, data, content_type, uploaded))
+                task = add_task(db, job, resource)
                 if task is not None:
                     created.append({**task_dict(task), "file_index": index})
             if created:
@@ -1556,11 +1622,16 @@ async def update_annotations(
 
 @router.get("/tasks/{task_id}/image")
 async def get_image(
-    task_id: UuidStr, thumb: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+    task_id: UuidStr,
+    request: Request,
+    thumb: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
 ):
     def work():
         task = user_task(db, user, task_id, workspace_id)
-        return stream_s3_thumbnail(task.resource.prefix) if thumb else stream_s3_image(task.resource.prefix)
+        return stream_resource(task.resource, request, thumb)
 
     return await to_thread(work)
 
@@ -1789,7 +1860,7 @@ async def prelabel_image(
         task = db.get(Task, task_id) if task_id in prediction_request.task_ids else None
         if task is None or task.project_id != prediction_request.project_id:
             raise HTTPException(status_code=404, detail="Imagen no encontrada")
-        return stream_s3_image(task.resource.prefix)
+        return stream_resource(task.resource, request)
 
     return await to_thread(work)
 
