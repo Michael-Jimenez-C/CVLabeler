@@ -105,6 +105,8 @@ uv run alembic check      # falla si los modelos y la base no coinciden
 
 Los pocos tests automatizados están en `tests/` y usan `unittest`: `uv run python -m unittest discover tests` (necesita un `.env` válido, pero no conecta con PostgreSQL ni S3). No sustituyen las verificaciones anteriores. Si agregas pruebas, sigue las convenciones del toolchain, documenta el comando en `README.md` y en `docs/development.md`, y ejecútalas antes de entregar.
 
+`tests/test_seguridad.py` reúne las pruebas de regresión de los tres hallazgos más graves de la revisión de seguridad (subida de pesos YOLO con pickle, SSRF por la URL del modelo y conservación de la API key al cambiar de host): `uv run python -m unittest discover tests -p "test_seguridad.py" -v`. Mientras una vulnerabilidad siga presente, su prueba falla con un mensaje que empieza por «VULNERABLE»; al corregirla, pasa. Usan mocks y servidores en `127.0.0.1`, sin servicios reales.
+
 Después de verificar, ejecuta `git status --short` y elimina únicamente artefactos temporales creados por tus propias pruebas que no pertenezcan al entregable. Conserva archivos preexistentes o de origen incierto y menciónalos si afectan el resultado.
 
 ## Convenciones de cambio
