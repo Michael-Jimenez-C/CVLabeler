@@ -71,6 +71,9 @@ export interface Point {
 interface AnnotationBase {
   id: string;
   class_id: number;
+  source?: "model"; // predicción sin editar; ausente en las anotaciones humanas
+  model_id?: number;
+  confidence?: number; // 0–1; no todos los modelos la informan
 }
 
 export interface BoxAnnotation extends AnnotationBase {

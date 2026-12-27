@@ -364,6 +364,8 @@ def apply_results(db: Session, request: PredictionRequest, results: list[Predict
         if task is None:
             rejected.append({"task_id": result.task_id, "error": "La task no pertenece a esta solicitud"})
             continue
+        for annotation in result.annotations:
+            annotation.source, annotation.model_id = "model", request.model_id
         try:
             data = validated_task_data(task.job.project, AnnotationsInput(annotations=result.annotations, caption=result.caption, done=False))
         except ValueError as error:

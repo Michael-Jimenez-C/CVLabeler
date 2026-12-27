@@ -430,6 +430,10 @@ class AnnotationShapeInput(BaseModel):
 
 class AnnotationInput(AnnotationShapeInput):
     class_id: int = Field(ge=0)
+    # Procedencia: presente mientras la anotación sea la de un modelo sin editar; ausente en las humanas.
+    source: Literal["model"] | None = None
+    model_id: int | None = Field(default=None, ge=1)
+    confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 class AnnotationsInput(BaseModel):

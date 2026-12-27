@@ -204,7 +204,7 @@ COMMENT ON COLUMN resources.hash IS 'SHA-256 del archivo guardado, para reutiliz
 COMMENT ON COLUMN resources.tags IS 'Tags libres de la imagen (p. ej. cliente:acme), en minúsculas y sin repetir; comunes a todos los proyectos que la usan.';
 COMMENT ON COLUMN resources.width IS 'Ancho y alto en píxeles: NULL si el worker aún no midió la imagen y 0 si no se puede leer.';
 COMMENT ON COLUMN projects.metadata IS 'Contiene las clases y la configuración del tipo de etiquetado.';
-COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, máscaras rings (contornos con relleno par-impar), keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas.';
+COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, máscaras rings (contornos con relleno par-impar), keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption. Coordenadas normalizadas. Las predicciones sin editar llevan source=model, model_id y confidence opcional.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
 COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones y splits; en versiones nuevas key apunta al raw/annotations.json canónico en S3, junto a copias de las imágenes.';
 COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';

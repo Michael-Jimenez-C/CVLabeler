@@ -54,6 +54,9 @@ const annotationBounds = (annotation: Annotation) => {
   const ys = annotation.points.map((point) => point.y);
   return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
 };
+/** Editar una predicción la convierte en anotación humana; al guardar, JSON omite estos campos. */
+const HUMAN = { source: undefined, model_id: undefined, confidence: undefined };
+const confidenceLabel = (annotation: Annotation) => annotation.confidence === undefined ? "Modelo" : `${Math.round(annotation.confidence * 100)} %`;
 const shiftPoint = (point: Point, dx: number, dy: number): Point => ({ x: Math.max(0, Math.min(1, point.x + dx)), y: Math.max(0, Math.min(1, point.y + dy)) });
 const shiftAnnotation = (annotation: Annotation, dx: number, dy: number): Annotation => {
   if (annotation.type === "classification") return annotation;
@@ -252,7 +255,7 @@ export default function Annotator({ taskId, navigate }: Props) {
     else if (annotation && annotation.class_id !== classId) {
       const sameTemplate = annotation.type !== "keypoints" || JSON.stringify(task?.classes.find((item) => item.id === annotation.class_id)?.keypoints) === JSON.stringify(task?.classes.find((item) => item.id === classId)?.keypoints);
       remember();
-      setAnnotations((items) => items.map((item) => item.id === labelEditorId ? { ...item, class_id: classId, ...(item.type === "keypoints" && !sameTemplate ? { keypoints: [] } : {}) } : item));
+      setAnnotations((items) => items.map((item) => item.id === labelEditorId ? { ...item, ...HUMAN, class_id: classId, ...(item.type === "keypoints" && !sameTemplate ? { keypoints: [] } : {}) } : item));
       if (annotation.type === "keypoints" && !sameTemplate) setTool("keypoints");
       setDirty(true);
     }
@@ -386,7 +389,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         return;
       }
       remember();
-      setAnnotations((items) => items.map((item) => item.id === annotation.id && item.type === "keypoints" ? { ...item, keypoints: [...item.keypoints, point] } : item));
+      setAnnotations((items) => items.map((item) => item.id === annotation.id && item.type === "keypoints" ? { ...item, ...HUMAN, keypoints: [...item.keypoints, point] } : item));
       setError("");
       setDirty(true);
       if (annotation.keypoints.length + 1 === names.length) setTool("select");
@@ -500,7 +503,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       active.recorded = true;
     }
     if (active.kind === "vertex") {
-      setAnnotations((items) => items.map((item) => item.id === active.polygon.id && item.type === "polygon" ? { ...item, points: item.points.map((vertex, index) => index === active.vertexIndex ? point : vertex) } : item));
+      setAnnotations((items) => items.map((item) => item.id === active.polygon.id && item.type === "polygon" ? { ...item, ...HUMAN, points: item.points.map((vertex, index) => index === active.vertexIndex ? point : vertex) } : item));
       setDirty(true);
       return;
     }
@@ -509,7 +512,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         if (item.id !== active.annotationId || item.type !== "keypoints") return item;
         const x = Math.max(item.x, Math.min(item.x + item.width, point.x));
         const y = Math.max(item.y, Math.min(item.y + item.height, point.y));
-        return { ...item, keypoints: item.keypoints.map((keypoint, index) => index === active.pointIndex ? { x, y } : keypoint) };
+        return { ...item, ...HUMAN, keypoints: item.keypoints.map((keypoint, index) => index === active.pointIndex ? { x, y } : keypoint) };
       }));
       setDirty(true);
       return;
@@ -520,7 +523,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       const bounds = active.annotations.map(annotationBounds);
       const dx = Math.max(-Math.min(...bounds.map((item) => item.left)), Math.min(1 - Math.max(...bounds.map((item) => item.right)), point.x - start.x));
       const dy = Math.max(-Math.min(...bounds.map((item) => item.top)), Math.min(1 - Math.max(...bounds.map((item) => item.bottom)), point.y - start.y));
-      const moved = new Map(active.annotations.map((item) => [item.id, shiftAnnotation(item, dx, dy)]));
+      const moved = new Map(active.annotations.map((item) => [item.id, { ...shiftAnnotation(item, dx, dy), ...HUMAN }]));
       setAnnotations((items) => items.map((item) => moved.get(item.id) || item));
     } else {
       const { box, handle } = active;
@@ -536,12 +539,12 @@ export default function Annotator({ taskId, navigate }: Props) {
         if (item.id !== box.id || isArea(item) || item.type === "classification") return item;
         const dimensions = { x: left, y: top, width: right - left, height: bottom - top };
         if (item.type === "keypoints" && box.type === "keypoints") {
-          return { ...item, ...dimensions, keypoints: box.keypoints.map((keypoint) => ({
+          return { ...item, ...HUMAN, ...dimensions, keypoints: box.keypoints.map((keypoint) => ({
             x: left + (keypoint.x - box.x) / box.width * (right - left),
             y: top + (keypoint.y - box.y) / box.height * (bottom - top),
           })) };
         }
-        return { ...item, ...dimensions };
+        return { ...item, ...HUMAN, ...dimensions };
       }));
     }
     setDirty(true);
@@ -735,7 +738,7 @@ export default function Annotator({ taskId, navigate }: Props) {
     const changed = new Set(annotations.filter((item) => selectedIds.includes(item.id) && item.class_id !== classId && (item.type !== "keypoints" || template(item.class_id) === template(classId))).map((item) => item.id));
     if (!changed.size) { setNotice("Ninguna de las seleccionadas puede cambiar a esa clase"); return; }
     remember();
-    setAnnotations((items) => items.map((item) => changed.has(item.id) ? { ...item, class_id: classId } : item));
+    setAnnotations((items) => items.map((item) => changed.has(item.id) ? { ...item, ...HUMAN, class_id: classId } : item));
     setDirty(true);
     setNotice(`${countLabel(changed.size)} → ${classFor(classId)?.name}`);
   };
@@ -795,7 +798,7 @@ export default function Annotator({ taskId, navigate }: Props) {
     if (!valid.length) { setError("Las clases copiadas ya no existen en el proyecto"); return; }
     if (projectType === 2) { selectClassification(valid[0].class_id); return; }
     const present = new Set(annotations.map(annotationSignature));
-    const pasted = valid.filter((item) => !present.has(annotationSignature(item))).map((item) => ({ ...item, id: crypto.randomUUID() }));
+    const pasted = valid.filter((item) => !present.has(annotationSignature(item))).map((item) => ({ ...item, ...HUMAN, id: crypto.randomUUID() }));
     if (!pasted.length) { setNotice("Esta imagen ya tiene esas anotaciones"); return; }
     remember();
     if (semanticMode) {
@@ -862,7 +865,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   if (metadataMode) return <div className={`annotator metadata-mode${reviewMode ? " review-mode" : ""}`}>
     {header}{tagsModal}
     <main className="metadata-stage"><div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : <strong>{classFor(annotations[0]?.class_id ?? -1)?.name || "Sin clase"}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
-    {!reviewMode && <aside className="metadata-editor"><div className="metadata-tools">{editActions}</div>{projectType === 2 ? <><span className="eyebrow">CLASIFICACIÓN</span><h2>Elige una clase</h2><p>Asigna una única clase a la imagen completa.</p><div className="classification-options">{task?.classes.map((item, index) => <button key={item.id} className={annotations[0]?.class_id === item.id ? "selected" : ""} aria-pressed={annotations[0]?.class_id === item.id} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd>{annotations[0]?.class_id === item.id && <Check size={15} />}</button>)}</div></> : <><span className="eyebrow">IMAGE CAPTIONING</span><h2>Describe la imagen</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {
+    {!reviewMode && <aside className="metadata-editor"><div className="metadata-tools">{editActions}</div>{projectType === 2 ? <><span className="eyebrow">CLASIFICACIÓN</span><h2>Elige una clase</h2><p>Asigna una única clase a la imagen completa.</p><div className="classification-options">{task?.classes.map((item, index) => <button key={item.id} className={annotations[0]?.class_id === item.id ? "selected" : ""} aria-pressed={annotations[0]?.class_id === item.id} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span>{annotations[0]?.class_id === item.id && annotations[0].source && <small>{confidenceLabel(annotations[0])}</small>}<kbd>{index + 1}</kbd>{annotations[0]?.class_id === item.id && <Check size={15} />}</button>)}</div></> : <><span className="eyebrow">IMAGE CAPTIONING</span><h2>Describe la imagen</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {
       // Una ráfaga de escritura se deshace de una vez.
       const now = Date.now();
       if (now - lastTyping.current > TYPING_GROUP_MS) remember();
@@ -883,7 +886,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
           {annotations.filter((annotation): annotation is Exclude<Annotation, ClassificationAnnotation> => annotation.type !== "classification").map((annotation) => {
             const style = { stroke: classFor(annotation.class_id)?.color || "#a78bfa" };
-            const className = selectedIds.includes(annotation.id) ? "selected-annotation" : "";
+            const className = `${selectedIds.includes(annotation.id) ? "selected-annotation" : ""}${annotation.source ? " model-annotation" : ""}`;
             return annotation.type === "polygon"
               ? <polygon key={annotation.id} className={className} points={pointsAttribute(annotation.points)} style={style} onPointerDown={(event) => moveAnnotation(event, annotation)} />
               : annotation.type === "mask"
@@ -905,6 +908,11 @@ export default function Annotator({ taskId, navigate }: Props) {
           {marquee && <rect className="selection-marquee" {...marquee} />}
           {polygonDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttribute([...polygonDraft, ...(polygonCursor ? [polygonCursor] : [])])} style={{ stroke: classFor(selectedClass)?.color || "#a78bfa" }} />}
         </svg>
+        {annotations.map((annotation) => {
+          if (!annotation.source || annotation.type === "classification") return null;
+          const { left, top } = annotationBounds(annotation);
+          return <span key={annotation.id} className="confidence-tag" style={{ left: `${left * 100}%`, top: `${top * 100}%`, borderColor: classFor(annotation.class_id)?.color || "#a78bfa" }}>{confidenceLabel(annotation)}</span>;
+        })}
         {paintMode && imageSize && <canvas ref={strokePreview} className="stroke-preview" {...gridFor(imageSize.width, imageSize.height)} />}
         {paintMode && !selectionActive && !reviewMode && <div ref={brushCursor} className="brush-cursor" style={{ width: brushSize, height: brushSize, visibility: "hidden" }} />}
         {tool === "polygon" && polygonDraft.map((point, index) => index === 0

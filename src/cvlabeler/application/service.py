@@ -580,8 +580,12 @@ def combine_task_work(kept: Task, other: Task, project_type: ProjectType) -> tup
         has_work = kept.done or data.get("annotations") or data.get("caption")
         return (data, kept.done) if has_work else (extra, other.done)
     annotations = list(data.get("annotations", []))
-    seen = [{**annotation, "id": None} for annotation in annotations]
-    annotations += [annotation for annotation in extra.get("annotations", []) if {**annotation, "id": None} not in seen]
+
+    def label(annotation: dict) -> dict:
+        return {key: value for key, value in annotation.items() if key not in ("id", "source", "model_id", "confidence")}
+
+    seen = [label(annotation) for annotation in annotations]
+    annotations += [annotation for annotation in extra.get("annotations", []) if label(annotation) not in seen]
     return {**data, "annotations": annotations}, kept.done or other.done
 
 
@@ -691,7 +695,8 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
     )
     for task in tasks:
         annotations = [
-            {**annotation, "id": str(uuid4()), "class_id": mapping[annotation["class_id"]]}
+            # Los modelos son del proyecto origen: la copia conserva la procedencia, pero no el id.
+            {**{key: value for key, value in annotation.items() if key != "model_id"}, "id": str(uuid4()), "class_id": mapping[annotation["class_id"]]}
             for annotation in (task.data or {}).get("annotations", [])
             if annotation.get("class_id") in mapping
         ]
@@ -947,7 +952,11 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
             raise ValueError("Escribe una descripción antes de guardar")
     elif data.caption is not None:
         raise ValueError("Este tipo de proyecto no admite captions")
-    task_data = {"annotations": [annotation.model_dump(exclude_none=True) for annotation in data.annotations]}
+    task_data = {
+        "annotations": [
+            annotation.model_dump(exclude_none=True, exclude=None if annotation.source else {"model_id", "confidence"}) for annotation in data.annotations
+        ]
+    }
     if project_type == ProjectType.IMAGE_CAPTIONING:
         task_data["caption"] = caption
     return task_data

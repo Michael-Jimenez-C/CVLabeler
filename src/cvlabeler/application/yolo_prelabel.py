@@ -198,14 +198,14 @@ class YoloPredictor:
         class_id = self.classes.get(int(result.probs.top1))
         if class_id is None or float(result.probs.top1conf) < self.confidence:
             return []
-        return [{"class_id": class_id, "type": "classification"}]
+        return [{"class_id": class_id, "type": "classification", "confidence": clamp(result.probs.top1conf)}]
 
     def detections(self, result) -> list[dict]:
         if result.boxes is None:
             raise FatalPredictionError("Un proyecto de bounding boxes necesita un modelo YOLO de detección o segmentación")
         polygons = result.masks.xyn if result.masks is not None else None
         annotations = []
-        for index, (box, cls) in enumerate(zip(result.boxes.xyxyn.tolist(), result.boxes.cls.tolist())):
+        for index, (box, cls, conf) in enumerate(zip(result.boxes.xyxyn.tolist(), result.boxes.cls.tolist(), result.boxes.conf.tolist())):
             class_id = self.classes.get(int(cls))
             if class_id is None:
                 continue
@@ -214,12 +214,22 @@ class YoloPredictor:
                 step = max(1, -(-len(points) // MAX_POLYGON_POINTS))
                 points = [{"x": clamp(x), "y": clamp(y)} for x, y in points[::step]]
                 if len(points) >= 3:
-                    annotations.append({"class_id": class_id, "type": "polygon", "points": points})
+                    annotations.append({"class_id": class_id, "type": "polygon", "points": points, "confidence": clamp(conf)})
                     continue
             if self.project_type in SEGMENTATION_PROJECT_TYPES:
                 continue
             x1, y1, x2, y2 = (clamp(value) for value in box)
             if x2 - x1 <= 0 or y2 - y1 <= 0:
                 continue
-            annotations.append({"class_id": class_id, "type": "box", "x": x1, "y": y1, "width": min(x2 - x1, 1 - x1), "height": min(y2 - y1, 1 - y1)})
+            annotations.append(
+                {
+                    "class_id": class_id,
+                    "type": "box",
+                    "x": x1,
+                    "y": y1,
+                    "width": min(x2 - x1, 1 - x1),
+                    "height": min(y2 - y1, 1 - y1),
+                    "confidence": clamp(conf),
+                }
+            )
         return annotations

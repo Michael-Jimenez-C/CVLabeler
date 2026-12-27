@@ -45,24 +45,26 @@ def predict(model, image: Image.Image, options: dict) -> list[dict]:
     {"name": "car", "type": "polygon", "points": [{"x": 0.1, "y": 0.2}, ...]}         (al menos 3 puntos)
     {"name": "car", "type": "classification"}                                         (una como máximo)
 
+    Todas admiten `confidence` (opcional, entre 0 y 1): el editor la muestra junto a la predicción.
+
     `options` es el «Body JSON personalizado» configurado en CVLabeler, por ejemplo {"confidence": 0.4}.
     """
     result = model.predict(image, conf=float(options.get("confidence", 0.25)), verbose=False)[0]
     if result.probs is not None:
-        return [{"name": result.names[result.probs.top1], "type": "classification"}]
+        return [{"name": result.names[result.probs.top1], "type": "classification", "confidence": clamp(result.probs.top1conf)}]
     annotations = []
     polygons = result.masks.xyn if result.masks is not None else None
-    for index, (box, class_index) in enumerate(zip(result.boxes.xyxyn.tolist(), result.boxes.cls.tolist())):
+    for index, (box, class_index, conf) in enumerate(zip(result.boxes.xyxyn.tolist(), result.boxes.cls.tolist(), result.boxes.conf.tolist())):
         name = result.names[int(class_index)]
         if polygons is not None:
             points = polygons[index].tolist()
             points = points[:: max(1, -(-len(points) // MAX_POINTS))]
             if len(points) >= 3:
-                annotations.append({"name": name, "type": "polygon", "points": [{"x": clamp(x), "y": clamp(y)} for x, y in points]})
+                annotations.append({"name": name, "type": "polygon", "points": [{"x": clamp(x), "y": clamp(y)} for x, y in points], "confidence": clamp(conf)})
             continue
         x1, y1, x2, y2 = map(clamp, box)
         if x2 > x1 and y2 > y1:
-            annotations.append({"name": name, "type": "box", "x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1})
+            annotations.append({"name": name, "type": "box", "x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "confidence": clamp(conf)})
     return annotations
 
 
