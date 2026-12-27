@@ -178,6 +178,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .video-export-actions button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .video-timeline { position: absolute; left: 0; right: 0; bottom: 0; height: 156px; display: grid; grid-template-rows: 43px minmax(0, 1fr); border-top: 1px solid #32435a; background: #18212df2; }
 .timeline-toolbar { display: flex; align-items: center; gap: 12px; padding: 5px 14px; border-bottom: 1px solid #32435a; }
+.timeline-transport { display: flex; align-items: center; gap: 2px; }
 .timeline-toolbar .sampling-controls { margin-left: auto; gap: 6px; flex-wrap: nowrap; }
 .timeline-toolbar .sampling-controls select, .timeline-toolbar .sampling-controls input { padding: 6px 8px; font-size: 11px; }
 .timeline-toolbar .sampling-controls input { width: 62px; }
@@ -346,6 +347,8 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .brush-panel button { padding: 5px 9px; border: 1px solid #394e6b; border-radius: 5px; background: #2d3a4d; color: #d1dae6; font-size: 10px; white-space: nowrap; }
 .video-annotator .annotation-canvas .selected-annotation { stroke-width: 4px; filter: drop-shadow(0 0 3px #c4b5fd); }
 .selection-tag { position: absolute; z-index: 2; padding: 4px 7px; border: 1px solid #8b5cf6; border-radius: 5px 5px 5px 0; background: #18212df2; color: #ede9fe; font-size: 9px; font-weight: 650; line-height: 1.2; white-space: nowrap; transform: translateY(calc(-100% - 5px)); pointer-events: none; }
+.annotation-canvas rect.deleted-annotation, .annotation-canvas polygon.deleted-annotation { fill: none; stroke: #ef4444; stroke-width: 3px; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; pointer-events: all; }
+.selection-tag.deleted-tag { border-color: #ef4444; color: #fecaca; }
 .annotation-canvas rect.selection-marquee { fill: #c4b5fd1f; stroke: #c4b5fd; stroke-width: 1px; stroke-dasharray: 4 3; pointer-events: none; }
 .annotation-canvas .polygon-draft { fill: none; stroke-width: 2px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .resize-handle, .polygon-vertex { position: absolute; z-index: 2; width: 12px; height: 12px; padding: 0; border: 2px solid #8b5cf6; border-radius: 50%; background: #f5f7fa; box-shadow: 0 1px 4px #0008; transform: translate(-50%, -50%); }

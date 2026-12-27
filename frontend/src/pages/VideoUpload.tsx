@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, Download, MoreVertical, MousePointer2, Pause, Pentagon, Play, Scissors, Square, Tags, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronsLeft, ChevronsRight, Download, MoreVertical, MousePointer2, Pause, Pentagon, Play, Scissors, Square, StepBack, StepForward, Tags, Trash2, X } from "lucide-react";
 import { api, createJobWithImages } from "../api";
 import type { Annotation, LabelClass, Point } from "../types";
 
@@ -14,6 +14,8 @@ type Shape = Rect & { points?: Point[] };
 interface KeyframeMenu { trackId: string; t: number; x: number; y: number; time: string; error: string }
 
 const MIN_BOX = 0.005;
+const JUMP_SECONDS = 5;
+const HAS_FRAME_CALLBACK = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
 
 function sampleTimes(duration: number, mode: SampleMode, n: number, fps: number): number[] {
@@ -21,6 +23,33 @@ function sampleTimes(duration: number, mode: SampleMode, n: number, fps: number)
   if (!Number.isFinite(interval) || interval <= 0 || duration <= 0) return [];
   const count = Math.floor(duration / interval) + 1;
   return Array.from({ length: count }, (_, i) => Math.min(i * interval, Math.max(duration - 0.05, 0)));
+}
+
+// Estima los fps con los intervalos entre frames consecutivos de una reproducción real;
+// ignora seeks y frames perdidos para que saltar por el video no altere el resultado.
+function watchFps(video: HTMLVideoElement, onEstimate: (fps: number) => void): () => void {
+  if (!HAS_FRAME_CALLBACK) return () => undefined;
+  let alive = true;
+  let last = -1;
+  const deltas: number[] = [];
+  const callback: VideoFrameRequestCallback = (_now, meta) => {
+    if (!alive) return;
+    const delta = meta.mediaTime - last;
+    if (video.paused || video.seeking) last = -1;
+    else {
+      if (last >= 0 && delta > 0 && delta < 0.2) deltas.push(delta);
+      last = meta.mediaTime;
+      if (deltas.length > 60) deltas.shift();
+      if (deltas.length >= 10) {
+        const median = [...deltas].sort((a, b) => a - b)[Math.floor(deltas.length / 2)];
+        const regular = deltas.filter((item) => Math.abs(item - median) < median * 0.25);
+        onEstimate(Math.max(1, Math.round(regular.length / regular.reduce((sum, item) => sum + item, 0))));
+      }
+    }
+    video.requestVideoFrameCallback(callback);
+  };
+  video.requestVideoFrameCallback(callback);
+  return () => { alive = false; };
 }
 
 const bboxOf = (points: Point[]): Rect => {
@@ -33,9 +62,9 @@ const bboxOf = (points: Point[]): Rect => {
 const pointsAttr = (points: Point[]) => points.map((point) => `${point.x},${point.y}`).join(" ");
 const withBounds = (keyframe: Keyframe): Keyframe => keyframe.points ? { ...keyframe, ...bboxOf(keyframe.points) } : keyframe;
 
-// La forma vive desde su primer keyframe "on"; un keyframe "off" la elimina desde ese instante.
-// Entre keyframes "on" consecutivos se interpola (polígonos solo si tienen el mismo número de vértices;
-// si no, la forma persiste hasta el siguiente keyframe). Tras el último persiste la última posición.
+// La forma vive desde su primer keyframe "on"; un keyframe "off" la elimina desde ese instante
+// y guarda su posición final. Desde un keyframe "on" se interpola hasta el siguiente, sea "on" u "off"
+// (polígonos solo si tienen el mismo número de vértices; si no, la forma persiste hasta el siguiente keyframe). Tras el último persiste la última posición.
 function shapeAt(track: Track, t: number): Shape | null {
   const kfs = track.keyframes;
   let i = -1;
@@ -43,7 +72,7 @@ function shapeAt(track: Track, t: number): Shape | null {
   if (i < 0 || kfs[i].off) return null;
   const a = kfs[i];
   const b = kfs[i + 1];
-  if (!b || b.off) return { x: a.x, y: a.y, w: a.w, h: a.h, points: a.points };
+  if (!b) return { x: a.x, y: a.y, w: a.w, h: a.h, points: a.points };
   const f = (t - a.t) / (b.t - a.t);
   const ap = a.points;
   const bp = b.points;
@@ -104,36 +133,56 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   const moving = useRef<{ id: string; startX: number; startY: number; orig: Shape } | undefined>(undefined);
   const resizing = useRef<{ id: string; handle: ResizeHandle; orig: Rect } | undefined>(undefined);
   const vertexEdit = useRef<{ id: string; index: number; origPoints: Point[] } | undefined>(undefined);
+  const editingOff = useRef<number | undefined>(undefined); // tiempo del keyframe "off" que se está arrastrando
+  const frameTime = useRef(0); // inicio del frame visible
+  const stepped = useRef(false); // el último desplazamiento fue con los botones: `t` se alinea al inicio del frame
   const videoUrl = useMemo(() => URL.createObjectURL(file), [file]);
   useEffect(() => () => URL.revokeObjectURL(videoUrl), [videoUrl]);
   useEffect(() => { if (!classes.some((item) => item.id === defaultClassId)) setDefaultClassId(classes[0]?.id ?? 0); }, [classes]);
 
-  // Estima los fps mientras suena el preview (rVFC) y mantiene `t` sincronizado.
+  // Reproduce unos frames en un video aparte y silenciado para conocer los fps antes de avanzar por frame.
+  useEffect(() => {
+    const probe = document.createElement("video");
+    probe.muted = true;
+    probe.src = videoUrl;
+    let samples = 0;
+    const stop = watchFps(probe, (estimate) => { setFps(estimate); if (++samples >= 20) probe.pause(); });
+    void probe.play().catch(() => undefined);
+    return () => { stop(); probe.pause(); probe.removeAttribute("src"); probe.load(); };
+  }, [videoUrl]);
+
+  // Afina los fps mientras suena el preview (rVFC) y mantiene `t` sincronizado.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !("requestVideoFrameCallback" in video)) return;
+    if (!video || !HAS_FRAME_CALLBACK) return;
     let alive = true;
-    let count = 0;
-    let first = -1;
     const callback: VideoFrameRequestCallback = (_now, meta) => {
       if (!alive) return;
-      setT(meta.mediaTime);
-      if (first < 0) first = meta.mediaTime;
-      else {
-        count++;
-        const estimate = Math.round(count / Math.max(meta.mediaTime - first, 0.5));
-        if (estimate > 0) setFps(estimate);
+      if (!video.seeking) {
+        frameTime.current = meta.mediaTime;
+        if (!video.paused || stepped.current) setT(meta.mediaTime);
       }
       video.requestVideoFrameCallback(callback);
     };
     video.requestVideoFrameCallback(callback);
-    return () => { alive = false; };
+    const stop = watchFps(video, setFps);
+    return () => { alive = false; stop(); };
   }, [step]);
 
   const times = useMemo(() => sampleTimes(duration, mode, amount, fps), [duration, mode, amount, fps]);
+  // Menor que un frame, para que frames contiguos puedan tener keyframes distintos.
+  const sameInstant = (a: number, b: number) => Math.abs(a - b) <= Math.min(0.05, 0.4 / fps);
+  // En el frame del borrado la posición final sigue visible y editable, pero no genera anotación.
+  const deletedAt = (track: Track): Keyframe | undefined => {
+    if (shapeAt(track, t)) return undefined;
+    const last = track.keyframes.filter((kf) => kf.t <= t).pop();
+    return last?.off && t - last.t < 0.9 / fps ? last : undefined;
+  };
+  const deletedNow = tracks.flatMap((track) => { const shape = deletedAt(track); return shape ? [{ track, shape }] : []; });
   const selected = tracks.find((track) => track.id === selectedId);
   const selectedShape = selected ? shapeAt(selected, t) : null;
-  const currentKeyframe = selected?.keyframes.find((kf) => Math.abs(kf.t - t) <= 0.05);
+  const editableShape: Shape | undefined = selectedShape ?? (selected && deletedAt(selected));
+  const currentKeyframe = selected?.keyframes.find((kf) => sameInstant(kf.t, t));
   const editingKeyframe = Boolean(currentKeyframe);
   const keyframeCount = tracks.reduce((sum, track) => sum + track.keyframes.filter((kf) => !kf.off).length, 0);
   const classFor = (id: number) => classes.find((item) => item.id === id);
@@ -212,7 +261,32 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     if (!video) return;
     if (video.paused) void video.play(); else video.pause();
   };
-  const seek = (value: number) => { if (videoRef.current) videoRef.current.currentTime = value; setT(value); };
+  const seek = (value: number) => {
+    stepped.current = false;
+    frameTime.current = value;
+    if (videoRef.current) videoRef.current.currentTime = value;
+    setT(value);
+  };
+  // Desplaza desde el inicio del frame visible para que `t` siga alineado a los frames.
+  const shiftTime = (seconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const target = Math.min(Math.max(frameTime.current + seconds, 0), duration);
+    stepped.current = video.paused;
+    frameTime.current = target;
+    // El margen evita caer en el frame anterior por redondeo; rVFC corrige después al inicio exacto.
+    video.currentTime = Math.min(target + 0.002, duration);
+    setT(target);
+  };
+  const stepFrame = (direction: 1 | -1) => {
+    videoRef.current?.pause();
+    shiftTime(direction / fps);
+  };
+  const syncTime = (event: React.SyntheticEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    if (!stepped.current && !HAS_FRAME_CALLBACK) frameTime.current = video.currentTime;
+    setT(stepped.current ? frameTime.current : video.currentTime);
+  };
   const selectKeyframe = (track: Track, keyframe: Keyframe) => {
     videoRef.current?.pause();
     setKeyframeMenu(undefined);
@@ -235,14 +309,15 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   const upsertKeyframe = (trackId: string, keyframe: Keyframe) => {
     const kf = withBounds(keyframe);
     setTracks((current) => current.map((track) => track.id === trackId
-      ? { ...track, keyframes: [...track.keyframes.filter((item) => Math.abs(item.t - kf.t) > 0.05), kf].sort((a, b) => a.t - b.t) }
+      ? { ...track, keyframes: [...track.keyframes.filter((item) => !sameInstant(item.t, kf.t)), kf].sort((a, b) => a.t - b.t) }
       : track));
   };
-  // Eliminar es un keyframe más: el objeto deja de existir desde el tiempo actual.
+  // Eliminar es un keyframe más: el objeto deja de existir desde el tiempo actual
+  // y la forma visible en ese momento queda como su posición final.
   const markDeleted = () => {
     if (!selected || !selectedShape) return;
-    const rest = selected.keyframes.filter((kf) => Math.abs(kf.t - t) > 0.05);
-    const next = [...rest, { t, off: true, x: selectedShape.x, y: selectedShape.y, w: selectedShape.w, h: selectedShape.h }].sort((a, b) => a.t - b.t);
+    const rest = selected.keyframes.filter((kf) => !sameInstant(kf.t, t));
+    const next = [...rest, { t, off: true, x: selectedShape.x, y: selectedShape.y, w: selectedShape.w, h: selectedShape.h, points: selectedShape.points }].sort((a, b) => a.t - b.t);
     if (!next.some((kf) => !kf.off)) { removeTrack(selected.id); return; }
     setTracks(tracks.map((track) => track.id === selected.id ? { ...track, keyframes: next } : track));
   };
@@ -258,7 +333,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     if (!track || !source) { setKeyframeMenu(undefined); return; }
     if (!keyframeMenu.time.trim() || !Number.isFinite(value)) { setKeyframeMenu({ ...keyframeMenu, error: "Escribe un tiempo válido" }); return; }
     const nextTime = Math.min(Math.max(value, 0), duration);
-    if (track.keyframes.some((item) => item !== source && Math.abs(item.t - nextTime) <= 0.05)) { setKeyframeMenu({ ...keyframeMenu, error: "Ya existe otro keyframe en ese instante" }); return; }
+    if (track.keyframes.some((item) => item !== source && sameInstant(item.t, nextTime))) { setKeyframeMenu({ ...keyframeMenu, error: "Ya existe otro keyframe en ese instante" }); return; }
     setTracks(tracks.map((item) => item.id === track.id ? { ...item, keyframes: [...item.keyframes.filter((kf) => kf !== source), { ...source, t: nextTime }].sort((a, b) => a.t - b.t) } : item));
     seek(nextTime);
     setKeyframeMenu(undefined);
@@ -322,11 +397,19 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     drawStart.current = point;
     setDraft({ x: point.x, y: point.y, w: 0, h: 0 });
   };
+  // Prepara un arrastre; si la forma está borrada en este frame, se edita su keyframe "off" sin revivirla.
+  const beginEdit = (track: Track): Shape | undefined => {
+    const live = shapeAt(track, t);
+    const deleted = live ? undefined : deletedAt(track);
+    editingOff.current = deleted?.t;
+    return live ?? deleted;
+  };
   const onStageMove = (event: React.PointerEvent) => {
     const point = norm(event.clientX, event.clientY);
+    const at = editingOff.current === undefined ? { t } : { t: editingOff.current, off: true };
     if (vertexEdit.current) {
       const { id, index, origPoints } = vertexEdit.current;
-      upsertKeyframe(id, { t, x: 0, y: 0, w: 0, h: 0, points: origPoints.map((vertex, j) => j === index ? point : vertex) });
+      upsertKeyframe(id, { ...at, x: 0, y: 0, w: 0, h: 0, points: origPoints.map((vertex, j) => j === index ? point : vertex) });
       return;
     }
     if (moving.current) {
@@ -334,11 +417,11 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
       if (orig.points) {
         const dx = Math.max(-orig.x, Math.min(1 - orig.x - orig.w, point.x - startX));
         const dy = Math.max(-orig.y, Math.min(1 - orig.y - orig.h, point.y - startY));
-        upsertKeyframe(id, { t, x: 0, y: 0, w: 0, h: 0, points: orig.points.map((vertex) => ({ x: vertex.x + dx, y: vertex.y + dy })) });
+        upsertKeyframe(id, { ...at, x: 0, y: 0, w: 0, h: 0, points: orig.points.map((vertex) => ({ x: vertex.x + dx, y: vertex.y + dy })) });
       } else {
         const x = Math.min(Math.max(orig.x + point.x - startX, 0), 1 - orig.w);
         const y = Math.min(Math.max(orig.y + point.y - startY, 0), 1 - orig.h);
-        upsertKeyframe(id, { t, x, y, w: orig.w, h: orig.h });
+        upsertKeyframe(id, { ...at, x, y, w: orig.w, h: orig.h });
       }
       return;
     }
@@ -352,7 +435,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
       else if (handle === "ne" || handle === "se" || handle === "e") right = Math.min(1, Math.max(point.x, left + MIN_BOX));
       if (handle === "nw" || handle === "ne" || handle === "n") top = Math.max(0, Math.min(point.y, bottom - MIN_BOX));
       else if (handle === "sw" || handle === "se" || handle === "s") bottom = Math.min(1, Math.max(point.y, top + MIN_BOX));
-      upsertKeyframe(id, { t, x: left, y: top, w: right - left, h: bottom - top });
+      upsertKeyframe(id, { ...at, x: left, y: top, w: right - left, h: bottom - top });
       return;
     }
     if (tool === "polygon") { if (polyDraft.length) setPolyCursor(point); return; }
@@ -377,7 +460,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
     if (tool !== "select" || busy) return;
     event.stopPropagation();
     setSelectedId(track.id);
-    const shape = shapeAt(track, t);
+    const shape = beginEdit(track);
     if (!shape) return;
     const point = norm(event.clientX, event.clientY);
     stageRef.current?.setPointerCapture(event.pointerId);
@@ -385,7 +468,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   };
   const onHandleDown = (event: React.PointerEvent, track: Track, handle: ResizeHandle) => {
     if (busy || event.button !== 0) return;
-    const shape = shapeAt(track, t);
+    const shape = beginEdit(track);
     if (!shape) return;
     event.preventDefault();
     event.stopPropagation();
@@ -395,7 +478,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
   };
   const onVertexDown = (event: React.PointerEvent, track: Track, index: number) => {
     if (busy || event.button !== 0) return;
-    const shape = shapeAt(track, t);
+    const shape = beginEdit(track);
     if (!shape?.points) return;
     event.preventDefault();
     event.stopPropagation();
@@ -410,9 +493,9 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
       setDuration(event.currentTarget.duration);
       if (event.currentTarget.videoHeight) setAspect(event.currentTarget.videoWidth / event.currentTarget.videoHeight);
     },
-    onTimeUpdate: (event: React.SyntheticEvent<HTMLVideoElement>) => setT(event.currentTarget.currentTime),
-    onSeeked: (event: React.SyntheticEvent<HTMLVideoElement>) => setT(event.currentTarget.currentTime),
-    onPlay: () => setPlaying(true),
+    onTimeUpdate: syncTime,
+    onSeeked: syncTime,
+    onPlay: () => { stepped.current = false; setPlaying(true); },
     onPause: () => setPlaying(false),
     onError: () => setError("El navegador no puede decodificar este video (prueba MP4/H.264 o WebM)"),
   };
@@ -457,25 +540,35 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
               ? <polygon key={track.id} className={className} points={pointsAttr(shape.points)} style={style} onPointerDown={(event) => onShapeDown(event, track)} />
               : <rect key={track.id} className={className} x={shape.x} y={shape.y} width={shape.w} height={shape.h} style={style} onPointerDown={(event) => onShapeDown(event, track)} />;
           })}
+          {deletedNow.map(({ track, shape }) => shape.points
+            ? <polygon key={track.id} className="deleted-annotation" points={pointsAttr(shape.points)} onPointerDown={(event) => onShapeDown(event, track)} />
+            : <rect key={track.id} className="deleted-annotation" x={shape.x} y={shape.y} width={shape.w} height={shape.h} onPointerDown={(event) => onShapeDown(event, track)} />)}
           {draft && <rect x={draft.x} y={draft.y} width={draft.w} height={draft.h} style={{ stroke: classFor(selected?.shape === "box" ? selected.classId : defaultClassId)?.color || "#a78bfa" }} />}
           {polyDraft.length > 0 && <polyline className="polygon-draft" points={pointsAttr([...polyDraft, ...(polyCursor ? [polyCursor] : [])])} style={{ stroke: classFor(selected?.shape === "polygon" ? selected.classId : defaultClassId)?.color || "#a78bfa" }} />}
         </svg>
+        {deletedNow.map(({ track, shape }) => <span key={track.id} className="selection-tag deleted-tag" style={{ left: `${shape.x * 100}%`, top: `${shape.y * 100}%` }}>Borrado</span>)}
         {selected && selectedShape && <span className="selection-tag" style={{ left: `${selectedShape.x * 100}%`, top: `${selectedShape.y * 100}%`, borderColor: classFor(selected.classId)?.color }}>{classFor(selected.classId)?.name || "Objeto"} · seleccionado</span>}
         {tool === "polygon" && polyDraft.map((point, index) => index === 0
           ? <button key={index} type="button" className="polygon-vertex first-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title={polyDraft.length >= 3 ? "Cerrar polígono" : "Primer vértice"} aria-label="Cerrar polígono" onPointerDown={(event) => { event.stopPropagation(); closePolygon(); }} />
           : <span key={index} className="polygon-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />)}
-        {tool === "select" && selected?.shape === "box" && selectedShape && HANDLES.map((handle) => {
-          const x = handle === "nw" || handle === "sw" || handle === "w" ? selectedShape.x : handle === "ne" || handle === "se" || handle === "e" ? selectedShape.x + selectedShape.w : selectedShape.x + selectedShape.w / 2;
-          const y = handle === "nw" || handle === "ne" || handle === "n" ? selectedShape.y : handle === "sw" || handle === "se" || handle === "s" ? selectedShape.y + selectedShape.h : selectedShape.y + selectedShape.h / 2;
+        {tool === "select" && selected?.shape === "box" && editableShape && HANDLES.map((handle) => {
+          const x = handle === "nw" || handle === "sw" || handle === "w" ? editableShape.x : handle === "ne" || handle === "se" || handle === "e" ? editableShape.x + editableShape.w : editableShape.x + editableShape.w / 2;
+          const y = handle === "nw" || handle === "ne" || handle === "n" ? editableShape.y : handle === "sw" || handle === "se" || handle === "s" ? editableShape.y + editableShape.h : editableShape.y + editableShape.h / 2;
           return <button key={handle} type="button" className={`resize-handle resize-${handle}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} title="Arrastra para redimensionar" aria-label="Redimensionar caja" onPointerDown={(event) => onHandleDown(event, selected, handle)} />;
         })}
-        {tool === "select" && selected?.shape === "polygon" && selectedShape?.points && selectedShape.points.map((point, index) => <button key={index} type="button" className="resize-handle polygon-edit-handle" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title="Arrastra para mover el vértice" aria-label={`Mover vértice ${index + 1}`} onPointerDown={(event) => onVertexDown(event, selected, index)} />)}
+        {tool === "select" && selected?.shape === "polygon" && editableShape?.points && editableShape.points.map((point, index) => <button key={index} type="button" className="resize-handle polygon-edit-handle" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title="Arrastra para mover el vértice" aria-label={`Mover vértice ${index + 1}`} onPointerDown={(event) => onVertexDown(event, selected, index)} />)}
       </div></div>
       {tool === "polygon" && <div className="polygon-hint">{polyDraft.length >= 3 ? "Pulsa el primer vértice para cerrar el polígono" : "Haz clic en el video para agregar vértices"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       <div className="video-timeline">
         <div className="timeline-toolbar">
-          <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)" aria-label={playing ? "Pausar" : "Reproducir"}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
+          <div className="timeline-transport">
+            <button type="button" className="icon-button" onClick={() => shiftTime(-JUMP_SECONDS)} disabled={busy} title="Retroceder 5 segundos" aria-label="Retroceder 5 segundos"><ChevronsLeft size={16} /></button>
+            <button type="button" className="icon-button" onClick={() => stepFrame(-1)} disabled={busy} title="Retroceder 1 frame" aria-label="Retroceder 1 frame"><StepBack size={16} /></button>
+            <button className="icon-button" onClick={togglePlay} disabled={busy} title="Reproducir / pausar (Espacio)" aria-label={playing ? "Pausar" : "Reproducir"}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
+            <button type="button" className="icon-button" onClick={() => stepFrame(1)} disabled={busy} title="Avanzar 1 frame" aria-label="Avanzar 1 frame"><StepForward size={16} /></button>
+            <button type="button" className="icon-button" onClick={() => shiftTime(JUMP_SECONDS)} disabled={busy} title="Avanzar 5 segundos" aria-label="Avanzar 5 segundos"><ChevronsRight size={16} /></button>
+          </div>
           <span className="sampling-count">{t.toFixed(2)}s / {duration.toFixed(2)}s</span>
           {selected && <span className={`keyframe-mode ${editingKeyframe ? "editing" : ""}`}>{editingKeyframe ? "Editando keyframe" : "Al editar se creará un keyframe"}</span>}
           {selected && currentKeyframe && <button type="button" className="icon-button" title="Gestionar keyframe" aria-label="Gestionar keyframe" disabled={busy} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openKeyframeMenu(selected, currentKeyframe, rect.left + rect.width / 2, rect.top - 8); }}><MoreVertical size={16} /></button>}
@@ -487,7 +580,7 @@ export default function VideoStep({ file, classes, projectId, allowLabeling, job
             {tracks.map((track, index) => <div className={`timeline-track ${selectedId === track.id ? "selected" : ""}`} key={track.id}>
               <button type="button" className="timeline-track-name" onClick={() => { setSelectedId(track.id); switchTool("select"); }}><i style={{ background: classFor(track.classId)?.color }} /><span>{classFor(track.classId)?.name || "Objeto"} {index + 1}</span></button>
               <div className="timeline-lane">
-                {track.keyframes.map((kf) => <button type="button" key={kf.t} className={`timeline-keyframe ${kf.off ? "off" : ""} ${Math.abs(kf.t - t) <= 0.05 && selectedId === track.id ? "active" : ""}`} style={{ left: `${kf.t / (duration || 1) * 100}%` }} title={`${kf.off ? "Fin de visibilidad" : "Editar keyframe"} · ${kf.t.toFixed(2)} s`} aria-label={`${kf.off ? "Seleccionar fin de visibilidad" : "Editar keyframe"} de ${classFor(track.classId)?.name || "objeto"} en ${kf.t.toFixed(2)} segundos`} onClick={() => selectKeyframe(track, kf)} onContextMenu={(event) => { event.preventDefault(); openKeyframeMenu(track, kf, event.clientX, event.clientY - 8); }} disabled={busy} />)}
+                {track.keyframes.map((kf) => <button type="button" key={kf.t} className={`timeline-keyframe ${kf.off ? "off" : ""} ${sameInstant(kf.t, t) && selectedId === track.id ? "active" : ""}`} style={{ left: `${kf.t / (duration || 1) * 100}%` }} title={`${kf.off ? "Fin de visibilidad" : "Editar keyframe"} · ${kf.t.toFixed(2)} s`} aria-label={`${kf.off ? "Seleccionar fin de visibilidad" : "Editar keyframe"} de ${classFor(track.classId)?.name || "objeto"} en ${kf.t.toFixed(2)} segundos`} onClick={() => selectKeyframe(track, kf)} onContextMenu={(event) => { event.preventDefault(); openKeyframeMenu(track, kf, event.clientX, event.clientY - 8); }} disabled={busy} />)}
               </div>
             </div>)}
             {!tracks.length && <p className="timeline-empty">Dibuja sobre el video para crear la primera pista.</p>}
