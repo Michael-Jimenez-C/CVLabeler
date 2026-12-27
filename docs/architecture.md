@@ -29,6 +29,7 @@ cvlabeler/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
 │       │   ├── secrets.py              # Cifrado AES-256-GCM de las API keys de modelos y de Roboflow
+│       │   ├── outbound.py             # Validación de URLs de modelos (bloqueo de red interna) y peticiones sin redirecciones
 │       │   ├── roboflow.py             # Cliente HTTP de la API REST de Roboflow (urllib)
 │       │   └── storage.py              # Objetos S3, streams y caché de exports mediante subida multipart
 │       └── presentation/
@@ -40,6 +41,7 @@ cvlabeler/
 │   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
 │   │   ├── api.ts                      # Cliente fetch y manejo común de errores
 │   │   ├── dataset.ts                  # Conversión de datasets COCO y YOLO al formato de `labels`
+│   │   ├── modelUrl.ts                 # Detección de URLs locales en el formulario de modelos
 │   │   ├── zip.ts                      # Lectura de ZIP en el navegador, sin dependencias
 │   │   ├── mask.ts                     # Pintar y borrar máscaras: rasterizado en canvas y extracción de contornos
 │   │   ├── types.ts                    # Tipos compartidos del frontend

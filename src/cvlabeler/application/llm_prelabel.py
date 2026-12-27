@@ -17,6 +17,7 @@ from PIL import Image
 
 from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure.database import ModelRecord, Project
+from cvlabeler.infrastructure.outbound import check_model_url, open_model_url
 from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret
 
 REQUEST_TIMEOUT_SECONDS = 180
@@ -210,13 +211,21 @@ class LlmPredictor:
             raise FatalPredictionError(str(error)) from error
         if not self.api_key:
             raise FatalPredictionError("El modelo LLM no tiene token configurado")
+        try:
+            check_model_url(model.url or DEFAULT_CLAUDE_BASE_URL)
+        except ValueError as error:
+            raise FatalPredictionError(str(error)) from error
         self.model = model
         self.project = project
         self.config = model.config or {}
         self.preset = self.config.get("preset", "claude")
         if self.preset == "claude":
             self.client = anthropic.Anthropic(
-                api_key=self.api_key, base_url=model.url or DEFAULT_CLAUDE_BASE_URL, max_retries=3, timeout=REQUEST_TIMEOUT_SECONDS
+                api_key=self.api_key,
+                base_url=model.url or DEFAULT_CLAUDE_BASE_URL,
+                max_retries=3,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                http_client=anthropic.DefaultHttpxClient(follow_redirects=False),
             )
 
     def predict(self, image: bytes) -> dict:
@@ -306,7 +315,7 @@ class LlmPredictor:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(outgoing, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with open_model_url(outgoing, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 payload = json.loads(response.read(20 * 1024 * 1024))
         except urllib.error.HTTPError as error:
             detail = provider_error_message(error)

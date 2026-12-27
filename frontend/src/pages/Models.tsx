@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Bot, Cpu, FileBox, FileUp, Pencil, Plus, RefreshCw, Sparkles, Tags, Trash2, Webhook, X } from "lucide-react";
 import { api } from "../api";
+import { isLocalUrl, LOCAL_URL_MESSAGE } from "../modelUrl";
 import type { LlmEffort, LlmPresetId, ModelMethod, ModelOptions, Organization, PredictionModel, PredictionRequest, PredictionRequestStatus, ProjectDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import ConfirmModal from "../components/ConfirmModal";
@@ -15,6 +16,7 @@ interface Draft {
   method: ModelMethod;
   name: string;
   url: string;
+  saved_url?: string;
   api_key: string;
   clear_api_key: boolean;
   has_api_key: boolean;
@@ -120,6 +122,7 @@ export default function Models({ projectId, navigate }: Props) {
       method: model.method,
       name: model.name,
       url: model.url,
+      saved_url: model.url,
       api_key: "",
       clear_api_key: false,
       has_api_key: model.has_api_key,
@@ -169,6 +172,7 @@ export default function Models({ projectId, navigate }: Props) {
     setFormError("");
     setNotice("");
     if (draft.method === "yolo" && !draft.id && !draft.weights_file) { setFormError("Sube los pesos .pt del modelo"); return; }
+    if (draft.method !== "yolo" && !options?.allow_local_urls && isLocalUrl(draft.url)) { setFormError(LOCAL_URL_MESSAGE); return; }
     let config: Record<string, unknown>;
     try { config = buildConfig(draft); }
     catch (reason) { setFormError((reason as Error).message); return; }
@@ -294,7 +298,7 @@ export default function Models({ projectId, navigate }: Props) {
           <label>Proveedor<select value={draft.preset} onChange={(event) => changePreset(event.target.value as LlmPresetId)}>{options.llm_presets.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select><small>Claude usa el SDK oficial de Anthropic. Gemini usa el endpoint compatible con OpenAI de Google y su formato de cajas nativo. «Compatible con OpenAI» sirve para OpenAI, vLLM, Ollama, LM Studio y similares. Las API de cada proveedor se facturan aparte de sus suscripciones de chat.</small></label>
           <label>URL base<input type="url" value={draft.url} maxLength={255} required onChange={(event) => setDraft({ ...draft, url: event.target.value })} /></label>
           <label>Modelo<input value={draft.model} maxLength={100} required placeholder={preset(draft.preset)?.model || "Nombre del modelo de visión"} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
-          <ApiKeyField draft={draft} setDraft={setDraft} label="Token / API key" placeholder="Obligatorio" required={!draft.has_api_key} />
+          <ApiKeyField draft={draft} setDraft={setDraft} label="Token / API key" placeholder="Obligatorio" required={!draft.has_api_key || keyInvalidated(draft)} />
           {draft.preset === "claude" && <label>Esfuerzo<select value={draft.effort} onChange={(event) => setDraft({ ...draft, effort: event.target.value as LlmEffort })}>{(Object.keys(EFFORT_LABELS) as LlmEffort[]).map((item) => <option key={item} value={item}>{EFFORT_LABELS[item]}</option>)}</select><small>Más esfuerzo mejora la precisión con más tiempo y coste. Usa «Predeterminado» con modelos que no admiten este ajuste.</small></label>}
           <label>Instrucciones adicionales (opcional)<textarea rows={3} maxLength={2000} value={draft.instructions} placeholder={project?.project_type_id === 4 ? "Ej.: describe en una frase en español" : "Ej.: incluye objetos parcialmente ocultos"} onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /><small>Se añaden al prompt de la estrategia del proyecto ({project?.project_type_id === 4 ? "captions" : "cajas en píxeles normalizadas por CVLabeler"}); el formato de respuesta lo fija CVLabeler.</small></label>
         </>}
@@ -329,6 +333,10 @@ export default function Models({ projectId, navigate }: Props) {
   </ProjectLayout>;
 }
 
+// El backend descarta la API key guardada si cambia la URL y no se envía una nueva.
+const keyInvalidated = (draft: Draft) => draft.has_api_key && draft.url.trim() !== draft.saved_url;
+
 function ApiKeyField({ draft, setDraft, label, placeholder, required = false }: { draft: Draft; setDraft: (draft: Draft) => void; label: string; placeholder: string; required?: boolean }) {
-  return <label>{label}<input type="password" value={draft.api_key} maxLength={255} autoComplete="off" required={required} disabled={draft.clear_api_key} placeholder={draft.has_api_key ? "Sin cambios" : placeholder} onChange={(event) => setDraft({ ...draft, api_key: event.target.value })} />{draft.has_api_key && draft.method === "api" && <small><input type="checkbox" checked={draft.clear_api_key} onChange={(event) => setDraft({ ...draft, clear_api_key: event.target.checked })} /> Quitar la API key guardada</small>}</label>;
+  const invalidated = keyInvalidated(draft);
+  return <label>{label}<input type="password" value={draft.api_key} maxLength={255} autoComplete="off" required={required} disabled={draft.clear_api_key} placeholder={invalidated ? "Vuelve a escribir la API key" : draft.has_api_key ? "Sin cambios" : placeholder} onChange={(event) => setDraft({ ...draft, api_key: event.target.value })} />{draft.has_api_key && draft.method === "api" && <small><input type="checkbox" checked={draft.clear_api_key} onChange={(event) => setDraft({ ...draft, clear_api_key: event.target.checked })} /> Quitar la API key guardada</small>}{invalidated && <small role="status">Cambiaste la URL: la API key guardada no se reutiliza. {draft.method === "llm" ? "Escríbela de nuevo para guardar." : "Escríbela de nuevo; si guardas sin ella, se borrará."}</small>}</label>;
 }

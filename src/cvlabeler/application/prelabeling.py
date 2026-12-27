@@ -11,9 +11,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application.service import CLASS_COLORS, transfer_class, validated_task_data
-from cvlabeler.config import YOLO_DEVICE
+from cvlabeler.config import MODEL_ALLOW_LOCAL_URLS, YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, JobStatus, ProjectType
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
+from cvlabeler.infrastructure.outbound import check_model_url, open_model_url
 from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secret, encrypt_secret
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
@@ -65,12 +66,13 @@ def model_options() -> dict:
         "project_types": {method: sorted(int(item) for item in types) for method, types in MODEL_METHOD_PROJECT_TYPES.items() if method in available_methods()},
         "llm_presets": [{"id": key, **value} for key, value in LLM_PRESETS.items()],
         "yolo_device": YOLO_DEVICE,
+        "allow_local_urls": MODEL_ALLOW_LOCAL_URLS,
         "max_weights_mb": MAX_WEIGHTS_BYTES // (1024 * 1024),
     }
 
 
 def apply_model_input(model: ModelRecord, data: ModelInput, project: Project) -> None:
-    """Valida la configuración según el método y la copia al modelo. Conserva secretos y pesos si no cambian."""
+    """Valida la configuración según el método y la copia al modelo. Conserva los pesos y, si la URL no cambia, la API key."""
     if data.method not in available_methods():
         raise ValueError("Ese método de preetiquetado no está habilitado en este servidor")
     if model.id is not None and model.method != data.method:
@@ -103,8 +105,14 @@ def apply_model_input(model: ModelRecord, data: ModelInput, project: Project) ->
         class_ids = {item["id"] for item in project.project_metadata.get("classes", [])}
         if any(class_id not in class_ids for class_id in config["class_map"].values()):
             raise ValueError("El mapeo de clases apunta a una clase que no existe en el proyecto")
+    if url:
+        check_model_url(url)
     if data.api_key is not None:
         model.api_key = encrypt_secret(data.api_key.strip()) if data.api_key.strip() else None
+    elif url != model.url:
+        if data.method == "llm" and model.api_key:
+            raise ValueError("Al cambiar la URL debes volver a introducir el token o API key del proveedor")
+        model.api_key = None  # la key guardada es del host anterior: nunca se envía a otra URL
     if data.method == "llm" and not model.api_key:
         raise ValueError("El método LLM necesita el token o API key del proveedor")
     model.name = data.name
@@ -270,9 +278,13 @@ def call_model(model: ModelRecord, payload: dict) -> dict:
         raise ModelCallError(str(error)) from error
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        check_model_url(model.url)  # también aquí: el DNS o la configuración pueden haber cambiado desde que se guardó
+    except ValueError as error:
+        raise ModelCallError(str(error)) from error
     outgoing = urllib.request.Request(model.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(outgoing, timeout=MODEL_TIMEOUT_SECONDS) as response:
+        with open_model_url(outgoing, timeout=MODEL_TIMEOUT_SECONDS) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         raise ModelCallError(f"El modelo respondió HTTP {error.code}") from error
