@@ -127,7 +127,11 @@ Reduce el riesgo, no lo elimina: un fallo de PyTorch o Ultralytics, o un modelo 
 
 ## 2026-12-27 — Preguntas y respuestas: el texto de la pregunta se guarda en cada imagen
 
-Las preguntas base del proyecto (`project_metadata.questions`) son una plantilla del editor, no una entidad con id a la que apunten las respuestas. Cada par guarda su pregunta completa, lo que permite mezclar preguntas comunes y propias de cada imagen, y que las versiones y exports se entiendan solos. A cambio, corregir una pregunta base no cambia las imágenes ya respondidas. Cuándo revisarla: si hacen falta estadísticas por pregunta, respuestas de opción cerrada o renombrar preguntas en lo ya etiquetado.
+Las preguntas base del proyecto (`project_metadata.questions`) son una plantilla del editor, no una entidad con id a la que apunten las respuestas. Cada par guarda su pregunta completa, lo que permite mezclar preguntas comunes y propias de cada imagen, y que las versiones y exports se entiendan solos. A cambio, corregir una pregunta base no cambia las imágenes ya respondidas. Cuándo revisarla: si hacen falta estadísticas por pregunta o renombrar preguntas u opciones en lo ya etiquetado.
+
+## 2026-12-27 — Preguntas cerradas: las opciones viven en el proyecto y la respuesta guarda su texto
+
+Las preguntas de una o varias opciones existen para normalizar respuestas, así que el servidor rechaza lo que no esté en la lista en lugar de confiar en el editor, y unifica mayúsculas. La respuesta guarda el texto de la opción y no un id, por el mismo motivo que la pregunta: versiones y exports se entienden solos. A cambio, renombrar una opción no cambia lo ya respondido, que se sigue admitiendo solo donde estaba. Solo las preguntas base pueden ser cerradas; una pregunta propia de una imagen no se repite, así que no hay nada que normalizar. Cuándo revisarla: si hace falta renombrar opciones en lo etiquetado, o preguntas que dependan de la respuesta a otra.
 
 ## 2026-12-27 — Video como tipo de recurso, no como tipo de proyecto
 

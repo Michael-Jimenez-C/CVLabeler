@@ -64,7 +64,7 @@ cvlabeler/
 │   │       ├── Projects.tsx            # Lista, búsqueda, creación y borrado de proyectos
 │   │       ├── ProjectBoard.tsx        # Board de jobs, estados, carga y asignación
 │   │       ├── Dataset.tsx             # Imágenes de todo el proyecto, filtros y acciones en lote
-│   │       ├── Questions.tsx           # Preguntas base de los proyectos de preguntas y respuestas
+│   │       ├── Questions.tsx           # Preguntas base y sus tipos de respuesta
 │   │       ├── Health.tsx              # Balance de clases, mapa de calor, tamaños y anotaciones sospechosas
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames, etiquetar con keyframes o subirlo completo

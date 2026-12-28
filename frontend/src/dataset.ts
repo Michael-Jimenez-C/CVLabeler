@@ -19,7 +19,7 @@ export interface DatasetImage {
   split?: Split;
   annotations: (Shape & { class_name: string })[];
   caption?: string;
-  qa?: { question: string; answer: string }[];
+  qa?: { question: string; answer: string | string[] }[];
   done?: boolean;
 }
 export interface Dataset {
@@ -44,6 +44,7 @@ const MAX_KEYPOINTS = 50;
 const MAX_CAPTION = 2000;
 const MAX_QUESTION = 500;
 const MAX_QA_PAIRS = 100;
+const MAX_OPTIONS = 50;
 
 const IMAGE_RE = /\.(jpe?g|png|webp)$/i;
 const ANNOTATION_RE = /\.(json|txt|ya?ml|names)$/i;
@@ -317,7 +318,7 @@ async function parseCoco(documents: CocoDocument[], images: Map<DatasetFile, Dat
         continue;
       }
       if (converter.type === VISUAL_QA) {
-        const pairs = items.map((item) => ({ question: clean(item.question, MAX_QUESTION), answer: clean(item.answer, MAX_CAPTION) }));
+        const pairs = items.map((item) => ({ question: clean(item.question, MAX_QUESTION), answer: Array.isArray(item.answer) ? item.answer.map((value) => clean(value, MAX_CAPTION)).filter(Boolean).slice(0, MAX_OPTIONS) : clean(item.answer, MAX_CAPTION) }));
         const valid = pairs.filter((pair) => pair.question);
         converter.dropped += pairs.length - valid.length;
         const previous = image.qa || [];

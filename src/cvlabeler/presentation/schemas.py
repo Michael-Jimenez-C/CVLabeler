@@ -88,7 +88,31 @@ class AccountDeleteInput(BaseModel):
 
 
 MAX_QA_PAIRS = 100
+MAX_QUESTION_OPTIONS = 50
 QuestionText = Annotated[StorableText, AfterValidator(str.strip), Field(max_length=500)]
+OptionText = Annotated[StorableText, AfterValidator(str.strip), Field(max_length=200)]
+
+
+class QuestionInput(BaseModel):
+    text: QuestionText
+    type: Literal["text", "single", "multiple"] = "text"
+    options: list[OptionText] = Field(default_factory=list, max_length=MAX_QUESTION_OPTIONS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def plain_text(cls, value):
+        """Un texto suelto equivale a una pregunta de respuesta libre."""
+        return {"text": value} if isinstance(value, str) else value
+
+
+def clean_answer(value: str | list[str]) -> str | list[str]:
+    """Sin espacios sobrantes; una lista sin nada marcado equivale a no responder."""
+    if isinstance(value, str):
+        return value.strip()
+    return list(dict.fromkeys(item.strip() for item in value if item.strip())) or ""
+
+
+AnswerText = Annotated[StorableText, Field(max_length=2000)]
 
 
 HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -99,11 +123,11 @@ class ProjectInput(BaseModel):
     project_type: ProjectType = ProjectType.BOUNDING_BOXES
     classes: list[str] = Field(default_factory=list)
     keypoints: list[str] | None = Field(default=None, max_length=50)
-    questions: list[QuestionText] = Field(default_factory=list, max_length=MAX_QA_PAIRS)
+    questions: list[QuestionInput] = Field(default_factory=list, max_length=MAX_QA_PAIRS)
 
 
 class QuestionsUpdateInput(BaseModel):
-    questions: list[QuestionText] = Field(max_length=MAX_QA_PAIRS)
+    questions: list[QuestionInput] = Field(max_length=MAX_QA_PAIRS)
 
 
 class ClassInput(BaseModel):
@@ -448,7 +472,8 @@ class AnnotationInput(AnnotationShapeInput):
 class QaPairInput(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()), max_length=100)
     question: QuestionText = ""
-    answer: StorableText = Field(default="", max_length=2000)
+    # Lista en las preguntas de varias opciones; texto en las demás.
+    answer: Annotated[AnswerText | Annotated[list[AnswerText], Field(max_length=MAX_QUESTION_OPTIONS)], AfterValidator(clean_answer)] = ""
 
 
 class AnnotationsInput(BaseModel):

@@ -54,11 +54,13 @@ from cvlabeler.infrastructure.database import (
 )
 from cvlabeler.presentation.schemas import (
     MAX_QA_PAIRS,
+    MAX_QUESTION_OPTIONS,
     AnnotationsInput,
     AugmentationPreviewInput,
     ClassesUpdateInput,
     LabelCopyInput,
     ProjectInput,
+    QuestionInput,
     QuestionsUpdateInput,
     RegisterInput,
     SplitProportionsInput,
@@ -446,15 +448,69 @@ def normalize_keypoint_colors(values: list[str | None] | None, keypoint_count: i
     return colors
 
 
-def normalize_questions(values: list[str]) -> list[str]:
-    if any(not value for value in values):
+def project_questions(project: Project) -> list[dict]:
+    """Preguntas base; las guardadas como texto, anteriores a los tipos de respuesta, son de respuesta libre."""
+    return [{"text": item, "type": "text", "options": []} if isinstance(item, str) else item for item in project.project_metadata.get("questions", [])]
+
+
+def normalize_questions(values: list[QuestionInput]) -> list[dict]:
+    if any(not value.text for value in values):
         raise ValueError("Las preguntas no pueden estar vacías")
-    if len({value.lower() for value in values}) != len(values):
+    if len({value.text.lower() for value in values}) != len(values):
         raise ValueError("Las preguntas del proyecto no pueden repetirse")
-    return values
+    for value in values:
+        if value.type == "text":
+            if value.options:
+                raise ValueError(f"La pregunta «{value.text}» es de respuesta libre y no admite opciones")
+            continue
+        if len(value.options) < 2 or any(not option for option in value.options):
+            raise ValueError(f"La pregunta «{value.text}» necesita al menos dos opciones, sin vacías")
+        if len({option.lower() for option in value.options}) != len(value.options):
+            raise ValueError(f"La pregunta «{value.text}» tiene opciones repetidas")
+    return [value.model_dump() for value in values]
 
 
-def update_project_questions(db: Session, project: Project, data: QuestionsUpdateInput) -> list[str]:
+def merge_questions(projects: list[Project]) -> list[dict]:
+    """Une las preguntas base sin repetirlas; las de opciones suman las de todos los proyectos."""
+    questions: dict[str, dict] = {}
+    for question in (item for project in projects for item in project_questions(project)):
+        match = questions.setdefault(question["text"].lower(), question)
+        if match["type"] != question["type"]:
+            raise ValueError(f"La pregunta «{match['text']}» tiene distinto tipo de respuesta en los proyectos")
+        options = {option.lower(): option for option in [*question["options"], *match["options"]]}
+        order = dict.fromkeys(option.lower() for option in [*match["options"], *question["options"]])
+        if len(order) > MAX_QUESTION_OPTIONS:
+            raise ValueError(f"La pregunta «{match['text']}» suma más de {MAX_QUESTION_OPTIONS} opciones")
+        questions[question["text"].lower()] = {**match, "options": [options[key] for key in order]}
+    if len(questions) > MAX_QA_PAIRS:
+        raise ValueError(f"Los proyectos suman más de {MAX_QA_PAIRS} preguntas base distintas")
+    return list(questions.values())
+
+
+def normalize_answer(question: dict | None, answer: str | list[str], saved: str | list[str]) -> str | list[str]:
+    """Ajusta la respuesta a las opciones de su pregunta base, con la escritura y el orden definidos en el proyecto.
+
+    Lo ya guardado en la imagen se admite aunque la pregunta base haya cambiado después.
+    """
+    if question is None or not answer or answer == saved:
+        return answer
+    if question["type"] == "text":
+        if isinstance(answer, list):
+            raise ValueError(f"La respuesta a «{question['text']}» debe ser un texto")
+        return answer
+    if question["type"] == "single" and isinstance(answer, list):
+        raise ValueError(f"La pregunta «{question['text']}» admite una sola opción")
+    kept = saved if isinstance(saved, list) else [saved] if saved else []
+    options = {option.lower(): option for option in [*kept, *question["options"]]}
+    chosen = {value.lower() for value in ([answer] if isinstance(answer, str) else answer)}
+    if not chosen <= options.keys():
+        raise ValueError(f"La respuesta a «{question['text']}» no es una de sus opciones: {', '.join(question['options'])}")
+    order = dict.fromkeys(option.lower() for option in [*question["options"], *kept])
+    values = [options[key] for key in order if key in chosen]
+    return values if question["type"] == "multiple" else values[0]
+
+
+def update_project_questions(db: Session, project: Project, data: QuestionsUpdateInput) -> list[dict]:
     """Cambia las preguntas base; las respuestas guardadas en las imágenes conservan su propio texto."""
     if ProjectType(project.project_type) != ProjectType.VISUAL_QA:
         raise ValueError("Este tipo de proyecto no usa preguntas")
@@ -722,12 +778,7 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
         db.execute(update(PredictionRequest).where(PredictionRequest.project_id == source.id).values(project_id=target.id))
     target.project_metadata = {**target.project_metadata, "classes": classes}
     if project_type == ProjectType.VISUAL_QA:
-        questions: dict[str, str] = {}
-        for question in (item for project in [target, *sources] for item in project.project_metadata.get("questions", [])):
-            questions.setdefault(question.lower(), question)
-        if len(questions) > MAX_QA_PAIRS:
-            raise ValueError(f"Los proyectos suman más de {MAX_QA_PAIRS} preguntas base distintas")
-        target.project_metadata = {**target.project_metadata, "questions": list(questions.values())}
+        target.project_metadata = {**target.project_metadata, "questions": merge_questions([target, *sources])}
     db.flush()
     for source in sources:
         db.expire(source, ["jobs"])
@@ -1017,12 +1068,13 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
 
 
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
-    task.data = validated_task_data(task.job.project, data)
+    task.data = validated_task_data(task.job.project, data, task.data)
     task.done = data.done
     db.commit()
 
 
-def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
+def validated_task_data(project: Project, data: AnnotationsInput, previous: dict | None = None) -> dict:
+    """Valida las anotaciones según el tipo de proyecto; `previous` es lo que ya tenía guardado la imagen."""
     project_type = ProjectType(project.project_type)
     classes = {item["id"]: item for item in project.project_metadata.get("classes", [])}
     if any(annotation.class_id not in classes for annotation in data.annotations):
@@ -1055,7 +1107,16 @@ def validated_task_data(project: Project, data: AnnotationsInput) -> dict:
             raise ValueError("Escribe una descripción antes de guardar")
     elif data.caption is not None:
         raise ValueError("Este tipo de proyecto no admite captions")
-    pairs = [{"id": pair.id, "question": pair.question, "answer": pair.answer.strip()} for pair in data.qa or []]
+    questions = {question["text"].lower(): question for question in project_questions(project)}
+    saved = {pair["question"].lower(): pair["answer"] for pair in (previous or {}).get("qa", [])}
+    pairs = [
+        {
+            "id": pair.id,
+            "question": pair.question,
+            "answer": normalize_answer(questions.get(pair.question.lower()), pair.answer, saved.get(pair.question.lower(), "")),
+        }
+        for pair in data.qa or []
+    ]
     if project_type == ProjectType.VISUAL_QA:
         if data.done and (not pairs or any(not pair["question"] or not pair["answer"] for pair in pairs)):
             raise ValueError("Completa todas las preguntas y respuestas antes de terminar la imagen")
@@ -1090,7 +1151,7 @@ def project_dict(db: Session, project: Project, *, include_class_counts: bool = 
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "project_type_id": project.project_type,
         "classes": project.project_metadata.get("classes", []),
-        "questions": project.project_metadata.get("questions", []),
+        "questions": project_questions(project),
         "class_counts": class_counts,
         "image_count": image_count,
         "annotated_count": annotated_count,

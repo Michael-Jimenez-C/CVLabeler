@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application.service import CLASS_COLORS, has_labels, transfer_class, validated_task_data
+from cvlabeler.application.service import CLASS_COLORS, has_labels, project_questions, transfer_class, validated_task_data
 from cvlabeler.config import MODEL_ALLOW_LOCAL_URLS, YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, RESOURCE_TYPE_NAMES, JobStatus, ProjectType, ResourceType
 from cvlabeler.infrastructure.database import LabelingJob, ModelRecord, Prediction, PredictionRequest, Project, Task, User
@@ -255,7 +255,7 @@ def project_summary(project: Project) -> dict:
         "project_type": PROJECT_TYPE_NAMES[ProjectType(project.project_type)],
         "project_type_id": project.project_type,
         "classes": [{key: item[key] for key in ("id", "name", "keypoints", "skeleton") if key in item} for item in project.project_metadata.get("classes", [])],
-        "questions": project.project_metadata.get("questions", []),
+        "questions": project_questions(project),
     }
 
 

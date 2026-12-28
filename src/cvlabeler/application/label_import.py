@@ -45,7 +45,7 @@ def image_done(image: LabelImageInput) -> bool:
     if image.done is not None:
         return image.done
     # Las preguntas sin responder se importan como pendientes.
-    answered = bool(image.qa) and all(pair.question and pair.answer.strip() for pair in image.qa)
+    answered = bool(image.qa) and all(pair.question and pair.answer for pair in image.qa)
     return bool(image.annotations or (image.caption or "").strip() or answered)
 
 
@@ -62,7 +62,7 @@ def plan_labels(project: Project, data: LabelsInput) -> tuple[list[dict], list[d
     for name in dict.fromkeys(names):
         if name.lower() not in class_ids:
             class_ids[name.lower()] = transfer_class(classes, new_class(name, definitions.get(name.lower()), len(classes), project_type), project_type)
-    target = Project(project_type=project.project_type, project_metadata={"classes": classes})
+    target = Project(project_type=project.project_type, project_metadata={**project.project_metadata, "classes": classes})
     tasks_data = []
     for image in data.images:
         annotations = [

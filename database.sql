@@ -203,7 +203,7 @@ COMMENT ON TABLE resource_types IS '1 = image, 2 = video. Valores definidos en c
 COMMENT ON COLUMN resources.hash IS 'SHA-256 del archivo guardado, para reutilizar imágenes idénticas dentro del workspace: NULL si el worker aún no lo calculó y vacío si el archivo no existe.';
 COMMENT ON COLUMN resources.tags IS 'Tags libres de la imagen (p. ej. cliente:acme), en minúsculas y sin repetir; comunes a todos los proyectos que la usan.';
 COMMENT ON COLUMN resources.width IS 'Ancho y alto en píxeles: NULL si el worker aún no midió la imagen y 0 si no se puede leer.';
-COMMENT ON COLUMN projects.metadata IS 'Contiene las clases, las preguntas base (questions) y la configuración del tipo de etiquetado.';
+COMMENT ON COLUMN projects.metadata IS 'Contiene las clases, las preguntas base (questions: text, type text|single|multiple y options) y la configuración del tipo de etiquetado.';
 COMMENT ON COLUMN tasks.data IS 'Contiene annotations con class_id; cajas x/y/width/height, polígonos points, máscaras rings (contornos con relleno par-impar), keypoints dentro de su caja y clasificación sin coordenadas; captioning usa caption y preguntas y respuestas usa qa (id, question, answer). Coordenadas normalizadas. Las predicciones sin editar llevan source=model, model_id y confidence opcional.';
 COMMENT ON COLUMN tasks.split IS 'Split opcional de la imagen: train, valid o test; se asigna al mover el job a review o dataset.';
 COMMENT ON TABLE dataset_versions IS 'Snapshot inmutable de un dataset: congela anotaciones y splits; en versiones nuevas key apunta al raw/annotations.json canónico en S3, junto a copias de las imágenes.';

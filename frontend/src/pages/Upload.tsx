@@ -146,7 +146,7 @@ function DatasetSummary({ dataset, project, keepContours, disabled, onKeepContou
   const captioning = project.project_type_id === 4;
   const classless = isClassless(project.project_type_id);
   const labels = images.reduce((sum, image) => sum + (captioning ? Number(Boolean(image.caption)) : image.annotations.length + (image.qa?.length || 0)), 0);
-  const pending = images.filter((image) => !image.done && !image.annotations.length && !image.caption && !image.qa?.some((pair) => pair.answer)).length;
+  const pending = images.filter((image) => !image.done && !image.annotations.length && !image.caption && !image.qa?.some((pair) => pair.answer.length)).length;
   const splits = (["train", "valid", "test"] as const).map((split) => ({ split, count: images.filter((image) => image.split === split).length })).filter((item) => item.count);
   const known = new Set(project.classes.map((item) => item.name.trim().toLowerCase()));
   const added = classes.filter((item) => !known.has(item.name.toLowerCase()));

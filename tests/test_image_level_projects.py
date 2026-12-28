@@ -3,10 +3,10 @@ import unittest
 from cvlabeler.application.exporters import coco_files
 from cvlabeler.application.label_import import image_done
 from cvlabeler.application.preprocessing import map_classes, validate_image_steps
-from cvlabeler.application.service import combine_task_work, validated_task_data
+from cvlabeler.application.service import combine_task_work, merge_questions, normalize_questions, project_questions, validated_task_data
 from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure.database import Project, Task
-from cvlabeler.presentation.schemas import AnnotationsInput, LabelImageInput
+from cvlabeler.presentation.schemas import AnnotationsInput, LabelImageInput, QuestionInput
 
 CLASSES = [{"id": 0, "name": "perro", "color": "#ffffff"}, {"id": 1, "name": "gato", "color": "#000000"}]
 
@@ -59,6 +59,58 @@ class VisualQaTest(unittest.TestCase):
         for pairs in ([], [pair("¿Color?", " ")], [pair("", "rojo")]):
             with self.assertRaises(ValueError):
                 self.save(*pairs)
+
+    def test_closed_answers_use_the_project_options(self):
+        target = project(ProjectType.VISUAL_QA)
+        target.project_metadata["questions"] = normalize_questions(
+            [
+                QuestionInput(text="¿Qué ves?"),
+                QuestionInput(text="¿Nítida?", type="single", options=["Sí", "No"]),
+                QuestionInput(text="¿Qué hay?", type="multiple", options=["Árbol", "Banco", "Perro"]),
+            ]
+        )
+
+        def save(question, answer, previous=None):
+            data = AnnotationsInput(annotations=[], qa=[pair(question, answer)], done=False)
+            return validated_task_data(target, data, previous)["qa"][0]["answer"]
+
+        self.assertEqual(save("¿Qué ves?", "Un parque"), "Un parque")
+        self.assertEqual(save("¿nítida?", " sí "), "Sí")
+        self.assertEqual(save("¿Qué hay?", ["perro", "Árbol", "perro"]), ["Árbol", "Perro"])
+        self.assertEqual(save("¿Qué hay?", "banco"), ["Banco"])
+        self.assertEqual(save("¿Qué hay?", []), "")
+        for question, answer in (("¿Nítida?", "Quizá"), ("¿Nítida?", ["Sí"]), ("¿Qué hay?", ["Gato"]), ("¿Qué ves?", ["a", "b"])):
+            with self.assertRaises(ValueError):
+                save(question, answer)
+        # Una opción retirada solo vale donde ya estaba guardada.
+        self.assertEqual(save("¿Nítida?", "Quizá", {"qa": [pair("¿Nítida?", "Quizá")]}), "Quizá")
+        self.assertEqual(save("¿Qué hay?", ["Gato", "Perro"], {"qa": [pair("¿Qué hay?", ["Gato"])]}), ["Perro", "Gato"])
+
+    def test_closed_questions_need_distinct_options(self):
+        for data in (
+            {"type": "single", "options": ["Sí"]},
+            {"type": "multiple", "options": ["Sí", "sí"]},
+            {"type": "single", "options": ["Sí", " "]},
+            {"options": ["Sí", "No"]},
+        ):
+            with self.assertRaises(ValueError):
+                normalize_questions([QuestionInput(text="A", **data)])
+
+    def test_plain_questions_are_free_text(self):
+        plain = {"text": "A", "type": "text", "options": []}
+        self.assertEqual(QuestionInput.model_validate("A").model_dump(), plain)
+        self.assertEqual(project_questions(Project(project_metadata={"questions": ["A"]})), [plain])
+
+    def test_merging_projects_joins_the_options(self):
+        def target(text, kind, *options):
+            return Project(project_metadata={"questions": [{"text": text, "type": kind, "options": list(options)}]})
+
+        self.assertEqual(
+            merge_questions([target("A", "single", "Sí", "No"), target("a", "single", "no", "Quizá")]),
+            [{"text": "A", "type": "single", "options": ["Sí", "No", "Quizá"]}],
+        )
+        with self.assertRaises(ValueError):
+            merge_questions([target("A", "single", "Sí", "No"), target("A", "text")])
 
     def test_other_projects_reject_questions(self):
         with self.assertRaises(ValueError):

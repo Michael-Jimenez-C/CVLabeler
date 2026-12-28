@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { ArrowLeft, Ban, Bot, Brush, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Eraser, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Tag, Trash2, Undo2, X } from "lucide-react";
 import { api } from "../api";
-import type { Annotation, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, MaskAnnotation, Point, PolygonAnnotation, QaPair, TaskData, TaskDetail } from "../types";
-import { isImageLevel, keypointColor, skeletonFor } from "../types";
+import type { Annotation, Answer, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, MaskAnnotation, Point, PolygonAnnotation, ProjectQuestion, QaPair, TaskData, TaskDetail } from "../types";
+import { answerText, answerValues, isImageLevel, keypointColor, skeletonFor } from "../types";
 import { combine, gridFor, ringsBounds, ringsContain, ringsPath, ringsRegion, strokeRegion } from "../mask";
 import type { Bounds } from "../mask";
 import { usePrelabelModels } from "../components/PrelabelModels";
@@ -76,15 +76,34 @@ const annotationSignature = (annotation: Annotation) => JSON.stringify([
 ]);
 const isTyping = (event: KeyboardEvent) => event.target instanceof HTMLElement && !!event.target.closest("input, textarea, select, [contenteditable]");
 const sameQuestion = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const isAnswered = (pair: QaPair) => !!pair.question.trim() && !!pair.answer.trim();
+const hasAnswer = (pair: QaPair) => answerValues(pair.answer).length > 0;
+const isAnswered = (pair: QaPair) => !!pair.question.trim() && hasAnswer(pair);
 /** Coloca primero las preguntas base del proyecto, respondidas o no, y después las propias de la imagen. */
-const withBaseQuestions = (qa: QaPair[], questions: string[]): QaPair[] => {
-  const base = questions.map((question) => qa.find((pair) => sameQuestion(pair.question, question)) || { id: crypto.randomUUID(), question, answer: "" });
+const withBaseQuestions = (qa: QaPair[], questions: ProjectQuestion[]): QaPair[] => {
+  const base = questions.map(({ text }) => qa.find((pair) => sameQuestion(pair.question, text)) || { id: crypto.randomUUID(), question: text, answer: "" });
   return [...base, ...qa.filter((pair) => !base.includes(pair))];
 };
 /** Lo que se guarda: sin filas vacías ni preguntas base sin responder, que se vuelven a mostrar al abrir la imagen. */
-const storedQa = (qa: QaPair[], questions: string[]) => qa.filter((pair) => pair.answer.trim() || (pair.question.trim() && !questions.some((question) => sameQuestion(question, pair.question))));
+const storedQa = (qa: QaPair[], questions: ProjectQuestion[]) => qa.filter((pair) => hasAnswer(pair) || (pair.question.trim() && !questions.some(({ text }) => sameQuestion(text, pair.question))));
 const countLabel = (count: number) => `${count} ${count === 1 ? "anotación" : "anotaciones"}`;
+
+/** Opciones de una pregunta cerrada. Son botones y no `<input>` para que las flechas sigan cambiando de imagen tras elegir. */
+function ChoiceAnswer({ question, answer, onChange }: { question: ProjectQuestion; answer: Answer; onChange: (answer: Answer) => void }) {
+  const multiple = question.type === "multiple";
+  const values = answerValues(answer);
+  // Una respuesta guardada antes de cambiar las opciones se muestra hasta que se desmarque.
+  const retired = values.filter((value) => !question.options.includes(value));
+  const choose = (option: string) => {
+    const selected = values.includes(option);
+    if (!multiple) return onChange(selected ? "" : option);
+    const next = selected ? values.filter((value) => value !== option) : [...values, option];
+    onChange(next.length ? next : "");
+  };
+  return <div className="qa-options" role={multiple ? "group" : "radiogroup"} aria-label={question.text}>{[...question.options, ...retired].map((option) => {
+    const selected = values.includes(option);
+    return <button type="button" key={option} className={selected ? "selected" : ""} role={multiple ? "checkbox" : "radio"} aria-checked={selected} title={retired.includes(option) ? "Ya no es una opción de la pregunta" : undefined} onClick={() => choose(option)}><i className={multiple ? "" : "round"}>{selected && (multiple ? <Check size={11} /> : <b />)}</i><span>{option}</span>{retired.includes(option) && <small>Retirada</small>}</button>;
+  })}</div>;
+}
 
 export default function Annotator({ taskId, navigate }: Props) {
   const [task, setTask] = useState<TaskDetail>();
@@ -145,7 +164,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const isComplete = (annotation: Annotation) => annotation.type !== "keypoints" || annotation.keypoints.length === (task?.classes.find((item) => item.id === annotation.class_id)?.keypoints?.length || 0);
   const incompleteKeypoints = keypointMode && !annotations.every(isComplete);
   // Las filas vacías no cuentan; las demás deben tener pregunta y respuesta.
-  const qaRows = qa.filter((pair) => pair.question.trim() || pair.answer.trim());
+  const qaRows = qa.filter((pair) => pair.question.trim() || hasAnswer(pair));
   const hasContent = projectType === 4 ? !!caption.trim() : qaMode ? qaRows.length > 0 && qaRows.every(isAnswered) : annotations.length > 0;
   const unconfirmed = mark === "pending" && hasContent;
 
@@ -911,22 +930,24 @@ export default function Annotator({ taskId, navigate }: Props) {
   </>;
   const overlays = <>
     {notice && <div className="annotator-notice" role="status">{notice}</div>}
-    {prelabelOpen && task && <TaskPrelabelModal key={task.id} taskId={task.id} models={models} selected={prelabelModel} onSelect={setPrelabelModel} hasContent={hasContent || polygonDraft.length > 0 || (qaMode && qa.some((pair) => pair.answer.trim()))} onResult={applyPrelabel} onClose={() => setPrelabelOpen(false)} />}
+    {prelabelOpen && task && <TaskPrelabelModal key={task.id} taskId={task.id} models={models} selected={prelabelModel} onSelect={setPrelabelModel} hasContent={hasContent || polygonDraft.length > 0 || (qaMode && qa.some(hasAnswer))} onResult={applyPrelabel} onClose={() => setPrelabelOpen(false)} />}
   </>;
 
   if (metadataMode) return <div className={`annotator metadata-mode${reviewMode ? " review-mode" : ""}`}>
     {header}{tagsModal}
-    <main className={`metadata-stage ${isVideo ? "video-stage" : ""}`}>{task && isVideo ? <VideoPlayer key={task.id} url={task.image_url} name={task.name} onError={() => setError("El navegador no pudo reproducir el video")} /> : <div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>}{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : qaMode ? <dl>{qa.map((pair) => <div key={pair.id}><dt>{pair.question}</dt><dd>{pair.answer || "Sin respuesta"}</dd></div>)}</dl> : <strong>{classNames || (multiLabel ? "Ninguna clase" : "Sin clase")}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
+    <main className={`metadata-stage ${isVideo ? "video-stage" : ""}`}>{task && isVideo ? <VideoPlayer key={task.id} url={task.image_url} name={task.name} onError={() => setError("El navegador no pudo reproducir el video")} /> : <div className="metadata-image">{task && <img src={task.image_url} alt={task.name} onError={() => setError("No se pudo cargar la imagen")} />}</div>}{reviewMode && <div className="metadata-preview">{projectType === 4 ? <p>{caption || "Sin descripción"}</p> : qaMode ? <dl>{qa.map((pair) => <div key={pair.id}><dt>{pair.question}</dt><dd>{answerText(pair.answer) || "Sin respuesta"}</dd></div>)}</dl> : <strong>{classNames || (multiLabel ? "Ninguna clase" : "Sin clase")}</strong>}</div>}{reviewPanel}{error && <div className="error-message annotator-error">{error}</div>}</main>
     {!reviewMode && <aside className="metadata-editor"><div className="metadata-tools">{editActions}</div>{projectType === 2 || multiLabel ? <><span className="eyebrow">{multiLabel ? "CLASIFICACIÓN MULTIETIQUETA" : "CLASIFICACIÓN"}</span><h2>{multiLabel ? "Elige las clases" : "Elige una clase"}</h2><p>{multiLabel ? "Marca todas las que correspondan a la imagen." : "Asigna una única clase a la imagen completa."}</p><div className="classification-options">{task?.classes.map((item, index) => {
       const label = annotations.find((annotation) => annotation.class_id === item.id);
       return <button key={item.id} className={label ? "selected" : ""} aria-pressed={!!label} onClick={() => selectClassification(item.id)}><i style={{ background: item.color }} /><span>{item.name}</span>{label?.source && <small>{confidenceLabel(label)}</small>}{index < 9 && <kbd>{index + 1}</kbd>}{label && <Check size={15} />}</button>;
     })}{multiLabel && <button className={isNull ? "selected" : ""} aria-pressed={isNull} disabled={saving} title="La imagen queda etiquetada sin ninguna clase" onClick={() => void markAsNull()}><Ban size={14} /><span>Ninguna</span><kbd>N</kbd>{isNull && <Check size={15} />}</button>}</div></> : qaMode ? <><span className="eyebrow">PREGUNTAS Y RESPUESTAS</span><h2>Responde sobre {isVideo ? "el video" : "la imagen"}</h2><p>{qaRows.filter(isAnswered).length} de {qaRows.length} respondidas. {isVideo ? "El video" : "La imagen"} se completa cuando todas tienen respuesta.</p>
       <div className="qa-list">{qa.map((pair, index) => {
-        const isBase = !!task?.questions.some((question) => sameQuestion(question, pair.question)) && qa.findIndex((item) => sameQuestion(item.question, pair.question)) === index;
-        const isFirstPending = qa.findIndex((item) => !item.answer.trim()) === index;
+        const base = qa.findIndex((item) => sameQuestion(item.question, pair.question)) === index ? task?.questions.find(({ text }) => sameQuestion(text, pair.question)) : undefined;
+        const isFirstPending = qa.findIndex((item) => !hasAnswer(item)) === index;
         return <div className="qa-pair" key={pair.id}>
-          <div className="qa-question"><span>{index + 1}</span>{isBase ? <strong>{pair.question}</strong> : <input value={pair.question} aria-label={`Pregunta ${index + 1}`} placeholder="Escribe la pregunta" maxLength={500} onChange={(event) => editPair(pair.id, { question: event.target.value })} />}<button className="icon-button" aria-label={`Quitar la pregunta ${index + 1}`} title="Quitar de esta imagen" onClick={() => removePair(pair.id)}><Trash2 size={14} /></button></div>
-          <textarea value={pair.answer} aria-label={`Respuesta ${index + 1}`} placeholder="Respuesta" maxLength={2000} rows={2} autoFocus={isFirstPending} onChange={(event) => editPair(pair.id, { answer: event.target.value })} />
+          <div className="qa-question"><span>{index + 1}</span>{base ? <strong>{pair.question}</strong> : <input value={pair.question} aria-label={`Pregunta ${index + 1}`} placeholder="Escribe la pregunta" maxLength={500} onChange={(event) => editPair(pair.id, { question: event.target.value })} />}<button className="icon-button" aria-label={`Quitar la pregunta ${index + 1}`} title="Quitar de esta imagen" onClick={() => removePair(pair.id)}><Trash2 size={14} /></button></div>
+          {base && base.type !== "text"
+            ? <ChoiceAnswer question={base} answer={pair.answer} onChange={(answer) => { remember(); setQa((items) => items.map((item) => item.id === pair.id ? { ...item, answer } : item)); setDirty(true); }} />
+            : <textarea value={answerText(pair.answer)} aria-label={`Respuesta ${index + 1}`} placeholder="Respuesta" maxLength={2000} rows={2} autoFocus={isFirstPending} onChange={(event) => editPair(pair.id, { answer: event.target.value })} />}
         </div>;
       })}</div>
       <button className="secondary qa-add" disabled={!task || qa.length >= 100} onClick={addPair}><Plus size={15} /> Añadir pregunta</button></> : <><span className="eyebrow">CAPTIONING</span><h2>Describe {isVideo ? "el video" : "la imagen"}</h2><label htmlFor="image-caption">Descripción</label><textarea id="image-caption" value={caption} onChange={(event) => {

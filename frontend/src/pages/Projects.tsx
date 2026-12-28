@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { FolderPlus, Image, Images, MoreVertical, Plus, Search, Trash2, ChevronsUpDown, Check, Square, Tags, Crosshair, FileText, Brush, Layers, Combine, Copy, CloudDownload, ListChecks, MessageCircleQuestion } from "lucide-react";
+import QuestionList, { isQuestionReady, toQuestion, type QuestionRow } from "../components/QuestionList";
 import { api } from "../api";
 import { isClassless } from "../types";
 import type { Project, ProjectTypeId, User, Workspace } from "../types";
@@ -142,7 +143,7 @@ function CreateProject({ onClose, onCreated }: { onClose: () => void; onCreated:
   const [projectType, setProjectType] = useState<ProjectTypeId>(1);
   const [classes, setClasses] = useState("");
   const [keypoints, setKeypoints] = useState("lt, rt, rb, lb");
-  const [questions, setQuestions] = useState("");
+  const [questions, setQuestions] = useState<QuestionRow[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent) => {
@@ -154,7 +155,7 @@ function CreateProject({ onClose, onCreated }: { onClose: () => void; onCreated:
         project_type: projectType,
         classes: isClassless(projectType) ? [] : classes.split(",").map((item) => item.trim()).filter(Boolean),
         keypoints: projectType === 3 ? keypoints.split(",").map((item) => item.trim()).filter(Boolean) : undefined,
-        questions: projectType === 8 ? questions.split("\n").map((item) => item.trim()).filter(Boolean) : undefined,
+        questions: projectType === 8 ? questions.map(toQuestion) : undefined,
       }) });
       onCreated(project);
     } catch (reason) {
@@ -162,5 +163,5 @@ function CreateProject({ onClose, onCreated }: { onClose: () => void; onCreated:
       setBusy(false);
     }
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal create-project-modal" onSubmit={submit}><span className="eyebrow">NUEVO PROYECTO</span><h2>¿Qué quieres etiquetar?</h2><p>Elige el tipo de anotación. No podrás cambiarlo después.</p><div className="project-type-options">{PROJECT_TYPES.map(({ id, name: typeName, description, icon: Icon }) => <button type="button" key={id} className={projectType === id ? "selected" : ""} aria-pressed={projectType === id} onClick={() => setProjectType(id)}><Icon size={20} /><span><strong>{typeName}</strong><small>{description}</small></span></button>)}</div><label>Nombre del proyecto<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Control de calidad" required maxLength={100} /></label>{projectType === 8 && <label>Preguntas para todas las imágenes (opcional)<textarea rows={4} value={questions} onChange={(event) => setQuestions(event.target.value)} placeholder={"¿Qué objeto se ve?\n¿Está dañado?"} /><small>Una por línea. En cada imagen también puedes añadir preguntas propias.</small></label>}{!isClassless(projectType) && <label>Clases<input value={classes} onChange={(event) => setClasses(event.target.value)} placeholder="Grieta, Corrosión, Deformación" required /><small>Separa las clases con comas.</small></label>}{projectType === 3 && <label>Plantilla inicial de keypoints<input value={keypoints} onChange={(event) => setKeypoints(event.target.value)} placeholder="lt, rt, rb, lb" required /><small>Se aplicará a todas las clases iniciales. Podrás editarla por clase.</small></label>}{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>{busy ? "Creando…" : "Crear proyecto"}</button></div></form></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal create-project-modal" onSubmit={submit}><span className="eyebrow">NUEVO PROYECTO</span><h2>¿Qué quieres etiquetar?</h2><p>Elige el tipo de anotación. No podrás cambiarlo después.</p><div className="project-type-options">{PROJECT_TYPES.map(({ id, name: typeName, description, icon: Icon }) => <button type="button" key={id} className={projectType === id ? "selected" : ""} aria-pressed={projectType === id} onClick={() => setProjectType(id)}><Icon size={20} /><span><strong>{typeName}</strong><small>{description}</small></span></button>)}</div><label>Nombre del proyecto<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Control de calidad" required maxLength={100} /></label>{projectType === 8 && <div className="create-project-questions"><strong>Preguntas para todas las imágenes (opcional)</strong><QuestionList rows={questions} disabled={busy} onChange={setQuestions} /><small>Podrás cambiarlas después. En cada imagen también puedes añadir preguntas propias.</small></div>}{!isClassless(projectType) && <label>Clases<input value={classes} onChange={(event) => setClasses(event.target.value)} placeholder="Grieta, Corrosión, Deformación" required /><small>Separa las clases con comas.</small></label>}{projectType === 3 && <label>Plantilla inicial de keypoints<input value={keypoints} onChange={(event) => setKeypoints(event.target.value)} placeholder="lt, rt, rb, lb" required /><small>Se aplicará a todas las clases iniciales. Podrás editarla por clase.</small></label>}{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy || (projectType === 8 && !questions.every(isQuestionReady))}>{busy ? "Creando…" : "Crear proyecto"}</button></div></form></div>;
 }

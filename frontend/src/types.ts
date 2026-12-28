@@ -116,10 +116,24 @@ export const isImageLevel = (type?: ProjectTypeId) => type === 2 || type === 7 |
 
 export type ResourceKind = "image" | "video";
 
+export type QuestionType = "text" | "single" | "multiple";
+
+/** Pregunta base del proyecto; `options` está vacío en las de texto libre. */
+export interface ProjectQuestion {
+  text: string;
+  type: QuestionType;
+  options: string[];
+}
+
+/** Lista en las preguntas de varias opciones; sin responder es siempre "". */
+export type Answer = string | string[];
+export const answerValues = (answer: Answer) => (Array.isArray(answer) ? answer : [answer]).filter((value) => value.trim());
+export const answerText = (answer: Answer) => Array.isArray(answer) ? answer.join(", ") : answer;
+
 export interface QaPair {
   id: string;
   question: string;
-  answer: string;
+  answer: Answer;
 }
 
 export interface Project {
@@ -128,7 +142,7 @@ export interface Project {
   project_type: string;
   project_type_id: ProjectTypeId;
   classes: LabelClass[];
-  questions: string[]; // preguntas base; solo en preguntas y respuestas
+  questions: ProjectQuestion[]; // preguntas base; solo en preguntas y respuestas
   class_counts: Record<string, number>;
   image_count: number;
   annotated_count: number;
@@ -274,7 +288,7 @@ export interface TaskDetail extends Task {
   project_id: number;
   project_type_id: ProjectTypeId;
   classes: LabelClass[];
-  questions: string[];
+  questions: ProjectQuestion[];
   task_ids: string[];
 }
 

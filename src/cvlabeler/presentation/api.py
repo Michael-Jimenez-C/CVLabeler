@@ -35,6 +35,7 @@ from cvlabeler.application.service import (
     move_unfinished_tasks,
     preview_augmentation,
     project_dict,
+    project_questions,
     register_user,
     sanitize_image,
     save_annotations,
@@ -1558,7 +1559,7 @@ async def get_task(task_id: UuidStr, db: Session = Depends(get_db), user: User =
             "project_id": task.project_id,
             "project_type_id": task.job.project.project_type,
             "classes": task.job.project.project_metadata.get("classes", []),
-            "questions": task.job.project.project_metadata.get("questions", []),
+            "questions": project_questions(task.job.project),
             "task_ids": siblings,
         }
 
