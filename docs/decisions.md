@@ -136,3 +136,11 @@ Las preguntas de una o varias opciones existen para normalizar respuestas, así 
 ## 2026-12-27 — Video como tipo de recurso, no como tipo de proyecto
 
 Captioning y preguntas y respuestas describen el archivo entero, así que admiten videos con el mismo formato de datos y pueden mezclarlos con imágenes. El video es un `ResourceType` más; los tipos con geometría o clases siguen dividiéndolo en frames. No se recodifica: evita colas y uso de CPU, a cambio de aceptar solo MP4 y WebM y depender de los códecs del navegador. La comprobación usa el FFmpeg de OpenCV, ya instalado con albumentations. Cuándo revisarla: si hacen falta descripciones por tramos de tiempo, que necesitan otro formato de anotación, o convertir formatos no compatibles.
+
+## 2026-12-29 — Rendimiento con S3 remoto: conexiones, caché e importaciones
+
+Con un S3 externo cada operación tarda unos 100 ms o más. Las peticiones de imágenes retenían su conexión a PostgreSQL durante la descarga y agotaban el pool (errores 500 tras 30 s). Ahora la sueltan antes de llamar a S3 y el pool admite 10 conexiones y 20 adicionales por proceso; app y worker juntos caben en las 100 que PostgreSQL permite por defecto.
+
+El navegador conserva las imágenes una hora en caché privada. A cambio, quien pierda el acceso puede seguir viendo en su navegador durante ese tiempo las que ya había descargado.
+
+Las importaciones suben hasta 8 imágenes a la vez y esperan a que terminen antes de cada commit, de modo que ninguna fila confirmada apunta a un archivo sin subir. Las miniaturas que faltan se buscan comparando el listado de `thumbs/` con la base, sin columna de estado. Cuándo revisarla: si ese listado se vuelve lento con millones de imágenes, guardar el estado en `resources`.

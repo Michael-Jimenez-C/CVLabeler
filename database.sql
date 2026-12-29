@@ -110,6 +110,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     UNIQUE (resource_id, project_id)
 );
 
+CREATE INDEX IF NOT EXISTS ix_tasks_project_id_resource_id ON tasks (project_id, resource_id);
+CREATE INDEX IF NOT EXISTS ix_tasks_labeling_job_id_resource_id ON tasks (labeling_job_id, resource_id);
+
 CREATE TABLE IF NOT EXISTS prediction_requests (
     id UUID PRIMARY KEY,
     model_id INTEGER NOT NULL REFERENCES models(id),

@@ -152,7 +152,12 @@ class LabelingJob(Base):
 
 class Task(Base):
     __tablename__ = "tasks"
-    __table_args__ = (UniqueConstraint("resource_id", "project_id"),)
+    __table_args__ = (
+        UniqueConstraint("resource_id", "project_id"),
+        # Los listados filtran por proyecto o job y ordenan por recurso.
+        Index("ix_tasks_project_id_resource_id", "project_id", "resource_id"),
+        Index("ix_tasks_labeling_job_id_resource_id", "labeling_job_id", "resource_id"),
+    )
 
     id: Mapped[str] = mapped_column(UuidText, primary_key=True)
     resource_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("resources.id"))
@@ -271,7 +276,7 @@ class PendingDeletion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, pool_size=10, max_overflow=20)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

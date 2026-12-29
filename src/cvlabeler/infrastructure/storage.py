@@ -2,8 +2,10 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import PurePosixPath
 from typing import BinaryIO
 from uuid import uuid4
@@ -21,11 +23,14 @@ client = boto3.client(
     endpoint_url=S3_ENDPOINT_URL,
     aws_access_key_id=S3_ACCESS_KEY,
     aws_secret_access_key=S3_SECRET_KEY,
-    config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    # Los hilos que piden o suben imágenes a la vez reutilizan conexiones; con las 10 predeterminadas se descartarían.
+    config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, max_pool_connections=50),
 )
 
 
+@cache
 def ensure_bucket() -> None:
+    """Crea el bucket si no existe. Solo se comprueba una vez por proceso; un fallo no se recuerda."""
     try:
         client.head_bucket(Bucket=S3_BUCKET)
     except ClientError as error:
@@ -51,6 +56,30 @@ def image_key(workspace_id: str, filename: str) -> str:
 def upload_image(key: str, stream: BinaryIO, content_type: str) -> None:
     ensure_bucket()
     client.upload_fileobj(stream, S3_BUCKET, key, ExtraArgs={"ContentType": content_type})
+
+
+class UploadQueue:
+    """Subidas a S3 en paralelo. Llama a `wait` antes de confirmar las filas que dependen de ellas."""
+
+    def __init__(self, workers: int = 8):
+        self.pool = ThreadPoolExecutor(workers, thread_name_prefix="s3-upload")
+        self.pending: list[Future] = []
+
+    def __enter__(self) -> "UploadQueue":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.pool.shutdown()
+
+    def submit(self, action: Callable[[], None]) -> None:
+        self.pending.append(self.pool.submit(action))
+
+    def wait(self) -> None:
+        """Espera a que terminen todas, también si alguna falla, y propaga el primer error."""
+        pending, self.pending = self.pending, []
+        errors = [error for future in pending if (error := future.exception())]
+        if errors:
+            raise errors[0]
 
 
 def download_image(key: str) -> tuple[bytes, str]:

@@ -12,7 +12,7 @@ import json
 import logging
 import posixpath
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -48,7 +48,7 @@ T = TypeVar("T")
 
 REQUEST_WORKERS = 6
 READ_CHUNK = 30
-DOWNLOAD_CHUNK = 6
+DOWNLOAD_AHEAD = 12
 RETRY_SECONDS = (2, 5, 15, 30)
 MAX_RETRY_AFTER = 120
 MAX_KEYPOINT_EXPORTS = 3
@@ -496,9 +496,20 @@ def load_image(source: Source, image_id: str) -> tuple[bytes, str] | None:
 
 def remote_contents(source: Source, dataset: ParsedDataset) -> Iterator[tuple[ParsedImage, tuple[bytes, str] | None]]:
     with ThreadPoolExecutor(REQUEST_WORKERS) as pool:
-        for start in range(0, len(dataset.images), DOWNLOAD_CHUNK):
-            chunk = dataset.images[start : start + DOWNLOAD_CHUNK]
-            yield from zip(chunk, pool.map(lambda image: load_image(source, image.member), chunk), strict=True)
+        # Siempre hay DOWNLOAD_AHEAD descargas pedidas: una lenta no detiene a las demás.
+        pending: deque = deque()
+        try:
+            for image in dataset.images:
+                pending.append((image, pool.submit(load_image, source, image.member)))
+                if len(pending) >= DOWNLOAD_AHEAD:
+                    ready, content = pending.popleft()
+                    yield ready, content.result()
+            while pending:
+                ready, content = pending.popleft()
+                yield ready, content.result()
+        finally:
+            for _, content in pending:
+                content.cancel()
 
 
 def import_clone(db: Session, job: ImportJob, source: Source, dataset: ParsedDataset) -> None:

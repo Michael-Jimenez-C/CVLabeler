@@ -13,6 +13,7 @@ node_modules/
 
 # Local data and secrets
 *.db
+/data/
 .env
 
 # Local project references

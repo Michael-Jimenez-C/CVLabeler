@@ -18,6 +18,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from math import ceil
@@ -43,7 +44,7 @@ from cvlabeler.application.service import (
     validated_task_data,
 )
 from cvlabeler.domain import PROJECT_TYPE_NAMES, ROBOFLOW_PROJECT_TYPES, JobStatus, ProjectType
-from cvlabeler.infrastructure import roboflow, secrets
+from cvlabeler.infrastructure import roboflow, secrets, storage
 from cvlabeler.infrastructure.database import ImportJob, IntegrationCredential, LabelingJob, Project, User
 from cvlabeler.presentation.schemas import AnnotationInput, AnnotationsInput
 
@@ -645,38 +646,44 @@ def import_images(
     pending_keys: list[str] = []
     dropped = dataset.dropped_annotations
     repeated = 0
-    try:
-        for position, (image, content) in enumerate(contents, start=1):
-            progress.check()
-            if content is None:
-                job.skipped += 1
-                continue
-            try:
-                data, done, rejected = task_data(project, image, mapping)
-            except ValueError:
-                job.skipped += 1
-                continue
-            dropped += rejected
-            labeling_job = job_for(image, done)
-            resource = store_image(db, project, image.name, content[0], content[1], pending_keys)
-            if add_task(db, labeling_job, resource, data, done, image.split) is None:
-                repeated += 1
-                job.skipped += 1
-            else:
-                job.processed += 1
-            if position % COMMIT_EVERY == 0:
-                job.heartbeat_at = datetime.now(timezone.utc)
-                db.commit()
-                pending_keys = []
-        job.message = summary_message(dataset, job.skipped - repeated, dropped, repeated)
-        db.commit()
-        pending_keys = []
-    finally:
-        if pending_keys:
-            try:
-                cleanup.rollback_and_delete(db, pending_keys)
-            except Exception:
-                logger.exception("No se pudieron borrar las imágenes S3 de un lote de importación fallido")
+    with storage.UploadQueue() as uploads:
+        try:
+            for position, (image, content) in enumerate(contents, start=1):
+                progress.check()
+                if content is None:
+                    job.skipped += 1
+                    continue
+                try:
+                    data, done, rejected = task_data(project, image, mapping)
+                except ValueError:
+                    job.skipped += 1
+                    continue
+                dropped += rejected
+                labeling_job = job_for(image, done)
+                resource = store_image(db, project, image.name, content[0], content[1], pending_keys, uploads)
+                if add_task(db, labeling_job, resource, data, done, image.split) is None:
+                    repeated += 1
+                    job.skipped += 1
+                else:
+                    job.processed += 1
+                if position % COMMIT_EVERY == 0:
+                    uploads.wait()
+                    job.heartbeat_at = datetime.now(timezone.utc)
+                    db.commit()
+                    pending_keys = []
+            uploads.wait()
+            job.message = summary_message(dataset, job.skipped - repeated, dropped, repeated)
+            db.commit()
+            pending_keys = []
+        finally:
+            if pending_keys:
+                try:
+                    # Una subida en curso podría crear el objeto después de borrarlo.
+                    with suppress(Exception):
+                        uploads.wait()
+                    cleanup.rollback_and_delete(db, pending_keys)
+                except Exception:
+                    logger.exception("No se pudieron borrar las imágenes S3 de un lote de importación fallido")
 
 
 def archive_contents(archive: ZipFile, dataset: ParsedDataset) -> Iterator[tuple[ParsedImage, tuple[bytes, str] | None]]:

@@ -1,5 +1,6 @@
 """Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola,
-reintenta periódicamente los borrados de S3 pendientes y, si está libre, mide las imágenes sin dimensiones.
+reintenta periódicamente los borrados de S3 pendientes, crea al arrancar las miniaturas que faltan y, si está
+libre, mide las imágenes sin dimensiones.
 
 Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
 (`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
@@ -10,6 +11,7 @@ importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver app
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -18,11 +20,12 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cvlabeler.application import cleanup, health, importers
+from cvlabeler.application.exporters import make_thumbnail
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
 from cvlabeler.domain import ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import PredictionRequest, Project, SessionLocal, Task
+from cvlabeler.infrastructure.database import PredictionRequest, Project, Resource, SessionLocal, Task
 from cvlabeler.presentation.schemas import PredictionResultInput
 
 logger = logging.getLogger("cvlabeler.worker")
@@ -31,6 +34,7 @@ POLL_SECONDS = 2
 CLEANUP_SECONDS = 300
 STALE_AFTER = timedelta(minutes=30)
 MAX_REPORTED_ERRORS = 5
+THUMBNAIL_WORKERS = 4
 
 
 def claimable(now: datetime):
@@ -155,8 +159,40 @@ def measure_images() -> bool:
         return False
 
 
+def create_thumbnail(key: str, stop: threading.Event) -> None:
+    if stop.is_set():
+        return
+    try:
+        thumbnail = make_thumbnail(storage.download_image(key)[0])
+        if thumbnail:
+            storage.upload_bytes(storage.thumb_key(key), thumbnail)
+    except (ClientError, BotoCoreError) as error:
+        logger.warning("No se pudo crear la miniatura de %s: %s", key, error)
+
+
+def create_missing_thumbnails(stop: threading.Event) -> None:
+    """Crea las miniaturas de las imágenes guardadas antes de que se generaran al subirlas."""
+    try:
+        with SessionLocal() as db:
+            keys = db.scalars(select(Resource.prefix).where(Resource.type == int(ResourceType.IMAGE)).order_by(Resource.id.desc())).all()
+        existing = set(storage.list_keys(storage.thumb_key("")))
+        missing = [key for key in keys if storage.thumb_key(key) not in existing]
+        if not missing:
+            return
+        logger.info("Creando %s miniaturas que faltan", len(missing))
+        with ThreadPoolExecutor(THUMBNAIL_WORKERS, thread_name_prefix="thumbnails") as pool:
+            for _ in pool.map(lambda key: create_thumbnail(key, stop), missing):
+                pass
+        if not stop.is_set():
+            logger.info("Miniaturas pendientes procesadas")
+    except Exception:
+        logger.exception("Fallo al crear las miniaturas que faltan")
+
+
 def run_worker(stop: threading.Event) -> None:
     logger.info("Worker de preetiquetado e importaciones iniciado")
+    # En un hilo aparte: una cola larga de importaciones no debe retrasarlas.
+    threading.Thread(target=create_missing_thumbnails, args=(stop,), name="missing-thumbnails", daemon=True).start()
     next_cleanup = 0.0
     measuring = True
     while not stop.is_set():

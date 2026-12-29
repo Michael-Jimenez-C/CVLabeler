@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -9,8 +10,10 @@ from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 from uuid import uuid4
 
+from botocore.exceptions import BotoCoreError, ClientError
 from PIL import ExifTags, Image, ImageOps
-from sqlalchemy import ARRAY, ColumnElement, Text, all_, cast, delete, func, select, update
+from sqlalchemy import ARRAY, ColumnElement, Text, all_, cast, column, delete, func, select, true, update
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from cvlabeler.application import cleanup, exporters
@@ -138,12 +141,33 @@ def image_hash(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
-def store_image(db: Session, project: Project, filename: str, content: bytes, content_type: str, uploaded: list[str]) -> Resource:
-    """Devuelve el recurso del workspace con ese mismo contenido o, si no existe, sube la imagen y lo crea.
+def upload_image_with_thumbnail(key: str, content: bytes, content_type: str) -> None:
+    storage.upload_image(key, BytesIO(content), content_type)
+    thumbnail = exporters.make_thumbnail(content)
+    if thumbnail:
+        try:
+            storage.upload_bytes(storage.thumb_key(key), thumbnail)
+        except (ClientError, BotoCoreError) as error:
+            # No invalida la imagen: la miniatura se genera al pedirla.
+            logger.warning("No se pudo guardar la miniatura de %s: %s", key, error)
+
+
+def store_image(
+    db: Session, project: Project, filename: str, content: bytes, content_type: str, uploaded: list[str], uploads: storage.UploadQueue | None = None
+) -> Resource:
+    """Devuelve el recurso del workspace con ese mismo contenido o, si no existe, sube la imagen con su miniatura y lo crea.
 
     `content` es la salida de `sanitize_image`. Añade a `uploaded` la clave subida, para borrarla si la transacción falla.
+    Con `uploads` la subida queda en curso: hay que llamar a `uploads.wait()` antes de confirmar o de borrar esas claves.
     """
-    return store_resource(db, project, filename, BytesIO(content), content_type, image_hash(content), image_size(content), ResourceType.IMAGE, uploaded)
+
+    def upload(key: str) -> None:
+        if uploads is None:
+            upload_image_with_thumbnail(key, content, content_type)
+        else:
+            uploads.submit(lambda: upload_image_with_thumbnail(key, content, content_type))
+
+    return store_resource(db, project, filename, upload, image_hash(content), image_size(content), ResourceType.IMAGE, uploaded)
 
 
 def store_video(db: Session, project: Project, filename: str, stream: BinaryIO, content_type: str, uploaded: list[str]) -> Resource:
@@ -159,21 +183,25 @@ def store_video(db: Session, project: Project, filename: str, stream: BinaryIO, 
             file.write(chunk)
         file.flush()
         width, height, thumbnail = read_video(file.name)
-        with open(file.name, "rb") as content:
-            return store_resource(db, project, filename, content, content_type, digest.hexdigest(), (width, height), ResourceType.VIDEO, uploaded, thumbnail)
+
+        def upload(key: str) -> None:
+            with open(file.name, "rb") as content:
+                storage.upload_image(key, content, content_type)
+            if thumbnail:
+                storage.upload_bytes(storage.thumb_key(key), thumbnail)
+
+        return store_resource(db, project, filename, upload, digest.hexdigest(), (width, height), ResourceType.VIDEO, uploaded)
 
 
 def store_resource(
     db: Session,
     project: Project,
     filename: str,
-    content: BinaryIO,
-    content_type: str,
+    upload: Callable[[str], None],
     digest: str,
     size: tuple[int, int],
     resource_type: ResourceType,
     uploaded: list[str],
-    thumbnail: bytes | None = None,
 ) -> Resource:
     # Hasta confirmar, otra subida de la misma imagen en el workspace espera aquí en lugar de duplicarla.
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{project.workspace_id}:{digest}", 0))))
@@ -189,9 +217,7 @@ def store_resource(
         return resource
     key = storage.image_key(project.workspace_id, filename)
     uploaded.append(key)
-    storage.upload_image(key, content, content_type)
-    if thumbnail:
-        storage.upload_bytes(storage.thumb_key(key), thumbnail)
+    upload(key)
     width, height = size
     resource = Resource(
         name=PurePosixPath(filename).name[:255],
@@ -1135,12 +1161,17 @@ def validated_task_data(project: Project, data: AnnotationsInput, previous: dict
 
 
 def project_dict(db: Session, project: Project, *, include_class_counts: bool = True) -> dict:
-    tasks = list(db.scalars(select(Task).where(Task.project_id == project.id))) if include_class_counts else []
     class_counts: dict[int, int] = {}
-    for task in tasks:
-        for annotation in (task.data or {}).get("annotations", []):
-            class_id = annotation.get("class_id")
-            class_counts[class_id] = class_counts.get(class_id, 0) + 1
+    if include_class_counts:
+        # Se cuenta en PostgreSQL para no traer las anotaciones de todo el proyecto.
+        items = func.jsonb_path_query(Task.data, cast("$.annotations[*]", JSONPATH), type_=JSONB)
+        annotations = items.table_valued(column("value", JSONB), name="annotation").render_derived()
+        class_id = annotations.c.value["class_id"].as_integer()
+        class_counts = dict(
+            db.execute(select(class_id, func.count()).select_from(Task).join(annotations, true()).where(Task.project_id == project.id).group_by(class_id))
+            .tuples()
+            .all()
+        )
     image_count, annotated_count = db.execute(
         select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True))).where(Task.project_id == project.id)
     ).one()
@@ -1159,22 +1190,38 @@ def project_dict(db: Session, project: Project, *, include_class_counts: bool = 
     }
 
 
-def job_dict(db: Session, job: LabelingJob) -> dict:
-    image_count, annotated_count, split_count = db.execute(
-        select(func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)), func.count(Task.split)).where(Task.labeling_job_id == job.id)
-    ).one()
-    assignee = db.get(User, job.assigned_id) if job.assigned_id else None
-    return {
-        "id": job.id,
-        "tag": job.tag,
-        "status": JOB_STATUS_NAMES[JobStatus(job.status)],
-        "status_id": job.status,
-        "assigned_id": job.assigned_id,
-        "assigned_name": assignee.name if assignee else None,
-        "image_count": image_count,
-        "annotated_count": annotated_count,
-        "has_splits": split_count > 0,
+def job_dicts(db: Session, jobs: list[LabelingJob]) -> list[dict]:
+    """Resumen de varios jobs con una sola consulta de conteos y otra de personas asignadas."""
+    counts = {
+        job_id: values
+        for job_id, *values in db.execute(
+            select(Task.labeling_job_id, func.count(Task.id), func.count(Task.id).filter(Task.done.is_(True)), func.count(Task.split))
+            .where(Task.labeling_job_id.in_([job.id for job in jobs]))
+            .group_by(Task.labeling_job_id)
+        )
     }
+    names = dict(db.execute(select(User.id, User.name).where(User.id.in_({job.assigned_id for job in jobs if job.assigned_id}))).tuples().all())
+    result = []
+    for job in jobs:
+        image_count, annotated_count, split_count = counts.get(job.id, (0, 0, 0))
+        result.append(
+            {
+                "id": job.id,
+                "tag": job.tag,
+                "status": JOB_STATUS_NAMES[JobStatus(job.status)],
+                "status_id": job.status,
+                "assigned_id": job.assigned_id,
+                "assigned_name": names.get(job.assigned_id),
+                "image_count": image_count,
+                "annotated_count": annotated_count,
+                "has_splits": split_count > 0,
+            }
+        )
+    return result
+
+
+def job_dict(db: Session, job: LabelingJob) -> dict:
+    return job_dicts(db, [job])[0]
 
 
 def version_dict(version: DatasetVersion) -> dict:

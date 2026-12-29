@@ -4,6 +4,7 @@ import secrets
 import time
 from asyncio import to_thread
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -30,6 +31,7 @@ from cvlabeler.application.service import (
     get_valid_invitation,
     has_labels,
     job_dict,
+    job_dicts,
     merge_projects,
     move_tasks,
     move_unfinished_tasks,
@@ -151,16 +153,29 @@ def clear_login_failures(email: str) -> None:
 
 
 IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "script-src 'none'"}
+# Privada porque la imagen exige autorización; pasada la hora se revalida con el ETag, sin volver a descargarla.
+IMAGE_CACHE_CONTROL = "private, max-age=3600"
 
 
 VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
 
 
-def stream_resource(resource: Resource, request: Request, thumb: bool = False) -> Response:
-    if resource.type != int(ResourceType.VIDEO):
-        return stream_s3_thumbnail(resource.prefix) if thumb else stream_s3_image(resource.prefix)
+def stream_resource(db: Session, resource: Resource, request: Request, thumb: bool = False) -> Response:
+    """Sirve el archivo de un recurso ya autorizado."""
+    key, is_video = resource.prefix, resource.type == int(ResourceType.VIDEO)
+    # FastAPI no cierra la sesión hasta terminar de enviar la respuesta: sin esto, cada imagen retendría una conexión mientras S3 responde.
+    db.close()
+    if is_video and not thumb:
+        return stream_s3_video(key, request.headers.get("range"))
+    # El contenido de una clave nunca cambia, así que basta con ella para identificarlo.
+    etag = f'"{sha256(f"{key}:{thumb}".encode()).hexdigest()[:32]}"'
+    headers = {"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
     # La miniatura de un video se crea al subirlo.
-    return stream_s3_image(storage.thumb_key(resource.prefix)) if thumb else stream_s3_video(resource.prefix, request.headers.get("range"))
+    response = stream_s3_thumbnail(key) if thumb and not is_video else stream_s3_image(storage.thumb_key(key) if thumb else key)
+    response.headers.update(headers)
+    return response
 
 
 def stream_s3_video(key: str, requested_range: str | None) -> StreamingResponse:
@@ -767,7 +782,7 @@ async def add_project(data: ProjectInput, db: Session = Depends(get_db), user: U
 async def get_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         project = user_project(db, user, project_id, workspace_id)
-        return {**project_dict(db, project), "jobs": [job_dict(db, job) for job in project.jobs]}
+        return {**project_dict(db, project), "jobs": job_dicts(db, project.jobs)}
 
     return await to_thread(work)
 
@@ -997,7 +1012,9 @@ async def version_thumb(
         item = db.get(VersionItem, item_id)
         if item is None or item.version_id != version.id or not item.thumb:
             raise HTTPException(status_code=404, detail="Miniatura no encontrada")
-        return stream_s3_image(item.thumb)
+        key = item.thumb
+        db.close()  # no retener la conexión mientras responde S3
+        return stream_s3_image(key)
 
     return await to_thread(work)
 
@@ -1312,7 +1329,7 @@ async def get_resource_image(
 ):
     def work():
         resource = user_resource(db, user, resource_id, workspace_id)
-        return stream_resource(resource, request, thumb)
+        return stream_resource(db, resource, request, thumb)
 
     return await to_thread(work)
 
@@ -1486,7 +1503,7 @@ async def assign_job(
         db.commit()
         for new_job in new_jobs:
             db.expire(new_job, ["tasks"])
-        return [job_dict(db, new_job) for new_job in new_jobs]
+        return job_dicts(db, new_jobs)
 
     return await to_thread(work)
 
@@ -1632,7 +1649,7 @@ async def get_image(
 ):
     def work():
         task = user_task(db, user, task_id, workspace_id)
-        return stream_resource(task.resource, request, thumb)
+        return stream_resource(db, task.resource, request, thumb)
 
     return await to_thread(work)
 
@@ -1861,7 +1878,7 @@ async def prelabel_image(
         task = db.get(Task, task_id) if task_id in prediction_request.task_ids else None
         if task is None or task.project_id != prediction_request.project_id:
             raise HTTPException(status_code=404, detail="Imagen no encontrada")
-        return stream_resource(task.resource, request)
+        return stream_resource(db, task.resource, request)
 
     return await to_thread(work)
 
