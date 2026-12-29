@@ -1,0 +1,10 @@
+# Despliegue con un bucket S3 externo: no arranca SILO ni hace que la app dependa de él.
+# docker compose -f compose.yaml -f compose.external-s3.yaml up -d --build
+services:
+  app:
+    depends_on: !override
+      db:
+        condition: service_healthy
+
+  silo:
+    profiles: ["silo"]

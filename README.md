@@ -38,16 +38,16 @@ cp .env.example .env
 
 Genera un `SESSION_SECRET` aleatorio y define credenciales propias para PostgreSQL, el usuario demo y SILO. Mantén sincronizados los valores `POSTGRES_*` con `DATABASE_URL`, y `S3_ACCESS_KEY`/`S3_SECRET_KEY` con las credenciales de SILO. Para Compose, `DATABASE_URL` debe usar el host `db` y `S3_ENDPOINT_URL` debe ser `http://silo:9000`.
 
-Después inicia los servicios con el script, que también compila el frontend y espera a que la aplicación responda:
+Para desplegar, inicia los servicios de `compose.yaml`:
+
+```bash
+podman compose up -d --build
+```
+
+Solo para desarrollo, `start.sh` levanta `compose.dev.yaml` y espera a que la aplicación responda. Su base de datos usa un volumen distinto del de `compose.yaml`:
 
 ```bash
 ./start.sh
-```
-
-Alternativa manual:
-
-```bash
-podman compose up --build
 ```
 
 Abre `http://localhost:8000`. La consola de SILO queda disponible en `http://localhost:9001`; utiliza las credenciales definidas en tu `.env`.
@@ -82,7 +82,7 @@ Al arrancar, la aplicación aplica sola las migraciones pendientes de la base de
 
 ```bash
 podman compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > respaldo.sql
-./start.sh
+podman compose up -d --build
 ```
 
 Las bases creadas antes de incorporar Alembic, incluidas las de SQLite, no se pueden actualizar: hay que empezar con una base vacía.

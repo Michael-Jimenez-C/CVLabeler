@@ -68,13 +68,13 @@ Abre `http://localhost:8000`. `npm run build` ejecuta `tsc -b && vite build`, po
 ./start.sh
 ```
 
-Alternativa:
+Despliegue con `compose.yaml`:
 
 ```bash
-podman compose up --build
+podman compose up -d --build
 ```
 
-`start.sh` reconstruye `app`, lo recrea y espera hasta 30 segundos a que responda. Para desplegar por partes está `compose.dist.yaml` (ver `docs/configuration.md`).
+`start.sh` es solo para desarrollo: usa `compose.dev.yaml`, reconstruye `app` y `worker`, los recrea y espera hasta 30 segundos a que responda. Para desplegar por partes está `compose.dist.yaml` (ver `docs/configuration.md`).
 
 La imagen instala las dependencias desde `uv.lock` en una capa anterior a `COPY src/`, así que un cambio de código no las reinstala. El paquete no se instala: se importa desde `/app/src` con `PYTHONPATH`. Si cambias `pyproject.toml`, ejecuta `uv lock`: el build usa `--locked` y falla si el lock no coincide.
 

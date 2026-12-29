@@ -86,7 +86,7 @@ cvlabeler/
 ├── compose.yaml                        # app, worker, PostgreSQL y SILO con healthchecks
 ├── compose.dist.yaml                   # Despliegue por partes: añade front y no usa depends_on
 ├── Dockerfile                          # Build del frontend; targets dist (solo archivos), front (Caddy) e imagen final de FastAPI
-├── start.sh                            # Build/arranque con Podman y espera de disponibilidad
+├── start.sh                            # Solo desarrollo: build/arranque de compose.dev.yaml con Podman y espera
 ├── pyproject.toml                      # Paquete Python y dependencias del backend
 ├── uv.lock                             # Resolución bloqueada de dependencias Python
 ├── compose.dev.yaml                    # Añadido de desarrollo: publica PostgreSQL en 127.0.0.1

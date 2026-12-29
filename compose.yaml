@@ -1,5 +1,6 @@
 services:
   app:
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -16,6 +17,7 @@ services:
         condition: service_healthy
 
   worker:
+    restart: unless-stopped
     build:
       context: .
       args:
@@ -29,10 +31,12 @@ services:
         condition: service_started
 
   db:
+    restart: unless-stopped
     image: postgres:17-alpine
     env_file: .env
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Carpeta del anfitrión: no la borran `down -v`, `rm -v` ni `volume prune`.
+      - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
@@ -40,6 +44,7 @@ services:
       retries: 20
 
   silo:
+    restart: unless-stopped
     image: pgsty/silo:latest
     command: server /data --console-address ":9001"
     environment:
@@ -57,6 +62,5 @@ services:
       retries: 20
 
 volumes:
-  postgres_data:
   silo_data:
   model_cache:

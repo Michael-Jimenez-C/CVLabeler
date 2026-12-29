@@ -1,6 +1,62 @@
-# Desarrollo local: publica PostgreSQL solo en la máquina anfitriona.
-# podman compose -f compose.yaml -f compose.dev.yaml up -d db silo
 services:
-  db:
+  app:
+    build:
+      context: .
+      args:
+        YOLO_DEVICE: ${YOLO_DEVICE:-none}
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "8000:8000"
+    env_file: .env
+    environment:
+      EMBEDDED_WORKER: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      args:
+        YOLO_DEVICE: ${YOLO_DEVICE:-none}
+    command: ["python", "-m", "cvlabeler.worker"]
+    env_file: .env
+    volumes:
+      - model_cache:/tmp/cvlabeler-models
+    depends_on:
+      app:
+        condition: service_started
+
+  db:
+    image: postgres:17-alpine
+    env_file: .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  silo:
+    image: pgsty/silo:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - silo_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres_data:
+  silo_data:
+  model_cache:
