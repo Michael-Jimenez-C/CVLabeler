@@ -10,3 +10,4 @@ frontend/dist
 frontend/*.tsbuildinfo
 *_no_commitear.png
 RULES.md
+deploy/secrets/

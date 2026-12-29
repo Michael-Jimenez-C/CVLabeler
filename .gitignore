@@ -19,3 +19,4 @@ node_modules/
 # Local project references
 RULES.md
 *_no_commitear.png
+deploy/secrets/
