@@ -14,6 +14,7 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `DATAB
 | `S3_ENDPOINT_URL` | `http://localhost:9000`; en Compose `http://silo:9000` |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Obligatorias; deben coincidir con SILO |
 | `S3_BUCKET` | `cvlabeler`; se crea si no existe al subir |
+| `S3_DIRECT_URLS` | `false`: los archivos pasan por el backend. `true`: tras comprobar el acceso, las imágenes, miniaturas y videos se redirigen a URLs firmadas de S3 (15 minutos; 1 hora en videos). `S3_ENDPOINT_URL` debe ser accesible desde el navegador, así que no sirve con `http://silo:9000`, y usar HTTPS si la app lo usa. En AWS, la región de la firma debe ser la del bucket (`AWS_DEFAULT_REGION` como variable de entorno del proceso). El bucket sigue privado y no necesita CORS. Compensa cuando la conexión del backend es el cuello de botella; si no, la redirección añade una espera |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Configuran PostgreSQL en Compose |
 | `FRONTEND_DIST` | `frontend/dist`; normalmente no necesita override |
 | `PUBLIC_URL` | Opcional; URL base pública que se entrega a los modelos de preetiquetado para `image_url` y `results_url`. Sin valor se usa la URL base de la petición (puede ser incorrecta detrás de un proxy) |
@@ -48,6 +49,39 @@ Los datos de PostgreSQL y SILO usan volúmenes `postgres_data` y `silo_data` (el
 
 ### Partes en máquinas distintas
 
-- **Frontend:** define `BACK_URL` al construir `front` y `FRONTEND_ORIGINS` en la app. La cookie de sesión es `SameSite=Lax`, así que ambos deben ser subdominios del mismo dominio (`app.example.com` y `api.example.com`) y usar el mismo esquema; con dominios distintos el login no se conserva.
+- **Frontend:** ver «Desplegar solo el frontend».
 - **App y worker:** ajusta `DATABASE_URL` y `S3_ENDPOINT_URL`, y usa los mismos valores de base, S3, `ENCRIPTION_SECRET_KEY`, `YOLO_DEVICE` y `MODEL_ALLOW_LOCAL_URLS`.
 - **PostgreSQL:** `compose.dist.yaml` no lo publica; para usarlo desde otra máquina añade `ports` a `db` en una red privada, nunca en internet.
+
+### Desplegar solo el frontend
+
+`dist` son archivos estáticos: sirve en cualquier sistema o servidor web, sin Node.js ni contenedores. Los comandos para generarlo están en `README.md`. Debe servirse en la raíz del dominio, no en una subcarpeta, y devolver `index.html` en las rutas que no sean archivos.
+
+**Opción A: el navegador llama directamente al backend**
+
+1. Compila con `BACK_URL=https://api.example.com`, una URL accesible desde el navegador.
+2. Define `FRONTEND_ORIGINS=https://app.example.com` en el backend y reinícialo.
+3. Usa subdominios del mismo dominio y el mismo esquema en ambos. La cookie de sesión es `SameSite=Lax`: con dominios distintos, o con IP distintas, el login no se conserva. Con HTTPS, activa `SECURE_COOKIES=true`.
+
+```nginx
+server {
+    listen 80;
+    server_name app.example.com;
+    root /var/www/cvlabeler;
+    location / { try_files $uri /index.html; }
+}
+```
+
+**Opción B: el servidor del frontend reenvía `/api`**
+
+Compila sin `BACK_URL` y añade este bloque al `server` anterior. Para el navegador es un solo origen, así que no hacen falta `FRONTEND_ORIGINS` ni compartir dominio, y el mismo `dist` vale para cualquier backend:
+
+```nginx
+    location /api/ {
+        proxy_pass https://api.example.com;
+        proxy_ssl_server_name on;
+        client_max_body_size 0;
+    }
+```
+
+En ambos casos, si usas modelos externos de preetiquetado, define `PUBLIC_URL` en el backend con su URL pública.

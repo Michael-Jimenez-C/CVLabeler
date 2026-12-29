@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
@@ -51,7 +51,7 @@ from cvlabeler.application.service import (
 )
 from cvlabeler.application.videos import video_content_type
 from cvlabeler.application.yolo_prelabel import inspect_weights
-from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL
+from cvlabeler.config import ALLOW_NEW_USERS, PUBLIC_URL, S3_DIRECT_URLS
 from cvlabeler.domain import (
     ALLOWED_JOB_TRANSITIONS,
     API_KEY_CAPABILITIES,
@@ -157,14 +157,32 @@ IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy":
 IMAGE_CACHE_CONTROL = "private, max-age=3600"
 
 
+# Vigencia de las URLs firmadas de S3. La de los videos es mayor porque el navegador pide más rangos mientras se reproduce.
+SIGNED_IMAGE_SECONDS = 15 * 60
+SIGNED_VIDEO_SECONDS = 60 * 60
+
+
 VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
 
 
-def stream_resource(db: Session, resource: Resource, request: Request, thumb: bool = False) -> Response:
-    """Sirve el archivo de un recurso ya autorizado."""
+def redirect_to_s3(key: str, request: Request, expires: int = SIGNED_IMAGE_SECONDS) -> Response | None:
+    """Redirección a S3 si está activada, o None si el archivo debe pasar por el backend."""
+    # Con API key no se redirige: un cliente que reenvíe `Authorization` a S3 sería rechazado.
+    if not S3_DIRECT_URLS or "authorization" in request.headers or request.query_params.get("direct") == "false":
+        return None
+    # La redirección caduca antes que la firma para que el navegador nunca reutilice una URL vencida.
+    headers = {"Cache-Control": f"private, max-age={expires - 5 * 60}"}
+    return RedirectResponse(storage.signed_url(key, expires, IMAGE_CACHE_CONTROL), status_code=307, headers=headers)
+
+
+def stream_resource(db: Session, resource: Resource, request: Request, thumb: bool = False, direct: bool = True) -> Response:
+    """Sirve el archivo de un recurso ya autorizado; `direct` permite redirigir a S3."""
     key, is_video = resource.prefix, resource.type == int(ResourceType.VIDEO)
     # FastAPI no cierra la sesión hasta terminar de enviar la respuesta: sin esto, cada imagen retendría una conexión mientras S3 responde.
     db.close()
+    expires = SIGNED_VIDEO_SECONDS if is_video and not thumb else SIGNED_IMAGE_SECONDS
+    if direct and (redirect := redirect_to_s3(storage.thumb_key(key) if thumb else key, request, expires)):
+        return redirect
     if is_video and not thumb:
         return stream_s3_video(key, request.headers.get("range"))
     # El contenido de una clave nunca cambia, así que basta con ella para identificarlo.
@@ -1004,7 +1022,12 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
 
 @router.get("/versions/{version_id}/thumbs/{item_id}")
 async def version_thumb(
-    version_id: int, item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+    version_id: int,
+    item_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
 ):
     def work():
         version = version_or_404(db, version_id)
@@ -1014,7 +1037,7 @@ async def version_thumb(
             raise HTTPException(status_code=404, detail="Miniatura no encontrada")
         key = item.thumb
         db.close()  # no retener la conexión mientras responde S3
-        return stream_s3_image(key)
+        return redirect_to_s3(key, request) or stream_s3_image(key)
 
     return await to_thread(work)
 
@@ -1878,7 +1901,8 @@ async def prelabel_image(
         task = db.get(Task, task_id) if task_id in prediction_request.task_ids else None
         if task is None or task.project_id != prediction_request.project_id:
             raise HTTPException(status_code=404, detail="Imagen no encontrada")
-        return stream_resource(db, task.resource, request)
+        # Siempre por el backend: así el acceso termina al revocar el token de la solicitud.
+        return stream_resource(db, task.resource, request, direct=False)
 
     return await to_thread(work)
 

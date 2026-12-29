@@ -39,6 +39,27 @@ class ImageResponseTest(unittest.TestCase):
         opened.assert_called_once()
 
 
+class DirectUrlTest(unittest.TestCase):
+    def serve(self, headers=None, query=None, enabled=True, **options):
+        request = MagicMock(headers=headers or {}, query_params=query or {})
+        body = {"Body": io.BytesIO(b"x"), "ContentType": "image/png"}
+        with patch.object(api, "S3_DIRECT_URLS", enabled), patch.object(storage, "open_stream", return_value=body):
+            return api.stream_resource(MagicMock(), Resource(prefix="projects/1/a", type=1), request, **options)
+
+    def test_redirects_to_a_signed_url_that_outlives_the_cached_redirect(self):
+        response = self.serve(thumb=True)
+        self.assertEqual(response.status_code, 307)
+        self.assertIn("/thumbs/projects/1/a?", response.headers["location"])
+        self.assertIn("X-Amz-Expires=900", response.headers["location"])
+        self.assertEqual(response.headers["cache-control"], "private, max-age=600")
+
+    def test_uses_the_backend_when_a_redirect_is_not_suitable(self):
+        cases = ({"enabled": False}, {"headers": {"authorization": "Bearer cvl_x"}}, {"query": {"direct": "false"}}, {"direct": False})
+        for case in cases:
+            with self.subTest(case):
+                self.assertEqual(self.serve(**case).status_code, 200)
+
+
 class UploadTest(unittest.TestCase):
     def test_wait_finishes_every_upload_before_raising(self):
         release, finished = threading.Event(), []

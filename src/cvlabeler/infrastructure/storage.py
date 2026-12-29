@@ -140,6 +140,12 @@ def open_stream(key: str, byte_range: str | None = None):
     return client.get_object(Bucket=S3_BUCKET, Key=key, **({"Range": byte_range} if byte_range else {}))
 
 
+def signed_url(key: str, expires: int, cache_control: str) -> str:
+    """URL temporal para leer un objeto directamente de S3. Se firma en local: no comprueba que el objeto exista."""
+    params = {"Bucket": S3_BUCKET, "Key": key, "ResponseCacheControl": cache_control}
+    return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
+
+
 def open_cached_stream(key: str):
     try:
         response = client.head_object(Bucket=S3_BUCKET, Key=key)

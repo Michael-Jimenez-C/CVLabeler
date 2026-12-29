@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     s3_access_key: str
     s3_secret_key: str
     s3_bucket: str = "cvlabeler"
+    s3_direct_urls: bool = False
     demo_email: str | None = None
     demo_name: str | None = None
     demo_password: str | None = None
@@ -65,6 +66,7 @@ S3_ENDPOINT_URL = settings.s3_endpoint_url
 S3_ACCESS_KEY = settings.s3_access_key
 S3_SECRET_KEY = settings.s3_secret_key
 S3_BUCKET = settings.s3_bucket
+S3_DIRECT_URLS = settings.s3_direct_urls
 DEMO_EMAIL = settings.demo_email
 DEMO_NAME = settings.demo_name
 DEMO_PASSWORD = settings.demo_password

@@ -150,3 +150,9 @@ Las importaciones suben hasta 8 imágenes a la vez y esperan a que terminen ante
 `compose.yaml` sigue siendo el entorno local completo. `compose.dist.yaml` no usa `depends_on`, para que `up -d <servicio>` levante solo esa parte y no arrastre las demás. A cambio, el orden de arranque se resuelve con reinicios y reintentos, y los primeros logs pueden mostrar errores de conexión. La app sigue sirviendo el frontend para no romper las instalaciones de un solo proceso.
 
 `BACK_URL` se fija al compilar, sin un archivo de configuración en tiempo de ejecución: cada `dist` pertenece a un backend. La cookie sigue siendo `SameSite=Lax`, por lo que frontend y backend deben compartir dominio; `SameSite=None` debilitaría la protección CSRF y varios navegadores bloquean esas cookies. Cuándo revisarla: si hace falta un mismo `dist` para varios backends o dominios distintos.
+
+## 2026-12-29 — URLs firmadas de S3: redirección opcional
+
+Con un S3 remoto, cada archivo pasa dos veces por la conexión del backend. `S3_DIRECT_URLS` responde una redirección a una URL firmada en lugar de incluirla en el JSON: el permiso se sigue comprobando en cada imagen, las URLs no caducan con la página abierta y el navegador conserva su caché. Está apagada por defecto porque SILO no es accesible desde el navegador en Compose.
+
+En una simulación con 100 ms hasta S3 y 40 ms hasta el backend, sin límite de ancho de banda ir directo fue algo más lento, por el salto adicional. Con el backend a 50 Mbps, 10 originales de 1,7 MB pasaron de 2,9 s a 0,5 s y las miniaturas quedaron igual. Cuándo revisarla: si se añade una CDN, firmar sus URLs en lugar de las de S3.

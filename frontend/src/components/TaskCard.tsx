@@ -1,5 +1,5 @@
 import { CheckCircle2, Play } from "lucide-react";
-import { backUrl } from "../api";
+import { backUrl, retryViaBackend } from "../api";
 import { ringsPath } from "../mask";
 import type { Annotation, LabelClass, Project, Task } from "../types";
 import { skeletonFor } from "../types";
@@ -32,5 +32,5 @@ function summary(task: Task, project?: Project) {
 }
 
 export default function TaskCard({ task, project, onOpen }: { task: Task; project?: Project; onOpen: () => void }) {
-  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={backUrl(`${task.image_url}?thumb=true`)} alt={task.name} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.resource_type === "video" && <span className="video-badge" title="Video"><Play size={12} /></span>}{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{summary(task, project)}</small>{task.split && <span className="split-badge">{task.split}</span>}</div><TagList tags={task.tags} /></button>;
+  return <button className="image-card" onClick={onOpen}><div className="image-thumb"><img src={backUrl(`${task.image_url}?thumb=true`)} alt={task.name} onError={retryViaBackend} loading="lazy" /><AnnotationOverlay annotations={task.annotations} classes={project?.classes || []} />{task.resource_type === "video" && <span className="video-badge" title="Video"><Play size={12} /></span>}{task.done && <span className="done-badge"><CheckCircle2 size={14} /></span>}</div><span title={task.name}>{task.name}</span><div className="image-card-footer"><small>{summary(task, project)}</small>{task.split && <span className="split-badge">{task.split}</span>}</div><TagList tags={task.tags} /></button>;
 }

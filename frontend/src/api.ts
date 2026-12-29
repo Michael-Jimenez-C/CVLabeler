@@ -9,6 +9,12 @@ const BACK_URL = configured.toLowerCase() === "none" ? "" : configured;
 /** URL de una ruta `/api/...` para usarla fuera de `api()`: imágenes, videos y descargas. */
 export const backUrl = (path: string) => `${BACK_URL}${path}`;
 
+/** `onError` de una imagen: si S3 no la entrega (por ejemplo, falta la miniatura), la pide una vez a través del backend. */
+export const retryViaBackend = ({ currentTarget: image }: { currentTarget: HTMLImageElement }) => {
+  if (image.src.includes("direct=false")) return;
+  image.src += `${image.src.includes("?") ? "&" : "?"}direct=false`;
+};
+
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) {

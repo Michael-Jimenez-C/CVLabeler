@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Images, Play, ShieldAlert, Tag, Trash2, X } from "lucide-react";
-import { api, backUrl } from "../api";
+import { api, backUrl, retryViaBackend } from "../api";
 import type { Project, TagCount, User, WorkspaceResource, WorkspaceResourcePage } from "../types";
 import { AccountMenu, Brand } from "../components/Layout";
 import TagFilter from "../components/TagFilter";
@@ -106,7 +106,7 @@ export default function Resources({ user, navigate, onLogout }: Props) {
       {loading ? <div className="empty-projects"><h2>Cargando recursos…</h2></div> : resources.length ? <div className="resource-grid">{resources.map((resource) => {
         const isSelected = selected.has(resource.id);
         return <article className={`resource-card ${isSelected ? "selected" : ""}`} key={resource.id}>
-          <div className="resource-image"><img src={backUrl(`${resource.image_url}?thumb=true`)} alt={resource.name} loading="lazy" />{resource.resource_type === "video" && <span className="video-badge" title="Video"><Play size={12} /></span>}<button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
+          <div className="resource-image"><img src={backUrl(`${resource.image_url}?thumb=true`)} alt={resource.name} onError={retryViaBackend} loading="lazy" />{resource.resource_type === "video" && <span className="video-badge" title="Video"><Play size={12} /></span>}<button className="resource-select" aria-label={`${isSelected ? "Deseleccionar" : "Seleccionar"} ${resource.name}`} aria-pressed={isSelected} onClick={() => toggleResource(resource)}>{isSelected && <Check size={16} />}</button></div>
           <div className="resource-info"><div><strong title={resource.name}>{resource.name}</strong><small>{new Date(resource.created_at).toLocaleDateString("es")}</small></div>{!resource.project_id && <button className="icon-button resource-delete" aria-label={`Eliminar ${resource.name}`} onClick={() => setToDelete([resource])}><Trash2 size={17} /></button>}</div>
           <span className={`resource-status ${resource.project_id ? "used" : "orphan"}`}>{resource.project_name || "Sin proyecto"}{resource.project_count > 1 && ` +${resource.project_count - 1}`}</span>
           <TagList tags={resource.tags} />

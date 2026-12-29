@@ -74,7 +74,7 @@ podman build --target dist --build-arg BACK_URL=https://api.example.com --output
 cd frontend && BACK_URL=https://api.example.com npm run build
 ```
 
-Define en el backend `FRONTEND_ORIGINS=https://app.example.com`. Ambos deben ser subdominios del mismo dominio para que funcione la sesión. Más detalles en `docs/configuration.md`.
+Define en el backend `FRONTEND_ORIGINS=https://app.example.com`. Ambos deben ser subdominios del mismo dominio para que funcione la sesión. En `docs/configuration.md` («Desplegar solo el frontend») están la configuración de Nginx y la alternativa con proxy, que no exige compartir dominio.
 
 ## Actualización
 
@@ -133,6 +133,7 @@ uv run uvicorn main:app --app-dir src
 | `S3_ENDPOINT_URL` | Endpoint del almacenamiento; en Compose usa el servicio `silo`. |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
+| `S3_DIRECT_URLS` | `false` por defecto; `true` hace que el navegador descargue imágenes y videos directamente de S3 con URLs firmadas. Útil con un S3 remoto. |
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
 | `BACK_URL` | Opcional: URL del backend que se fija al compilar el frontend; vacía o `none` usa rutas relativas. |
 | `FRONTEND_ORIGINS` | Opcional: orígenes permitidos (CORS) de un frontend servido aparte, separados por comas. |
