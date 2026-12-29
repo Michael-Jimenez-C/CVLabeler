@@ -52,7 +52,29 @@ podman compose up --build
 
 Abre `http://localhost:8000`. La consola de SILO queda disponible en `http://localhost:9001`; utiliza las credenciales definidas en tu `.env`.
 
-La aplicación usa PostgreSQL y SILO en este modo. Los datos de PostgreSQL quedan en `./data/postgres` y los de SILO en el volumen `silo_data`. El archivo `.env` está ignorado por Git: no lo compartas ni lo confirmes en el repositorio. Usa cookies seguras y credenciales robustas antes de exponer el servicio.
+La aplicación usa PostgreSQL y SILO en este modo. Los datos quedan en volúmenes de Podman. El archivo `.env` está ignorado por Git: no lo compartas ni lo confirmes en el repositorio. Usa cookies seguras y credenciales robustas antes de exponer el servicio.
+
+### Despliegue por partes
+
+`compose.dist.yaml` levanta todo o solo los servicios que nombres (`front`, `app`, `worker`, `db` y `silo`), sin dependencias entre ellos. Tiene sus propios volúmenes, separados de los de `compose.yaml`:
+
+```bash
+podman compose -f compose.dist.yaml up -d            # todo; el frontend queda en http://localhost:8080
+podman compose -f compose.dist.yaml up -d front      # solo el frontend
+podman compose -f compose.dist.yaml up -d db silo    # solo los datos
+```
+
+### Frontend separado
+
+Con `BACK_URL` el frontend compilado llama a ese backend; sin ella usa rutas relativas. Para obtener la carpeta lista para cualquier servidor estático (que debe devolver `index.html` en las rutas que no sean archivos):
+
+```bash
+podman build --target dist --build-arg BACK_URL=https://api.example.com --output type=local,dest=frontend/dist .
+# o, con Node.js instalado:
+cd frontend && BACK_URL=https://api.example.com npm run build
+```
+
+Define en el backend `FRONTEND_ORIGINS=https://app.example.com`. Ambos deben ser subdominios del mismo dominio para que funcione la sesión. Más detalles en `docs/configuration.md`.
 
 ## Actualización
 
@@ -62,8 +84,6 @@ Al arrancar, la aplicación aplica sola las migraciones pendientes de la base de
 podman compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > respaldo.sql
 ./start.sh
 ```
-
-Si tu instalación guardaba PostgreSQL en el volumen `postgres_data`, el nuevo directorio `./data/postgres` arranca vacío: haz el respaldo con `pg_dump` antes de actualizar y restáuralo en la base nueva antes de iniciar la aplicación. El volumen anterior no se borra.
 
 Las bases creadas antes de incorporar Alembic, incluidas las de SQLite, no se pueden actualizar: hay que empezar con una base vacía.
 
@@ -114,6 +134,9 @@ uv run uvicorn main:app --app-dir src
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
+| `BACK_URL` | Opcional: URL del backend que se fija al compilar el frontend; vacía o `none` usa rutas relativas. |
+| `FRONTEND_ORIGINS` | Opcional: orígenes permitidos (CORS) de un frontend servido aparte, separados por comas. |
+| `FRONT_PORT` | Puerto local del servicio `front` de `compose.dist.yaml`; `8080` por defecto. |
 | `YOLO_DEVICE` | `none`, `cpu` o `cuda`: habilita el preetiquetado con pesos YOLO y, en Compose, la variante de PyTorch de la imagen. |
 | `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos y de Roboflow. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
 | `MODEL_ALLOW_LOCAL_URLS` | `false` rechaza modelos con URL local o de red interna; `true` los permite (por ejemplo Ollama o vLLM en la misma máquina). |
@@ -129,7 +152,7 @@ Consulta `.env.example` para ver la lista completa y sus placeholders. No incluy
 - `src/cvlabeler/presentation/`: API HTTP y contratos de datos.
 - `frontend/src/`: aplicación React compilada con Vite.
 - `compose.yaml`: FastAPI, PostgreSQL y SILO.
-- `compose.external-s3.yaml`: variante sin SILO para usar un bucket S3 externo (ver `docs/configuration.md`).
+- `compose.dist.yaml`: las mismas partes y el frontend, para levantarlas por separado.
 
 Las anotaciones se guardan en `task.data` con coordenadas normalizadas entre 0 y 1. Al crear un proyecto eliges **Bounding boxes**, **Clasificación**, **Clasificación multietiqueta**, **Keypoints**, **Captioning**, **Preguntas y respuestas**, **Instance segmentation** o **Semantic segmentation**. Las cajas usan `x`, `y`, `width` y `height`; los polígonos usan `type: "polygon"` y `points`; las máscaras, `type: "mask"` y `rings`. Para segmentar, pulsa `M` y pinta el área del objeto: al soltar aparece una caja fantasma a su alrededor. Sigue pintando para ampliarla, corrige con el borrador (`E`), ajusta el grosor con `+`/`-` y empieza otro objeto con `Escape`. El pincel está en bounding boxes y en los dos tipos de segmentación; en semántica cada píxel tiene una sola clase y pintar encima sustituye la anterior. En keypoints defines nombres por clase (por ejemplo `lt, rt, rb, lb`), dibujas la caja con `B` y colocas cada punto dentro con clics; `K` retoma los puntos y puedes arrastrarlos, mover o redimensionar la caja completa. Clasificación asigna una clase a toda la imagen, y la multietiqueta, todas las que correspondan o ninguna (`N`). Captioning ofrece un texto de hasta 2000 caracteres. En preguntas y respuestas defines en la pestaña **Preguntas** las que aparecen en todas las imágenes y puedes añadir otras en cada una. Cada pregunta base se responde con texto libre, **una opción** o **varias opciones** de una lista (por ejemplo, Sí o No), para que todas las respuestas usen los mismos valores; la imagen se completa cuando todas tienen respuesta. El editor permite seleccionar, eliminar, cambiar de clase, navegar entre imágenes y guardar con `Ctrl+S`. Para cerrar un polígono, pulsa su primer vértice; `Escape` cancela el borrador y `Backspace` elimina su último vértice. Con `N` (o el botón de prohibido del rail) los proyectos espaciales marcan la imagen como nula —sin detecciones relevantes—: sus anotaciones se borran previa confirmación y la imagen cuenta como etiquetada.
 

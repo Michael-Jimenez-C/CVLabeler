@@ -2,12 +2,19 @@ import type { Dataset, DatasetImage } from "./dataset";
 import type { Job, Task, UploadedTask } from "./types";
 import { baseName } from "./zip";
 
+const configured = (import.meta.env.BACK_URL || "").trim().replace(/\/+$/, "");
+/** Origen del backend fijado al compilar; vacío si comparte origen con el frontend. */
+const BACK_URL = configured.toLowerCase() === "none" ? "" : configured;
+
+/** URL de una ruta `/api/...` para usarla fuera de `api()`: imágenes, videos y descargas. */
+export const backUrl = (path: string) => `${BACK_URL}${path}`;
+
 export async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(backUrl(url), { ...options, headers, credentials: "include" });
   if (!response.ok) {
     let message = "No se pudo completar la solicitud";
     try {
@@ -23,7 +30,7 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
 export async function apiBlob(url: string, options: RequestInit = {}): Promise<Blob> {
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(backUrl(url), { ...options, headers, credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => undefined);
     throw new Error(typeof body?.detail === "string" ? body.detail : "No se pudo generar la preview");

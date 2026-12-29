@@ -74,7 +74,7 @@ Alternativa:
 podman compose up --build
 ```
 
-`start.sh` reconstruye `app`, lo recrea y espera hasta 30 segundos a que responda.
+`start.sh` reconstruye `app`, lo recrea y espera hasta 30 segundos a que responda. Para desplegar por partes está `compose.dist.yaml` (ver `docs/configuration.md`).
 
 La imagen instala las dependencias desde `uv.lock` en una capa anterior a `COPY src/`, así que un cambio de código no las reinstala. El paquete no se instala: se importa desde `/app/src` con `PYTHONPATH`. Si cambias `pyproject.toml`, ejecuta `uv lock`: el build usa `--locked` y falla si el lock no coincide.
 

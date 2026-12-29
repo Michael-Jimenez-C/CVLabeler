@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 import uvicorn
 from cvlabeler.application.service import initialize_database
 from cvlabeler.application.worker import run_worker
-from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, SECURE_COOKIES, SESSION_SECRET
+from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, FRONTEND_ORIGINS, SECURE_COOKIES, SESSION_SECRET
 from cvlabeler.presentation.api import router
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import DataError
@@ -35,6 +36,14 @@ app.add_middleware(
     https_only=SECURE_COOKIES,
     same_site="lax",
 )
+if FRONTEND_ORIGINS:  # frontend compilado con BACK_URL y servido desde otro origen
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=FRONTEND_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type"],
+    )
 app.include_router(router)
 
 

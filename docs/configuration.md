@@ -17,6 +17,9 @@ Las variables se cargan con `pydantic-settings` desde `.env` en la raíz. `DATAB
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Configuran PostgreSQL en Compose |
 | `FRONTEND_DIST` | `frontend/dist`; normalmente no necesita override |
 | `PUBLIC_URL` | Opcional; URL base pública que se entrega a los modelos de preetiquetado para `image_url` y `results_url`. Sin valor se usa la URL base de la petición (puede ser incorrecta detrás de un proxy) |
+| `BACK_URL` | Vacía o `none`: el frontend usa rutas relativas. Con valor (`https://api.example.com`), el frontend compilado llama a ese backend. Se fija al compilar: si cambia, hay que recompilar. En `compose.dist.yaml` es argumento de build de `front`; fuera, se pasa a `npm run build` |
+| `FRONTEND_ORIGINS` | Vacía: sin CORS. Orígenes exactos separados por comas desde los que se sirve un frontend compilado con `BACK_URL`; no admite `*` |
+| `FRONT_PORT` | `8080`; puerto local del servicio `front` de `compose.dist.yaml` |
 | `YOLO_DEVICE` | `none` (predeterminado): oculta y rechaza el método YOLO en backend y frontend. `cpu` o `cuda`: lo habilita y elige el dispositivo de inferencia. En Compose es también el argumento de build que instala PyTorch CPU (`yolo-cpu`) o con CUDA (`yolo-cuda`). Pensado para instalaciones propias con usuarios de confianza: déjalo en `none` si el servidor está abierto a muchas personas |
 | `MODEL_ALLOW_LOCAL_URLS` | `false`: el frontend y el backend rechazan los modelos API y LLM cuya URL sea, o resuelva a, una dirección no pública (loopback, red privada, link-local, servicios de Compose), y los ya guardados fallan al preetiquetar. `true` las permite, necesario para Ollama, vLLM o LM Studio en local. Debe ser igual en la app y en el worker |
 | `EMBEDDED_WORKER` | `true`: la app arranca en un hilo el worker de preetiquetado, que también procesa las importaciones desde Roboflow y reintenta los borrados de S3 pendientes. Con `false` hay que ejecutar `python -m cvlabeler.worker` aparte (Compose lo hace en el servicio `worker`) |
@@ -30,15 +33,21 @@ En Compose, `DATABASE_URL` debe usar el host `db` y credenciales coherentes con 
 - Aplicación: `http://localhost:8000`.
 - SILO S3: puerto `9000`.
 - Consola SILO: `http://localhost:9001`.
-- PostgreSQL: servicio interno `db`, con los datos en `./data/postgres` del anfitrión. No se publica al anfitrión salvo que se añada `compose.dev.yaml` (solo en `127.0.0.1`), pensado para desarrollo.
+- PostgreSQL: servicio interno `db`, con volumen persistente. No se publica al anfitrión salvo que se añada `compose.dev.yaml` (solo en `127.0.0.1`), pensado para desarrollo.
 - Worker de preetiquetado e importaciones: servicio `worker` (misma imagen, `python -m cvlabeler.worker`); la app se arranca con `EMBEDDED_WORKER=false`. Con `YOLO_DEVICE=cuda` el contenedor necesita además acceso a la GPU (por ejemplo CDI en Podman), que no se configura en `compose.yaml`.
 
-Todos los servicios usan `restart: unless-stopped`: se reinician si fallan o al reiniciar el servidor, salvo que se hayan detenido a mano.
+Los datos de PostgreSQL y SILO usan volúmenes `postgres_data` y `silo_data` (el caché de pesos usa `model_cache`); no los elimines como parte de una prueba ordinaria.
 
-### Bucket S3 externo
+## Despliegue por partes (`compose.dist.yaml`)
 
-`compose.external-s3.yaml` deja solo la app, el worker y PostgreSQL: no arranca SILO. Se activa con `-f compose.yaml -f compose.external-s3.yaml` o, para que lo usen todos los comandos de Compose, con `COMPOSE_FILE=compose.yaml:compose.external-s3.yaml` en `.env`. Requiere una versión de Docker Compose compatible con `!override` (2.24.4 o posterior).
+`podman compose -f compose.dist.yaml up -d` levanta todo; añade `front`, `app`, `worker`, `db` o `silo` (uno o varios) para levantar solo esas partes. No hay `depends_on`: la app termina si PostgreSQL no responde y `restart: unless-stopped` la reinicia hasta que lo haga; el worker registra errores y reintenta hasta que la app aplica las migraciones.
 
-`S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` y `S3_BUCKET` deben apuntar al proveedor. Si exige región, añade `AWS_DEFAULT_REGION` a `.env`. Crea el bucket de antemano y mantenlo privado: las imágenes pasan por el backend, así que no necesita acceso público ni CORS. Las credenciales necesitan listar el bucket y leer, escribir y borrar objetos, incluidas las subidas multipart.
+- `front` sirve los archivos compilados con Caddy en `http://localhost:8080` y reenvía `/api` al servicio `app` de la misma red, que es lo que usan las rutas relativas.
+- `app` también sirve el frontend en `http://localhost:8000`, siempre con rutas relativas.
+- Usa el proyecto `cvlabeler-dist`, con contenedores y volúmenes propios: no comparte datos con `compose.yaml`. Publica los mismos puertos, así que no pueden correr a la vez en una máquina.
 
-Los datos de PostgreSQL están en la carpeta `./data/postgres` (bind mount, ignorada por Git y por el build), por lo que `down -v`, `rm -v` y `volume prune` no los borran; sí lo hacen `rm -rf` o `git clean -fdx`. SILO usa el volumen `silo_data` y el caché de pesos `model_cache`, que esos comandos sí pueden borrar. No elimines ninguno de ellos como parte de una prueba ordinaria.
+### Partes en máquinas distintas
+
+- **Frontend:** define `BACK_URL` al construir `front` y `FRONTEND_ORIGINS` en la app. La cookie de sesión es `SameSite=Lax`, así que ambos deben ser subdominios del mismo dominio (`app.example.com` y `api.example.com`) y usar el mismo esquema; con dominios distintos el login no se conserva.
+- **App y worker:** ajusta `DATABASE_URL` y `S3_ENDPOINT_URL`, y usa los mismos valores de base, S3, `ENCRIPTION_SECRET_KEY`, `YOLO_DEVICE` y `MODEL_ALLOW_LOCAL_URLS`.
+- **PostgreSQL:** `compose.dist.yaml` no lo publica; para usarlo desde otra máquina añade `ports` a `db` en una red privada, nunca en internet.

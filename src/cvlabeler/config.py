@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Literal
@@ -25,6 +26,7 @@ class Settings(BaseSettings):
     demo_password: str | None = None
     frontend_dist: Path = BASE_DIR / "frontend" / "dist"
     public_url: str | None = None
+    frontend_origins: str = ""
     yolo_device: Literal["none", "cpu", "cuda"] = "none"
     model_allow_local_urls: bool = False
     embedded_worker: bool = True
@@ -37,6 +39,14 @@ class Settings(BaseSettings):
         if not value.startswith("postgresql+psycopg://"):
             raise ValueError("DATABASE_URL debe ser una URL de PostgreSQL: postgresql+psycopg://usuario:clave@host:5432/base")
         return value
+
+    @field_validator("frontend_origins")
+    @classmethod
+    def require_exact_origins(cls, value: str) -> str:
+        origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+        if any("*" in origin or not re.fullmatch(r"https?://[^/\s]+", origin) for origin in origins):
+            raise ValueError("FRONTEND_ORIGINS debe ser una lista de orígenes exactos separados por comas: https://app.example.com")
+        return ",".join(origins)
 
     @model_validator(mode="after")
     def require_demo_credentials(self):
@@ -60,6 +70,7 @@ DEMO_NAME = settings.demo_name
 DEMO_PASSWORD = settings.demo_password
 FRONTEND_DIST = settings.frontend_dist
 PUBLIC_URL = settings.public_url.rstrip("/") if settings.public_url else None
+FRONTEND_ORIGINS = [origin for origin in settings.frontend_origins.split(",") if origin]
 YOLO_DEVICE = settings.yolo_device
 MODEL_ALLOW_LOCAL_URLS = settings.model_allow_local_urls
 EMBEDDED_WORKER = settings.embedded_worker

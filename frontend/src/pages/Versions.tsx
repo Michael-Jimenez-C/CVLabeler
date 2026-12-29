@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
-import { api, apiBlob } from "../api";
+import { api, apiBlob, backUrl } from "../api";
 import { isImageLevel } from "../types";
 import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
@@ -64,7 +64,7 @@ export default function Versions({ projectId, navigate }: Props) {
           <div className="header-actions"><button className="secondary" onClick={() => setDownloading(detail)}><Download size={16} /> Descargar dataset</button><button className="secondary danger-button" onClick={() => setDeleting(detail)}><Trash2 size={16} /> Eliminar</button></div>
         </div>
         <h3 className="version-section-title">{detail.image_count} imágenes en total</h3>
-        {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item) => item.thumb_url ? <img key={item.task_id || item.thumb_url} src={item.thumb_url} alt="" loading="lazy" /> : <span key={item.task_id} className="version-thumb-placeholder"><Images size={20} /></span>)}</div>}
+        {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item) => item.thumb_url ? <img key={item.task_id || item.thumb_url} src={backUrl(item.thumb_url)} alt="" loading="lazy" /> : <span key={item.task_id} className="version-thumb-placeholder"><Images size={20} /></span>)}</div>}
         <h3 className="version-section-title">Dataset split</h3>
         <div className="version-splits">
           {([["train", "#8b5cf6"], ["valid", "#38bdf8"], ["test", "#f59e0b"]] as Array<[DatasetSplit, string]>).map(([split, color]) => <div className="version-split-card" key={split} style={{ borderColor: color }}><span style={{ color }}>{split} set</span><strong>{detail.splits[split] || 0} imágenes</strong></div>)}
@@ -360,7 +360,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const extension = compression === "tgz" ? "tar.gz" : "zip";
   const filename = `${version.name.replace(/\s+/g, "_")}-v${version.number}.${extension}`;
   const expired = !expiresAt || new Date(expiresAt).getTime() <= Date.now();
-  const rawUrl = `${window.location.origin}/api/versions/${version.id}/download?token=${token}&export_format=${format}&compression=${compression}`;
+  const rawUrl = new URL(backUrl(`/api/versions/${version.id}/download?token=${token}&export_format=${format}&compression=${compression}`), window.location.origin).href;
   const snippet = `curl -L -o "${filename}" "${rawUrl}"`;
   const rotate = async () => {
     setBusy(true);
@@ -373,7 +373,7 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const confirm = () => {
     if (mode === "code") { setShowCode(true); return; }
     setBusy(true);
-    window.location.href = `/api/versions/${version.id}/download?export_format=${format}&compression=${compression}`;
+    window.location.href = backUrl(`/api/versions/${version.id}/download?export_format=${format}&compression=${compression}`);
     setTimeout(onClose, 600);
   };
   const copy = (text: string) => {

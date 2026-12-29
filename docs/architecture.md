@@ -77,13 +77,15 @@ cvlabeler/
 │   │       ├── RoboflowImport.tsx      # Conexión de API keys de Roboflow e importación de proyectos de sus workspaces
 │   │       ├── RoboflowUniverseImport.tsx # Clonado de proyectos públicos de Roboflow Universe
 │   │       └── Organization.tsx        # Ajustes, miembros, roles, invitaciones y borrado del workspace
+│   ├── Caddyfile                       # Servidor del servicio front: SPA y proxy de /api
 │   ├── index.html                      # Documento base de Vite
 │   ├── package.json                    # Scripts y dependencias del frontend
 │   ├── package-lock.json               # Resolución bloqueada de npm
 │   ├── tsconfig.json                   # TypeScript estricto
 │   └── vite.config.ts                  # Vite, React y proxy de /api
 ├── compose.yaml                        # app, worker, PostgreSQL y SILO con healthchecks
-├── Dockerfile                          # Build del frontend e imagen final de FastAPI
+├── compose.dist.yaml                   # Despliegue por partes: añade front y no usa depends_on
+├── Dockerfile                          # Build del frontend; targets dist (solo archivos), front (Caddy) e imagen final de FastAPI
 ├── start.sh                            # Build/arranque con Podman y espera de disponibilidad
 ├── pyproject.toml                      # Paquete Python y dependencias del backend
 ├── uv.lock                             # Resolución bloqueada de dependencias Python
@@ -124,4 +126,5 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.
+- El frontend también puede servirse aparte: el servicio `front` de `compose.dist.yaml` reenvía `/api` a la app, o se compila con `BACK_URL` para llamar a un backend en otro origen, que debe autorizarlo con `FRONTEND_ORIGINS` (`CORSMiddleware`, con credenciales).
 - Si el frontend no está compilado, la ruta de la SPA responde 503. Compilar el frontend es requisito del modo integrado y de la imagen Docker.

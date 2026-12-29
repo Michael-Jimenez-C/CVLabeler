@@ -3,7 +3,17 @@ WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-RUN npm run build
+# Vacía: rutas relativas. Con valor, el frontend llama a ese backend (queda fijado en la compilación).
+ARG BACK_URL=
+RUN BACK_URL="$BACK_URL" npm run build
+
+# Solo los archivos compilados: podman build --target dist --output type=local,dest=frontend/dist .
+FROM scratch AS dist
+COPY --from=frontend /build/dist/ /
+
+FROM docker.io/library/caddy:2-alpine AS front
+COPY frontend/Caddyfile /etc/caddy/Caddyfile
+COPY --from=frontend /build/dist/ /srv/
 
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /usr/local/bin/uv

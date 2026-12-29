@@ -22,7 +22,7 @@ No se usa React Router. `App.tsx` mantiene `window.location.pathname` como estad
 | `/jobs/{id}` | `JobGrid` |
 | `/tasks/{uuid}` | `Annotator` |
 
-Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
+Usa `frontend/src/api.ts` para solicitudes: agrega JSON `Content-Type` cuando corresponde, permite `FormData`, propaga `detail` como mensaje de error y trata respuestas 204 como vacías. Las URLs del backend que no pasan por `api()` (`src` de imágenes y videos, descargas) deben envolverse con `backUrl()`, que antepone `BACK_URL` si se definió al compilar. Mantén sincronizados los contratos de `frontend/src/types.ts` con los esquemas y diccionarios de respuesta del backend.
 
 El topbar de `Projects` muestra un botón con el workspace activo; su menú lista los workspaces del usuario (`GET /api/workspaces`, check en el activo, `POST /api/workspaces/switch` y recarga) y una fila "Crear workspace" (`POST /api/workspaces`, queda activo al crearse). El título usa el workspace activo que devuelve `GET /api/auth/me`. Si el usuario elimina su último workspace, `workspace_id` llega nulo y `Projects` muestra un formulario para crear uno nuevo sin volver a registrar la cuenta.
 

@@ -144,3 +144,9 @@ Con un S3 externo cada operación tarda unos 100 ms o más. Las peticiones de im
 El navegador conserva las imágenes una hora en caché privada. A cambio, quien pierda el acceso puede seguir viendo en su navegador durante ese tiempo las que ya había descargado.
 
 Las importaciones suben hasta 8 imágenes a la vez y esperan a que terminen antes de cada commit, de modo que ninguna fila confirmada apunta a un archivo sin subir. Las miniaturas que faltan se buscan comparando el listado de `thumbs/` con la base, sin columna de estado. Cuándo revisarla: si ese listado se vuelve lento con millones de imágenes, guardar el estado en `resources`.
+
+## 2026-12-29 — Despliegue por partes: `compose.dist.yaml` sin dependencias
+
+`compose.yaml` sigue siendo el entorno local completo. `compose.dist.yaml` no usa `depends_on`, para que `up -d <servicio>` levante solo esa parte y no arrastre las demás. A cambio, el orden de arranque se resuelve con reinicios y reintentos, y los primeros logs pueden mostrar errores de conexión. La app sigue sirviendo el frontend para no romper las instalaciones de un solo proceso.
+
+`BACK_URL` se fija al compilar, sin un archivo de configuración en tiempo de ejecución: cada `dist` pertenece a un backend. La cookie sigue siendo `SameSite=Lax`, por lo que frontend y backend deben compartir dominio; `SameSite=None` debilitaría la protección CSRF y varios navegadores bloquean esas cookies. Cuándo revisarla: si hace falta un mismo `dist` para varios backends o dominios distintos.
