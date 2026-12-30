@@ -192,3 +192,9 @@ El ZIP se generaba dentro de la petición de descarga. No tenía tamaño ni se p
 La cola es una tabla propia, no columnas de `dataset_versions`, porque cada versión tiene un archivo por formato y contenedor. Cada generación usa una clave nueva para que el borrado de una caducada no afecte a la siguiente.
 
 A cambio, la primera descarga espera a que termine la compresión y `GET /download` puede responder 503 con `Retry-After`: los clientes deben reintentar, como hace `curl --retry`. Cuándo revisarla: si las descargas esperan mucho detrás de la creación de versiones, darles un hilo propio como a las operaciones de proyectos.
+
+## 2026-12-30 — Parejas izquierda/derecha de keypoints deducidas del nombre
+
+Al reflejar una imagen, el ojo izquierdo pasa a verse como el derecho, así que los aumentos deben intercambiar esos puntos y YOLO necesita `flip_idx`. Las parejas se deducen de los nombres de la plantilla en lugar de guardarse en la clase: funciona con los proyectos existentes, sin configurar nada ni cambiar el esquema. Se intercambian solo si la copia final queda reflejada, sea por un flip horizontal, vertical o un shear extremo; dos flips equivalen a un giro y no cambian nada.
+
+A cambio, los nombres que no indican el lado (`p1`, `p2`) no se intercambian. Las versiones ya creadas conservan sus copias aumentadas sin corregir. Cuándo revisarla: si hacen falta plantillas simétricas con nombres libres, guardar las parejas en la clase y editarlas en el panel del esqueleto.

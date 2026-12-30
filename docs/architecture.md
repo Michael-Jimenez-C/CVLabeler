@@ -18,6 +18,7 @@ cvlabeler/
 │       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── preprocessing.py        # Preprocesado de versiones: clases, tiling y resize
+│       │   ├── keypoints.py            # Parejas izquierda/derecha de las plantillas de keypoints
 │       │   ├── videos.py               # Comprobación, dimensiones y miniatura de los videos subidos
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
 │       │   ├── operations.py           # Fusiones de proyectos y copias de etiquetas en el worker

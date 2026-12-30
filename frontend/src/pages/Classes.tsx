@@ -116,7 +116,7 @@ export default function Classes({ projectId, navigate }: Props) {
     <ProjectTabs project={project} projectId={projectId} navigate={navigate} active="classes" />
     <div className="classes-content">
       {error && !removal && <div className="error-message board-error">{error}</div>}
-      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints y abre Esqueleto para elegir las conexiones y el color de cada punto. En clases con anotaciones solo puedes renombrarlos o reordenarlos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
+      <p className="classes-note">Renombra, recolorea, fusiona o elimina clases. {isKeypoints && "Edita sus keypoints y abre Esqueleto para elegir las conexiones y el color de cada punto. En clases con anotaciones solo puedes renombrarlos o reordenarlos. Nombra las parejas igual salvo el lado (left_eye y right_eye, ojo_izq y ojo_der, lt y rt) para que se intercambien al reflejar la imagen en los aumentos. "}Las versiones ya creadas conservan sus clases y anotaciones originales.</p>
       <div className={`classes-table${isKeypoints ? " keypoint-classes" : ""}`}>
         <div className="classes-head"><span>Color</span><span>Nombre</span>{isKeypoints && <span>Keypoints</span>}<span>Anotaciones</span><span /><span /></div>
         {(rows || []).map((row, index) => <div className="classes-row" key={row.id ?? `new-${index}`}>

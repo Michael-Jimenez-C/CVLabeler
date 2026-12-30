@@ -19,6 +19,7 @@ import numpy as np
 from botocore.exceptions import ClientError
 from PIL import Image
 
+from cvlabeler.application.keypoints import flip_indexes
 from cvlabeler.application.masks import clip_ring, mask_area, mask_polygons, rasterize, single_polygon
 from cvlabeler.application.preprocessing import preprocess_image
 from cvlabeler.domain import RESOURCE_TYPE_NAMES, ProjectType, ResourceType
@@ -226,18 +227,21 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     classes = project.project_metadata.get("classes", [])
     class_indexes = {klass["id"]: index for index, klass in enumerate(classes)}
     segmented = any(annotation.get("type") in ("polygon", "mask") for data in data_by_task.values() for annotation in data.get("annotations", []))
-    files: ExportFiles = {
-        "data.yaml": json.dumps(
-            {
-                "path": ".",
-                "train": "images/train",
-                "val": "images/valid",
-                "test": "images/test",
-                "names": {index: klass["name"] for index, klass in enumerate(classes)},
-            },
-            indent=2,
-        )
+    # Sin `path`: Ultralytics resuelve las rutas desde la carpeta de data.yaml; con "." lo haría desde el directorio de trabajo.
+    config = {
+        "train": "images/train",
+        "val": "images/valid",
+        "test": "images/test",
+        "names": {index: klass["name"] for index, klass in enumerate(classes)},
     }
+    keypoint_count = max((len(klass.get("keypoints", [])) for klass in classes), default=0)
+    if project_type == ProjectType.KEYPOINTS and keypoint_count:
+        config["kpt_shape"] = [keypoint_count, 3]
+        # YOLO admite un solo flip_idx: si las clases no coinciden se omite y Ultralytics desactiva sus flips.
+        flips = [[*flip_indexes(klass["keypoints"]), *range(len(klass["keypoints"]), keypoint_count)] for klass in classes]
+        if flips[0] != list(range(keypoint_count)) and all(flip == flips[0] for flip in flips):
+            config["flip_idx"] = flips[0]
+    files: ExportFiles = {"data.yaml": json.dumps(config, indent=2)}
     for entry in entries:
         lines = []
         for annotation in data_by_task.get(entry["task_id"], {}).get("annotations", []):
@@ -247,6 +251,8 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                 width, height = annotation["width"], annotation["height"]
                 values = [x + width / 2, y + height / 2, width, height]
                 values.extend(coordinate for point in annotation["keypoints"] for coordinate in (point["x"], point["y"], 2))
+                # Todas las filas deben medir lo mismo: las plantillas más cortas se completan con puntos sin etiquetar.
+                values.extend([0] * 3 * (keypoint_count - len(annotation["keypoints"])))
             elif annotation.get("type") == "polygon":
                 values = [coordinate for point in annotation["points"] for coordinate in (point["x"], point["y"])]
             elif annotation.get("type") == "mask":
@@ -383,7 +389,10 @@ def encode_jpeg(image: Image.Image) -> bytes:
     return output.getvalue()
 
 
-def augment_image(image: Image.Image, annotations: dict, steps: list[dict], seed: int | None = None) -> tuple[bytes, dict, int, int]:
+def augment_image(
+    image: Image.Image, annotations: dict, steps: list[dict], seed: int | None = None, flips: dict[int, list[int]] | None = None
+) -> tuple[bytes, dict, int, int]:
+    """`flips` indica, por clase, el orden de los keypoints cuando la imagen queda reflejada (ver `flip_indexes`)."""
     width, height = image.size
     # Albumentations sitúa los puntos en centros de píxel; las cajas, máscaras y keypoints van por sus bordes: medio píxel de diferencia.
     boxes, annotation_ids, points = [], [], []
@@ -404,12 +413,16 @@ def augment_image(image: Image.Image, annotations: dict, steps: list[dict], seed
             points.extend((point["x"] * width, point["y"] * height) for point in annotation["points"])
         elif shape_type == "mask":
             points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in annotation["rings"] for point in ring)
+    # Tres puntos de referencia al final: su orientación indica si la imagen quedó reflejada (dos flips se compensan).
+    points.extend([(0, 0), (width, 0), (0, height)])
     transformed = augmentation_pipeline(steps, width, height, seed)(
         image=np.asarray(image),
         bboxes=boxes,
         annotation_ids=annotation_ids,
         keypoints=points,
     )
+    origin, right, bottom = np.asarray(transformed["keypoints"][-3:], dtype=float)
+    mirrored = (right - origin)[0] * (bottom - origin)[1] - (right - origin)[1] * (bottom - origin)[0] < 0
     output_annotations = []
     transformed_boxes = dict(zip(transformed["annotation_ids"], transformed["bboxes"], strict=True))
     point_offset = 0
@@ -429,6 +442,8 @@ def augment_image(image: Image.Image, annotations: dict, steps: list[dict], seed
                 # La plantilla debe quedar completa: si un punto sale de la imagen se descarta el objeto.
                 if not all(-1e-4 <= value <= 1 + 1e-4 for point in transformed_points for value in point):
                     continue
+                if mirrored and flips:
+                    transformed_points = [transformed_points[position] for position in flips[annotation["class_id"]]]
                 item["keypoints"] = [{"x": min(max(x, 0.0), 1.0), "y": min(max(y, 0.0), 1.0)} for x, y in transformed_points]
             output_annotations.append(item)
         elif shape_type == "polygon":
@@ -476,6 +491,7 @@ def store_item(
     augmentations: list[dict] | None,
     augmentation_copies: int,
     preprocessing: dict | None,
+    flips: dict[int, list[int]],
     want_thumbnail: bool,
     cancelled: threading.Event,
 ) -> StoredItem:
@@ -535,7 +551,7 @@ def store_item(
         for copy_index in range(1, augmentation_copies + 1):
             if cancelled.is_set():
                 return result
-            augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(variant, variant_data, augmentations)
+            augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(variant, variant_data, augmentations, flips=flips)
             task_id = f"{variant_id}:augmented:{copy_index}"
             augmented_name = f"{folder}{stem}{suffix}_aug_{copy_index:02d}.jpg"
             storage.upload_bytes(prefix + augmented_name, augmented_data)
@@ -577,6 +593,7 @@ def store_raw_version(
     skipped: list[str] = []
     thumbs: list[tuple[str, bytes, bytes | None]] = []
     data_by_task = {item.task_id: item.data for item in items}
+    flips = {klass["id"]: flip_indexes(klass.get("keypoints") or []) for klass in project.project_metadata.get("classes", [])}
     remaining = iter(enumerate(items, start=1))
     pending: deque[tuple[ExportItem, Future[StoredItem]]] = deque()
     cancelled = threading.Event()
@@ -586,7 +603,7 @@ def store_raw_version(
             on_progress(processed)
             for index, item in islice(remaining, VERSION_WORKERS * 2 - len(pending)):
                 want_thumbnail = len(thumbs) < THUMB_LIMIT
-                arguments = (index, item, prefix, augmentations, augmentation_copies, preprocessing, want_thumbnail, cancelled)
+                arguments = (index, item, prefix, augmentations, augmentation_copies, preprocessing, flips, want_thumbnail, cancelled)
                 pending.append((item, pool.submit(store_item, *arguments)))
             item, future = pending.popleft()
             result = future.result()
