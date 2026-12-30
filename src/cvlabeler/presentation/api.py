@@ -16,13 +16,12 @@ from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, exporters, health, importers, prelabeling, service
+from cvlabeler.application import cleanup, exporters, health, importers, operations, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     add_task,
     assign_task_splits,
     close_account,
-    copy_project_labels,
     create_project,
     create_version,
     delete_tasks,
@@ -32,7 +31,6 @@ from cvlabeler.application.service import (
     has_labels,
     job_dict,
     job_dicts,
-    merge_projects,
     move_tasks,
     move_unfinished_tasks,
     preview_augmentation,
@@ -73,6 +71,7 @@ from cvlabeler.infrastructure.database import (
     ModelRecord,
     PredictionRequest,
     Project,
+    ProjectOperation,
     Resource,
     Task,
     User,
@@ -318,6 +317,7 @@ def api_key_user(request: Request, db: Session, token: str) -> User:
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    db.info["read_only"] = request.method in ("GET", "HEAD")
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "bearer":
         return api_key_user(request, db, token.strip())
@@ -349,6 +349,17 @@ def require_admin(db: Session, user: User, workspace_id: str) -> UserWorkspace:
     return membership
 
 
+def check_not_merging(db: Session, project_id: int) -> None:
+    """Una fusión mueve todo el contenido del proyecto: lo que se guardara mientras tanto se perdería."""
+    if db.info.get("read_only") is False and operations.active_operation(db, [project_id], "merge"):
+        raise HTTPException(status_code=409, detail="El proyecto se está fusionando; podrás modificarlo cuando termine")
+
+
+def check_no_operations(db: Session, project_id: int) -> None:
+    if operations.active_operation(db, [project_id]):
+        raise HTTPException(status_code=409, detail="El proyecto tiene una fusión o una copia de etiquetas en curso; espera a que termine")
+
+
 def user_project(db: Session, user: User, project_id: int, workspace_id: str) -> Project:
     project = db.scalar(
         select(Project)
@@ -357,6 +368,7 @@ def user_project(db: Session, user: User, project_id: int, workspace_id: str) ->
     )
     if not project:
         raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+    check_not_merging(db, project.id)
     return project
 
 
@@ -381,6 +393,7 @@ def user_job(db: Session, user: User, job_id: int, workspace_id: str) -> Labelin
     )
     if not job:
         raise HTTPException(status_code=404, detail="Job no encontrado")
+    check_not_merging(db, job.project_id)
     return job
 
 
@@ -393,6 +406,7 @@ def user_model(db: Session, user: User, model_id: int, workspace_id: str) -> Mod
     )
     if not model:
         raise HTTPException(status_code=404, detail="Modelo no encontrado")
+    check_not_merging(db, model.project_id)
     return model
 
 
@@ -406,6 +420,7 @@ def user_task(db: Session, user: User, task_id: str, workspace_id: str) -> Task:
     )
     if not task:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    check_not_merging(db, task.project_id)
     return task
 
 
@@ -487,7 +502,11 @@ async def delete_organization(
         require_admin(db, user, workspace_id)
         if data.confirmation != "ELIMINAR":
             raise HTTPException(status_code=400, detail="Escribe ELIMINAR para confirmar el borrado")
-        cleanup.commit_and_delete(db, delete_workspace(db, workspace_id))
+        try:
+            keys = delete_workspace(db, workspace_id)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        cleanup.commit_and_delete(db, keys)
         membership = db.scalar(select(UserWorkspace).where(UserWorkspace.user_id == user.id).limit(1))
         if membership:
             request.session["workspace_id"] = membership.workspace_id
@@ -817,6 +836,7 @@ async def update_classes(
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
+        check_no_operations(db, project.id)
         try:
             return {"classes": update_project_classes(db, project, data)}
         except ValueError as error:
@@ -844,7 +864,16 @@ async def update_questions(
     return await to_thread(work)
 
 
-@router.post("/projects/{project_id}/merge")
+@router.get("/project-operations")
+async def list_operations(db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        items = db.scalars(select(ProjectOperation).where(ProjectOperation.workspace_id == workspace_id).order_by(ProjectOperation.created_at.desc()).limit(20))
+        return [operations.operation_dict(item) for item in items]
+
+    return await to_thread(work)
+
+
+@router.post("/projects/{project_id}/merge", status_code=202)
 async def merge_project(
     project_id: int,
     data: ProjectMergeInput,
@@ -859,16 +888,14 @@ async def merge_project(
         if not sources:
             raise HTTPException(status_code=422, detail="Selecciona al menos otro proyecto para fusionar")
         try:
-            merge_projects(db, target, sources)
+            return operations.operation_dict(operations.enqueue_merge(db, user, target, sources))
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        db.expire(target)
-        return project_dict(db, target)
 
     return await to_thread(work)
 
 
-@router.post("/projects/{project_id}/copy-labels", status_code=201)
+@router.post("/projects/{project_id}/copy-labels", status_code=202)
 async def copy_labels(
     project_id: int, data: LabelCopyInput, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
 ):
@@ -877,10 +904,9 @@ async def copy_labels(
         target = user_project(db, user, data.target_project_id, workspace_id)
         require_admin(db, user, workspace_id)
         try:
-            job, copied, skipped = copy_project_labels(db, source, target, user, data)
+            return operations.operation_dict(operations.enqueue_copy(db, user, source, target, data))
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return {"job": job_dict(db, job), "copied": copied, "skipped": skipped}
 
     return await to_thread(work)
 
@@ -922,6 +948,7 @@ async def delete_project(project_id: int, db: Session = Depends(get_db), user: U
     def work():
         project = user_project(db, user, project_id, workspace_id)
         require_admin(db, user, workspace_id)
+        check_no_operations(db, project.id)
         keys = prelabeling.delete_project_models(db, [project.id]) + service.delete_project_versions(db, project.id)
         db.delete(project)
         cleanup.commit_and_delete(db, keys)
@@ -1012,8 +1039,7 @@ async def delete_version(version_id: int, db: Session = Depends(get_db), user: U
     def work():
         version = version_or_404(db, version_id)
         user_project(db, user, version.project_id, workspace_id)
-        db.delete(version)
-        cleanup.commit_and_delete(db, [exporters.version_storage_prefix(version.key)])
+        cleanup.commit_and_delete(db, [service.delete_version(db, version)])
         return Response(status_code=204)
 
     return await to_thread(work)
@@ -1779,6 +1805,7 @@ async def add_classes_from_model(
     def work():
         model = user_model(db, user, model_id, workspace_id)
         require_admin(db, user, workspace_id)
+        check_no_operations(db, model.project_id)
         try:
             classes = prelabeling.add_model_classes(db, model, data.names)
         except ValueError as error:

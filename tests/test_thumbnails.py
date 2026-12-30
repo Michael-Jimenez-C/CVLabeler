@@ -25,22 +25,28 @@ class ThumbnailTest(unittest.TestCase):
 
     def test_deleting_an_image_deletes_its_thumbnail(self):
         with patch.object(storage, "client") as client:
-            storage.delete_images(["projects/1/a"])
-        self.assertEqual([call.kwargs["Key"] for call in client.delete_object.call_args_list], ["projects/1/a", "thumbs/projects/1/a"])
+            client.delete_objects.return_value = {}
+            self.assertEqual(storage.delete_images(["projects/1/a"]), [])
+        self.assertEqual(client.delete_objects.call_args.kwargs["Delete"]["Objects"], [{"Key": "projects/1/a"}, {"Key": "thumbs/projects/1/a"}])
 
-    def test_a_rejected_key_is_logged_and_does_not_stop_the_rest(self):
-        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR") as logs:
+    def test_a_rejected_key_keeps_only_its_image(self):
+        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR"):
+            client.delete_objects.return_value = {"Errors": [{"Key": "thumbs/projects/1/a", "Code": "InternalError"}]}
+            self.assertEqual(storage.delete_images(["projects/1/a", "projects/1/b"]), ["projects/1/a"])
+
+    def test_without_batch_support_deletes_one_by_one(self):
+        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR"):
+            client.delete_objects.side_effect = ClientError({"Error": {"Code": "NotImplemented"}}, "DeleteObjects")
             client.delete_object.side_effect = [MISSING, None, None, None]
-            storage.delete_images(["projects/1/a", "projects/1/b"])
+            self.assertEqual(storage.delete_images(["projects/1/a", "projects/1/b"]), ["projects/1/a"])
         self.assertEqual(client.delete_object.call_count, 4)
-        self.assertTrue(logs.output[0].endswith(": projects/1/a"))
 
-    def test_without_connection_logs_every_key_after_one_attempt(self):
-        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR") as logs:
-            client.delete_object.side_effect = EndpointConnectionError(endpoint_url="http://s3")
-            storage.delete_images(["projects/1/a", "projects/1/b"])
-        client.delete_object.assert_called_once()
-        self.assertTrue(logs.output[0].endswith(": projects/1/a, thumbs/projects/1/a, projects/1/b, thumbs/projects/1/b"))
+    def test_without_connection_stops_after_one_attempt(self):
+        with patch.object(storage, "client") as client, self.assertLogs(storage.logger, "ERROR"):
+            client.delete_objects.side_effect = EndpointConnectionError(endpoint_url="http://s3")
+            keys = [str(number) for number in range(1500)]
+            self.assertEqual(storage.delete_objects(keys), keys)
+        client.delete_objects.assert_called_once()
 
 
 if __name__ == "__main__":

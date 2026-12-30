@@ -5,6 +5,7 @@ import { api } from "../api";
 import { isLocalUrl, LOCAL_URL_MESSAGE } from "../modelUrl";
 import type { LlmEffort, LlmPresetId, ModelMethod, ModelOptions, Organization, PredictionModel, PredictionRequest, PredictionRequestStatus, ProjectDetail } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
+import { ApiTimingNote } from "../components/PrelabelModels";
 import ConfirmModal from "../components/ConfirmModal";
 import FileDropzone from "../components/FileDropzone";
 import ModelClassesModal from "../components/ModelClassesModal";
@@ -288,6 +289,7 @@ export default function Models({ projectId, navigate }: Props) {
         <label>Nombre<input value={draft.name} maxLength={100} required onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
 
         {draft.method === "api" && <>
+          <ApiTimingNote />
           <label>URL del endpoint<input type="url" value={draft.url} maxLength={255} required placeholder="https://modelo.example/predict" onChange={(event) => setDraft({ ...draft, url: event.target.value })} /></label>
           <ApiKeyField draft={draft} setDraft={setDraft} label="API key del modelo (opcional)" placeholder="Se envía como Authorization: Bearer" />
           <label>Vigencia del token (minutos)<input type="number" min={5} max={1440} value={draft.token_ttl_minutes} required onChange={(event) => setDraft({ ...draft, token_ttl_minutes: Number(event.target.value) })} /><small>Tiempo durante el que el modelo puede descargar imágenes y enviar resultados (5–1440).</small></label>

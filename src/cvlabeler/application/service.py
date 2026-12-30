@@ -41,6 +41,7 @@ from cvlabeler.infrastructure.database import (
     Prediction,
     PredictionRequest,
     Project,
+    ProjectOperation,
     ProjectTypeRecord,
     Resource,
     ResourceTypeRecord,
@@ -378,6 +379,8 @@ def register_user(db: Session, data: RegisterInput) -> User:
 
 def delete_workspace(db: Session, workspace_id: str) -> list[str]:
     workspace = db.get(Workspace, workspace_id)
+    if db.scalar(select(ProjectOperation.id).where(ProjectOperation.workspace_id == workspace_id, ProjectOperation.status.in_(("queued", "running"))).limit(1)):
+        raise ValueError("Espera a que terminen las fusiones y copias de etiquetas en curso del workspace")
     project_ids = list(db.scalars(select(Project.id).where(Project.workspace_id == workspace_id)))
     version_ids = list(db.scalars(select(DatasetVersion.id).where(DatasetVersion.project_id.in_(project_ids))))
     task_ids = list(db.scalars(select(Task.id).where(Task.project_id.in_(project_ids))))
@@ -395,6 +398,7 @@ def delete_workspace(db: Session, workspace_id: str) -> list[str]:
         if (model.config or {}).get("weights_key")
     )
     db.execute(delete(ImportJob).where(ImportJob.workspace_id == workspace_id))
+    db.execute(delete(ProjectOperation).where(ProjectOperation.workspace_id == workspace_id))
     db.execute(delete(IntegrationCredential).where(IntegrationCredential.workspace_id == workspace_id))
     db.execute(delete(PredictionRequest).where(PredictionRequest.project_id.in_(project_ids)))
     db.execute(delete(ModelRecord).where(ModelRecord.project_id.in_(project_ids)))
@@ -710,6 +714,7 @@ def update_project_classes(db: Session, project: Project, data: ClassesUpdateInp
     return classes
 
 
+OPERATION_BATCH = 500  # tasks que se escriben entre dos avances de una fusión o copia
 ACTIVE_REQUEST_STATUSES = ("pending", "received", "queued", "running")
 
 
@@ -754,11 +759,8 @@ def combine_task_work(kept: Task, other: Task, project_type: ProjectType) -> tup
     return {**data, "annotations": annotations}, kept.done or other.done
 
 
-def merge_projects(db: Session, target: Project, sources: list[Project]) -> None:
-    """Mueve jobs, tasks, versiones y modelos de `sources` a `target` y elimina los proyectos origen ya vacíos.
-
-    Una imagen compartida por varios de los proyectos queda en una sola task con las anotaciones de todos.
-    """
+def check_merge(db: Session, target: Project, sources: list[Project]) -> None:
+    """Rechaza una fusión imposible antes de ponerla en cola y de nuevo antes de hacerla."""
     if any(source.project_type != target.project_type for source in sources):
         raise ValueError("Solo se pueden fusionar proyectos del mismo tipo")
     source_ids = [source.id for source in sources]
@@ -770,6 +772,26 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
         select(func.count(DatasetVersion.id)).where(DatasetVersion.project_id.in_([target.id, *source_ids]), DatasetVersion.status.in_(ACTIVE_REQUEST_STATUSES))
     ):
         raise ValueError("Espera a que terminen de crearse las versiones de los proyectos a fusionar")
+    if db.scalar(
+        select(func.count(ImportJob.id)).where(ImportJob.target_project_id.in_([target.id, *source_ids]), ImportJob.status.in_(ACTIVE_REQUEST_STATUSES))
+    ):
+        raise ValueError("Espera a que terminen las importaciones en curso hacia los proyectos a fusionar")
+    classes = [dict(item) for item in target.project_metadata.get("classes", [])]
+    for source in sources:
+        for item in source.project_metadata.get("classes", []):
+            transfer_class(classes, item, ProjectType(target.project_type))
+    if target.project_type == int(ProjectType.VISUAL_QA):
+        merge_questions([target, *sources])
+
+
+def merge_projects(db: Session, target: Project, sources: list[Project], on_progress: Callable[[int], None] = lambda _: None) -> None:
+    """Mueve jobs, tasks, versiones y modelos de `sources` a `target` y elimina los proyectos origen ya vacíos, sin confirmar la transacción.
+
+    Una imagen compartida por varios de los proyectos queda en una sola task con las anotaciones de todos.
+    """
+    check_merge(db, target, sources)
+    source_ids = [source.id for source in sources]
+    processed = 0
     project_type = ProjectType(target.project_type)
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
     version_number = db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == target.id)) or 0
@@ -781,6 +803,10 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
     for source in sources:
         mapping = {item["id"]: transfer_class(classes, item, project_type) for item in source.project_metadata.get("classes", [])}
         for task in db.scalars(select(Task).where(Task.project_id == source.id).options(joinedload(Task.job))).all():
+            if processed % OPERATION_BATCH == 0:
+                db.flush()
+            on_progress(processed)
+            processed += 1
             data = task.data or {"annotations": []}
             annotations = [
                 {**annotation, "class_id": mapping[annotation.get("class_id")]}
@@ -820,14 +846,11 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
     for source in sources:
         db.expire(source, ["jobs"])
         db.delete(source)
-    db.commit()
+    db.flush()
 
 
-def copy_project_labels(db: Session, source: Project, target: Project, user: User, data: LabelCopyInput) -> tuple[LabelingJob, int, int]:
-    """Crea en `target` un job con las imágenes de `source` (los mismos recursos, sin duplicarlos) y las anotaciones de las clases elegidas.
-
-    Devuelve el job, las imágenes copiadas y las omitidas porque ya estaban en `target`.
-    """
+def map_copied_classes(source: Project, target: Project, data: LabelCopyInput) -> tuple[list[dict], dict[int, int]]:
+    """Valida una copia de etiquetas; devuelve las clases que tendrá el destino y la clase destino de cada una de origen."""
     if source.id == target.id:
         raise ValueError("Elige un proyecto destino distinto del origen")
     if source.project_type != target.project_type:
@@ -835,8 +858,6 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
     project_type = ProjectType(target.project_type)
     if project_type in CLASSLESS_PROJECT_TYPES:
         raise ValueError("Este tipo de proyecto no tiene clases que copiar")
-    # Dos copias simultáneas al mismo destino chocarían al crear tasks de la misma imagen.
-    db.refresh(target, with_for_update={"key_share": True})
     source_classes = {item["id"]: item for item in source.project_metadata.get("classes", [])}
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
     mapping: dict[int, int] = {}
@@ -852,6 +873,21 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
             raise ValueError("La clase destino no pertenece al proyecto")
         check_keypoint_template(target_class, source_class, project_type)
         mapping[entry.source_id] = entry.target_id
+    return classes, mapping
+
+
+def copy_project_labels(
+    db: Session, source: Project, target: Project, user_id: str, data: LabelCopyInput, on_progress: Callable[[int, int], None] = lambda *_: None
+) -> tuple[LabelingJob, int, int]:
+    """Crea en `target` un job con las imágenes de `source` (los mismos recursos, sin duplicarlos) y las anotaciones de las clases elegidas.
+
+    Devuelve el job, las imágenes copiadas y las omitidas porque ya estaban en `target`, sin confirmar la transacción.
+    `on_progress` recibe las imágenes copiadas y el total.
+    """
+    # Dos copias simultáneas al mismo destino chocarían al crear tasks de la misma imagen.
+    db.refresh(target, with_for_update={"key_share": True})
+    classes, mapping = map_copied_classes(source, target, data)
+    project_type = ProjectType(target.project_type)
     existing = set(db.scalars(select(Task.resource_id).where(Task.project_id == target.id)))
     plan = []
     skipped = 0
@@ -883,15 +919,18 @@ def copy_project_labels(db: Session, source: Project, target: Project, user: Use
         raise ValueError("Todas las imágenes seleccionadas ya están en el proyecto destino")
     if not plan:
         raise ValueError("Ninguna imagen del origen tiene anotaciones de las clases seleccionadas")
-    job = LabelingJob(tag=data.job_tag.strip(), project_id=target.id, status=int(JobStatus.IN_PROGRESS), assigned_id=user.id)
+    job = LabelingJob(tag=data.job_tag.strip(), project_id=target.id, status=int(JobStatus.IN_PROGRESS), assigned_id=user_id)
     db.add(job)
     db.flush()
-    db.add_all(
-        Task(id=str(uuid4()), resource_id=resource_id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done)
-        for resource_id, annotations, done in plan
-    )
+    for start in range(0, len(plan), OPERATION_BATCH):
+        on_progress(start, len(plan))
+        db.add_all(
+            Task(id=str(uuid4()), resource_id=resource_id, labeling_job_id=job.id, project_id=target.id, data={"annotations": annotations}, done=done)
+            for resource_id, annotations, done in plan[start : start + OPERATION_BATCH]
+        )
+        db.flush()
     target.project_metadata = {**target.project_metadata, "classes": classes}
-    db.commit()
+    db.flush()
     return job, len(plan), skipped
 
 
@@ -982,10 +1021,18 @@ def delete_tasks(db: Session, tasks: list[Task]) -> list[str]:
     return delete_unlinked_resources(db, resource_ids)
 
 
+def delete_version(db: Session, version: DatasetVersion) -> str:
+    """Elimina la versión y devuelve su prefijo S3."""
+    # Directo en la base: el borrado en cascada leería antes todos los ítems con sus anotaciones.
+    db.execute(delete(VersionItem).where(VersionItem.version_id == version.id))
+    db.delete(version)
+    return exporters.version_storage_prefix(version.key)
+
+
 def delete_project_versions(db: Session, project_id: int) -> list[str]:
     versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project_id)).all()
     for version in versions:
-        db.delete(version)
+        delete_version(db, version)
     db.flush()
     return [exporters.version_storage_prefix(version.key) for version in versions]
 

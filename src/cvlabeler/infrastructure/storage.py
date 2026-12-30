@@ -28,6 +28,9 @@ client = boto3.client(
 )
 
 
+DELETE_BATCH = 1000  # máximo de S3 por llamada
+
+
 @cache
 def ensure_bucket() -> None:
     """Crea el bucket si no existe. Solo se comprueba una vez por proceso; un fallo no se recuerda."""
@@ -101,6 +104,27 @@ def thumb_key(key: str) -> str:
 
 def delete_objects(keys: list[str]) -> list[str]:
     """Borra objetos sin propagar los fallos de S3 y devuelve las claves que no se pudieron borrar."""
+    failed = []
+    for start in range(0, len(keys), DELETE_BATCH):
+        batch = keys[start : start + DELETE_BATCH]
+        try:
+            response = client.delete_objects(Bucket=S3_BUCKET, Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True})
+        except ClientError:
+            # No todos los servicios compatibles con S3 admiten el borrado por lotes.
+            failed.extend(delete_one_by_one(batch))
+        except BotoCoreError as error:
+            # Sin conexión, cada lote agotaría sus reintentos: se abandona el resto.
+            failed.extend(keys[start:])
+            logger.error("No se pudieron borrar %s objetos de S3: %s", len(keys) - start, error)
+            break
+        else:
+            if errors := response.get("Errors"):
+                failed.extend(item["Key"] for item in errors)
+                logger.error("S3 rechazó borrar %s objetos (%s): %s", len(errors), errors[0].get("Code"), ", ".join(item["Key"] for item in errors))
+    return failed
+
+
+def delete_one_by_one(keys: list[str]) -> list[str]:
     failed = []
     for index, key in enumerate(keys):
         try:

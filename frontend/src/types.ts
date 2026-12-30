@@ -447,6 +447,23 @@ export interface UniverseProjectDetail extends RoboflowProjectDetail {
   requested_version: number | null;
 }
 
+export interface ProjectOperation {
+  id: string;
+  kind: "merge" | "copy_labels";
+  status: "queued" | "running" | "completed" | "failed";
+  target_project_id: number;
+  source_project_ids: number[];
+  target_name: string;
+  source_names: string[];
+  total: number;
+  processed: number;
+  result: { job_id?: number; copied?: number; skipped?: number };
+  error: string | null;
+  created_at: string;
+}
+
+export const isOperationActive = (item: ProjectOperation) => item.status === "queued" || item.status === "running";
+
 export type ImportSource = "roboflow" | "roboflow_universe";
 export type ImportMode = "clone" | "version";
 export type ImportStatus = "queued" | "running" | "completed" | "failed";

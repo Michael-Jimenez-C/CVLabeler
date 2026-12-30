@@ -126,6 +126,7 @@ class WorkerSlotsTest(unittest.TestCase):
             patch.object(worker, "run_once", side_effect=run_once) as run,
             patch.object(worker, "clean_storage") as clean,
             patch.object(worker, "create_missing_thumbnails"),
+            patch.object(worker, "run_operations"),
         ):
             worker.run_worker(stop, slot, slots)
         return *(run.call_args.kwargs[kind] for kind in ("prelabels", "imports", "dataset_versions")), clean.called

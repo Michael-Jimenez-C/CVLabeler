@@ -273,6 +273,31 @@ class VersionItem(Base):
     task: Mapped[Task | None] = relationship()
 
 
+class ProjectOperation(Base):
+    """Fusión de proyectos o copia de etiquetas en cola para el worker."""
+
+    __tablename__ = "project_operations"
+    __table_args__ = (Index("ix_project_operations_workspace_id_status", "workspace_id", "status"),)
+
+    id: Mapped[str] = mapped_column(UuidText, primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(UuidText, ForeignKey("workspaces.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    # Sin FK: el historial sobrevive a los proyectos, y una fusión elimina los de origen.
+    target_project_id: Mapped[int] = mapped_column(Integer)
+    source_project_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    target_name: Mapped[str] = mapped_column(String(100))
+    source_names: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(UuidText, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class PendingDeletion(Base):
     """Objeto S3 por borrar. Una clave terminada en "/" es un prefijo completo."""
 

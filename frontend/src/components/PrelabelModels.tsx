@@ -21,10 +21,16 @@ export function usePrelabelModels(projectId?: number) {
   return { models, selected, setSelected };
 }
 
+/** Quien implementa la API decide si responde en el momento o más tarde. */
+export function ApiTimingNote() {
+  return <div className="distribution-note api-timing-note"><span>Tu API decide cómo responder: <strong>al momento</strong>, devolviendo los resultados en la misma respuesta, que bloquea la espera (máximo 2 minutos), o <strong>más tarde</strong>, contestando <code>{'{ "status": "received" }'}</code> y enviándolos por partes a <code>results_url</code> mientras el token siga vigente. Para muchas imágenes o modelos lentos es preferible la segunda.</span></div>;
+}
+
 interface Props { models: PredictionModel[]; selected?: number; disabled: boolean; onSelect: (id: number) => void }
 
 export function ModelPicker({ models, selected, disabled, onSelect }: Props) {
-  return <div className="method-options prelabel-models" role="radiogroup" aria-label="Modelo">
+  const isApi = models.find((model) => model.id === selected)?.method === "api";
+  return <><div className="method-options prelabel-models" role="radiogroup" aria-label="Modelo">
     {models.map((model) => {
       const Icon = { api: Webhook, llm: Sparkles, yolo: Cpu }[model.method];
       const detail = model.method === "llm" ? `LLM · ${model.config.model}` : model.method === "yolo" ? `YOLO · ${model.config.weights_name}` : `API externa · ${model.url.replace(/^https?:\/\//, "")}`;
@@ -32,5 +38,5 @@ export function ModelPicker({ models, selected, disabled, onSelect }: Props) {
         <Icon size={18} /><span><strong>{model.name}</strong><small>{detail}</small></span>
       </button>;
     })}
-  </div>;
+  </div>{isApi && <ApiTimingNote />}</>;
 }

@@ -1,12 +1,13 @@
 """Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO, las importaciones y las
-versiones de dataset en cola, reintenta periódicamente los borrados de S3 pendientes, crea al arrancar las miniaturas que faltan y, si está
-libre, mide las imágenes sin dimensiones.
+versiones de dataset en cola, borra de S3 los archivos pendientes, fusiona proyectos y copia etiquetas, crea al
+arrancar las miniaturas que faltan y, si está libre, mide las imágenes sin dimensiones.
 
 El trabajo se reparte en WORKER_CONCURRENCY slots, cada uno con un trabajo a la vez: hilos
 de la app (EMBEDDED_WORKER=true) o procesos de `python -m cvlabeler.worker`. Con tres o más, el 0
 solo preetiqueta y se ocupa del mantenimiento, el 1 solo importa, el 2 solo crea versiones y los demás hacen
-de todo, así que ninguna cola bloquea a otra; con dos, el 1 importa y crea versiones. Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila
-y las que dejan de latir durante STALE_AFTER se vuelven a reclamar, igual que las versiones (las
+de todo, así que ninguna cola bloquea a otra; con dos, el 1 importa y crea versiones. Los borrados de S3 y las
+operaciones de proyectos no ocupan slots: van en hilos propios del 0.
+Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila y las que dejan de latir durante STALE_AFTER se vuelven a reclamar, igual que las versiones (las
 importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
 
@@ -21,7 +22,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, health, importers, versions
+from cvlabeler.application import cleanup, health, importers, operations, versions
 from cvlabeler.application.exporters import make_thumbnail
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
@@ -33,7 +34,8 @@ from cvlabeler.presentation.schemas import PredictionResultInput
 logger = logging.getLogger("cvlabeler.worker")
 
 POLL_SECONDS = 2
-CLEANUP_SECONDS = 300
+CLEANUP_RETRY_SECONDS = 300
+MEASURE_SECONDS = 300
 STALE_AFTER = timedelta(minutes=30)
 MAX_REPORTED_ERRORS = 5
 THUMBNAIL_WORKERS = 4
@@ -151,11 +153,26 @@ def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = T
 
 
 def clean_storage(stop: threading.Event) -> None:
-    try:
-        with SessionLocal() as db:
-            cleanup.purge_pending(db, stop)
-    except Exception:
-        logger.exception("Fallo al revisar los borrados pendientes de S3")
+    while not stop.is_set():
+        try:
+            with SessionLocal() as db:
+                complete = cleanup.purge_pending(db, stop)
+        except Exception:
+            logger.exception("Fallo al revisar los borrados pendientes de S3")
+            complete = False
+        # Tras un fallo se espera más, para no insistir a un S3 que no responde.
+        stop.wait(POLL_SECONDS if complete else CLEANUP_RETRY_SECONDS)
+
+
+def run_operations(stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            worked = operations.run_next(stop)
+        except Exception:
+            logger.exception("Fallo del worker al reclamar operaciones de proyectos; reintentando")
+            worked = False
+        if not worked:
+            stop.wait(POLL_SECONDS)
 
 
 def measure_images() -> bool:
@@ -208,15 +225,17 @@ def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
     kinds = slot_kinds(slot, slots)
     maintenance = slot == 0
     logger.info("Worker de preetiquetado, importaciones y versiones iniciado (slot %s de %s)", slot + 1, slots)
+    operations_thread = threading.Thread(target=run_operations, args=(stop,), name="project-operations", daemon=True)
     if maintenance:
-        # En un hilo aparte: una cola larga no debe retrasarlas.
+        # En hilos aparte: una cola larga no debe retrasarlos.
         threading.Thread(target=create_missing_thumbnails, args=(stop,), name="missing-thumbnails", daemon=True).start()
-    next_cleanup = 0.0
-    measuring = maintenance
+        threading.Thread(target=clean_storage, args=(stop,), name="storage-cleanup", daemon=True).start()
+        operations_thread.start()
+    next_measure = 0.0
+    measuring = False
     while not stop.is_set():
-        if maintenance and time.monotonic() >= next_cleanup:
-            clean_storage(stop)
-            next_cleanup = time.monotonic() + CLEANUP_SECONDS
+        if maintenance and time.monotonic() >= next_measure:
+            next_measure = time.monotonic() + MEASURE_SECONDS
             measuring = True
         try:
             worked = run_once(stop, **kinds)
@@ -227,4 +246,6 @@ def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
             worked = measuring = measure_images()
         if not worked:
             stop.wait(POLL_SECONDS)
+    if maintenance:
+        operations_thread.join()  # deja la operación a medias de nuevo en la cola
     logger.info("Worker de preetiquetado, importaciones y versiones detenido (slot %s de %s)", slot + 1, slots)

@@ -18,6 +18,7 @@ import Questions from "./pages/Questions";
 import Resources from "./pages/Resources";
 import Organization from "./pages/Organization";
 import Account, { type AccountSection } from "./pages/Account";
+import Processes from "./pages/Processes";
 import RoboflowImport from "./pages/RoboflowImport";
 import RoboflowUniverseImport from "./pages/RoboflowUniverseImport";
 
@@ -66,6 +67,7 @@ export default function App() {
   const common = { navigate, onLogout: async () => { await api("/api/auth/logout", { method: "POST" }); setUser(null); navigate("/"); } };
 
   if (path === "/resources") return <Resources {...common} user={user} />;
+  if (path === "/processes") return <Processes {...common} user={user} />;
   if (path === "/organization") return <Organization {...common} user={user} />;
   if (accountMatch) return <Account {...common} user={user} section={(accountMatch[1] || "profile") as AccountSection} />;
   if (path === "/import/roboflow") return <RoboflowImport {...common} user={user} />;

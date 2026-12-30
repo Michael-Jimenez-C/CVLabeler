@@ -87,7 +87,7 @@ El flujo previsto es un job por persona, así que el tablero muestra el nombre d
 
 ## 2026-12-23 — Borrados de S3 pendientes en la base de datos
 
-PostgreSQL y S3 no comparten transacción, así que un fallo de S3 tras confirmar un borrado dejaba archivos huérfanos. Las claves se guardan en `pending_deletions` en la misma transacción que elimina las filas, no solo cuando S3 falla: así también se cubre una caída del proceso entre ambos pasos. La petición sigue intentando el borrado al momento y el worker existente reintenta lo que quede, sin otro servicio ni dependencias. Repetir un borrado es inocuo, por lo que varios workers no necesitan coordinarse.
+PostgreSQL y S3 no comparten transacción, así que un fallo de S3 tras confirmar un borrado dejaba archivos huérfanos. Las claves se guardan en `pending_deletions` en la misma transacción que elimina las filas, no solo cuando S3 falla: así también se cubre una caída del proceso entre ambos pasos. El worker existente hace el borrado (desde 2026-12-30 la petición ya no lo intenta), sin otro servicio ni dependencias. Repetir un borrado es inocuo, por lo que varios workers no necesitan coordinarse.
 
 Esto exige que una clave borrada no se reutilice nunca. Las imágenes ya usaban UUID; el prefijo de las versiones lleva ahora un sufijo aleatorio, porque el número se repite al borrar la última versión y un borrado pendiente habría eliminado la nueva. No se compara el contenido de S3 con la base: listar todo el bucket es costoso y podría borrar subidas aún sin confirmar. Cuándo revisarla: si aparecen huérfanos por otras vías, como una caída del proceso a mitad de una subida.
 
@@ -170,3 +170,11 @@ Crear una versión copia cada imagen en S3, así que con más de 10 000 la petic
 A diferencia de una importación, una versión interrumpida se puede repetir sin duplicar nada, porque escribe los mismos archivos bajo su prefijo; por eso vuelve a la cola en vez de fallar. Empieza desde el principio: reanudarla exigiría guardar el resultado de cada imagen. El último latido identifica al worker que la reclamó, para que uno que se quedó colgado no borre ni cierre la versión que ya continúa otro.
 
 A cambio, la API ya no devuelve `skipped` al crearla y los clientes deben consultar `status` antes de descargar. Cuándo revisarla: si una sola versión tarda demasiado con un S3 lento, copiar varias imágenes a la vez dentro del mismo slot.
+
+## 2026-12-30 — Borrados de S3, fusiones y copias de etiquetas en el worker
+
+Eliminar una versión de 12 000 imágenes esperaba a S3 objeto por objeto dentro de la petición. Como las claves ya quedaban en `pending_deletions`, la petición ahora solo elimina las filas. A cambio, el espacio de S3 se libera unos segundos después y depende de que haya un worker en marcha.
+
+Las fusiones y copias son una sola transacción, así que repetirlas es seguro y un fallo no deja proyectos a medias; el avance se escribe desde otra conexión para que se vea antes de confirmar. Durante una fusión se rechazan los cambios en sus proyectos con 409, porque se perderían al reescribir las tasks. No ocupan slots ni reservan uno: apenas usan memoria y una fusión en espera bloquea a quienes etiquetan, por lo que no debe hacer cola detrás de un preetiquetado.
+
+El preetiquetado por API sigue llamando al modelo dentro de la petición. Quien implementa la API elige entre responder al momento o contestar `received` y enviar los resultados después, y la interfaz lo explica al elegir ese método. Cuándo revisarla: si muchas fusiones con imágenes repetidas (unas 75 por segundo) bloquean demasiado tiempo los proyectos.

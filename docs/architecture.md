@@ -13,12 +13,14 @@ cvlabeler/
 │       ├── worker.py                   # Entrada `python -m cvlabeler.worker`: supervisor y un proceso por slot
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
-│       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
+│       │   ├── claims.py               # Reclamo, latido y avance de los trabajos repetibles del worker
+│       │   ├── cleanup.py              # Borrado de objetos S3 en el worker, con registro en pending_deletions
 │       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash
 │       │   ├── exporters.py            # Raw canónico, exports ZIP/TAR.GZ en streaming, caché y augmentations
 │       │   ├── preprocessing.py        # Preprocesado de versiones: clases, tiling y resize
 │       │   ├── videos.py               # Comprobación, dimensiones y miniatura de los videos subidos
 │       │   ├── label_import.py         # Alta de imágenes ya etiquetadas enviadas por «Subir datos» o clientes externos
+│       │   ├── operations.py           # Fusiones de proyectos y copias de etiquetas en el worker
 │       │   ├── prelabeling.py          # Modelos de preetiquetado: configuración por método, solicitudes, método API y resultados
 │       │   ├── llm_prelabel.py         # Estrategias LLM (cajas y captions) con presets Claude y compatible con OpenAI
 │       │   ├── masks.py                # Geometría de máscaras: huecos, área, rasterizado y recorte
@@ -26,7 +28,7 @@ cvlabeler/
 │       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
 │       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
 │       │   ├── versions.py             # Creación de versiones de dataset en el worker
-│       │   └── worker.py               # Cola de preetiquetado, importaciones y versiones, borrados S3 pendientes y medición de imágenes, en background (hilo embebido o proceso aparte)
+│       │   └── worker.py               # Colas de preetiquetado, importaciones, versiones y operaciones de proyectos, borrados S3 pendientes y medición de imágenes, en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
@@ -70,6 +72,7 @@ cvlabeler/
 │   │       ├── Health.tsx              # Balance de clases, mapa de calor, tamaños y anotaciones sospechosas
 │   │       ├── Upload.tsx              # Subida de imágenes e importación de datasets COCO/YOLO a un job
 │   │       ├── VideoUpload.tsx         # Paso intermedio de video: dividir en frames, etiquetar con keyframes o subirlo completo
+│   │       ├── Processes.tsx           # Procesos en segundo plano: fusiones y copias de etiquetas
 │   │       ├── Versions.tsx            # Versiones de dataset, creación, descarga y borrado
 │   │       ├── Models.tsx              # Modelos de preetiquetado, solicitudes recientes y contrato de integración
 │   │       ├── JobGrid.tsx             # Imágenes, progreso y filtros de un job

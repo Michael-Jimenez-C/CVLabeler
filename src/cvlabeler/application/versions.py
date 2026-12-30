@@ -7,14 +7,14 @@ su prefijo, así que las que quedan sin latido durante STALE_AFTER se vuelven a 
 
 import logging
 import threading
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from cvlabeler.application import cleanup
+from cvlabeler.application.claims import Claim, Interrupted, Lost, claim_next
 from cvlabeler.application.exporters import ExportItem, store_raw_version, version_storage_prefix
 from cvlabeler.domain import ResourceType
 from cvlabeler.infrastructure import storage
@@ -23,66 +23,11 @@ from cvlabeler.infrastructure.database import DatasetVersion, Project, Resource,
 logger = logging.getLogger("cvlabeler.worker")
 
 STALE_AFTER = timedelta(minutes=30)
-PROGRESS_SECONDS = 2
 MAX_REPORTED_NAMES = 5
 
 
-class VersionInterrupted(Exception):
-    """El worker se está deteniendo."""
-
-
-class VersionLost(Exception):
-    """La versión se eliminó o la reclamó otro worker."""
-
-
-def claimable(now: datetime):
-    return or_(
-        DatasetVersion.status == "queued",
-        and_(DatasetVersion.status == "running", DatasetVersion.heartbeat_at < now - STALE_AFTER),
-    )
-
-
 def claim_next_version(db: Session) -> DatasetVersion | None:
-    now = datetime.now(timezone.utc)
-    candidate = db.scalar(select(DatasetVersion.id).where(claimable(now)).order_by(DatasetVersion.id).limit(1).with_for_update(skip_locked=True))
-    if candidate is None:
-        db.rollback()
-        return None
-    db.execute(update(DatasetVersion).where(DatasetVersion.id == candidate).values(status="running", heartbeat_at=now, processed=0, error=None))
-    db.commit()
-    return db.get(DatasetVersion, candidate, populate_existing=True)
-
-
-class Claim:
-    """Versión reclamada por este worker. El último latido la identifica: si cambió en la base, ya no es suya."""
-
-    def __init__(self, db: Session, version: DatasetVersion, stop: threading.Event):
-        self.db = db
-        self.version_id = version.id
-        self.heartbeat = version.heartbeat_at
-        self.stop = stop
-        self.last = time.monotonic()
-
-    def save(self, **values) -> None:
-        """Actualiza la versión sin confirmar la transacción."""
-        now = datetime.now(timezone.utc)
-        updated = self.db.execute(
-            update(DatasetVersion)
-            .where(DatasetVersion.id == self.version_id, DatasetVersion.status == "running", DatasetVersion.heartbeat_at == self.heartbeat)
-            .values(heartbeat_at=now, **values)
-            .execution_options(synchronize_session=False)
-        ).rowcount
-        if not updated:
-            raise VersionLost()
-        self.heartbeat = now
-
-    def progress(self, processed: int) -> None:
-        if self.stop.is_set():
-            raise VersionInterrupted()
-        if time.monotonic() - self.last >= PROGRESS_SECONDS:
-            self.save(processed=processed)
-            self.db.commit()
-            self.last = time.monotonic()
+    return claim_next(db, DatasetVersion, STALE_AFTER)
 
 
 def skipped_message(names: list[str]) -> str | None:
@@ -140,12 +85,12 @@ def process_version(db: Session, version: DatasetVersion, stop: threading.Event)
     try:
         try:
             build(db, version, prefix, claim)
-        except VersionInterrupted:
+        except Interrupted:
             db.rollback()
             claim.save(status="queued", processed=0)
             db.commit()
             logger.info("Versión %s devuelta a la cola al detener el worker", version_id)
-        except VersionLost:
+        except Lost:
             raise
         except ValueError as error:
             fail(db, claim, prefix, str(error))
@@ -155,7 +100,7 @@ def process_version(db: Session, version: DatasetVersion, stop: threading.Event)
         except Exception:
             logger.exception("Error inesperado al crear la versión %s", version_id)
             fail(db, claim, prefix, "Error inesperado del worker; revisa sus logs")
-    except VersionLost:
+    except Lost:
         db.rollback()
         if db.scalar(select(DatasetVersion.id).where(DatasetVersion.id == version_id)) is None:
             # Se eliminó durante el proceso: se borra también lo subido después de eliminarla.
