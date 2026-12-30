@@ -44,6 +44,7 @@ cvlabeler/
 │   │   ├── App.tsx                     # Sesión, registro, login y enrutamiento de la SPA
 │   │   ├── api.ts                      # Cliente fetch y manejo común de errores
 │   │   ├── dataset.ts                  # Conversión de datasets COCO y YOLO al formato de `labels`
+│   │   ├── imagePreload.ts             # Precarga en segundo plano de las imágenes cercanas en el editor
 │   │   ├── modelUrl.ts                 # Detección de URLs locales en el formulario de modelos
 │   │   ├── zip.ts                      # Lectura de ZIP en el navegador, sin dependencias
 │   │   ├── mask.ts                     # Pintar y borrar máscaras: rasterizado en canvas y extracción de contornos

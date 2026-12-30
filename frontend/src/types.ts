@@ -290,6 +290,7 @@ export interface TaskDetail extends Task {
   classes: LabelClass[];
   questions: ProjectQuestion[];
   task_ids: string[];
+  video_ids: string[]; // las de `task_ids` cuyo recurso es un video
 }
 
 export interface TagCount {

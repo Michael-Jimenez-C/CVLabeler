@@ -80,7 +80,7 @@ Además de la sesión, las operaciones de esta tabla aceptan `Authorization: Bea
 | `POST /api/jobs/{job_id}/assignment` | Autoasigna o divide el job entre miembros |
 | `DELETE /api/jobs/{job_id}` | Elimina job, tareas, recursos asociados y objetos S3 |
 | `POST /api/jobs/{job_id}/tasks` | Sube de 1 a 100 imágenes y crea recursos/tasks; devuelve las tasks creadas con `file_index` (posición en `files`) y omite las imágenes que ya están en el proyecto; rechaza con 409 si el job está en `review` o `dataset` |
-| `GET /api/tasks/{task_id}` | Detalle, tipo de proyecto, clases/plantillas, caption, `qa`, preguntas base (`questions`), estado del job y orden de navegación |
+| `GET /api/tasks/{task_id}` | Detalle, tipo de proyecto, clases/plantillas, caption, `qa`, preguntas base (`questions`), estado del job, orden de navegación (`task_ids`) y cuáles de esas tasks son videos (`video_ids`) |
 | `PUT /api/tasks/{task_id}/annotations` | Valida y guarda anotaciones/caption/`qa` y `done` según el tipo de proyecto |
 | `POST /api/tasks/{task_id}/review` | Aprueba (`done=true`) o rechaza (`done=false`) una task; solo con el job en `review`, conserva las anotaciones |
 | `POST /api/jobs/{job_id}/finish-review` | Cierra la revisión: las rechazadas pasan a un job nuevo `· rechazadas` en `in_progress` con el mismo asignado y el original va a `dataset`; si todas fueron rechazadas, el job completo vuelve a `in_progress` |

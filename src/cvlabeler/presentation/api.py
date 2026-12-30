@@ -1591,7 +1591,9 @@ async def upload_tasks(
 async def get_task(task_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         task = user_task(db, user, task_id, workspace_id)
-        siblings = db.scalars(select(Task.id).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)).all()
+        siblings = db.execute(
+            select(Task.id, Resource.type).join(Task.resource).where(Task.labeling_job_id == task.labeling_job_id).order_by(Task.resource_id)
+        ).all()
         return {
             **task_dict(task),
             "job_id": task.labeling_job_id,
@@ -1600,7 +1602,8 @@ async def get_task(task_id: UuidStr, db: Session = Depends(get_db), user: User =
             "project_type_id": task.job.project.project_type,
             "classes": task.job.project.project_metadata.get("classes", []),
             "questions": project_questions(task.job.project),
-            "task_ids": siblings,
+            "task_ids": [sibling_id for sibling_id, _ in siblings],
+            "video_ids": [sibling_id for sibling_id, kind in siblings if kind == int(ResourceType.VIDEO)],
         }
 
     return await to_thread(work)
