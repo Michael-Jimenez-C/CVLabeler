@@ -161,7 +161,8 @@ CREATE TABLE IF NOT EXISTS version_items (
     task_id UUID REFERENCES tasks(id) ON DELETE SET NULL,
     split VARCHAR(5) NOT NULL,
     data JSONB NOT NULL,
-    thumb VARCHAR(255)
+    thumb VARCHAR(255),
+    augmented_thumb VARCHAR(255)
 );
 
 CREATE INDEX IF NOT EXISTS ix_version_items_version_id_split ON version_items (version_id, split);
@@ -246,6 +247,7 @@ COMMENT ON COLUMN dataset_versions.heartbeat_at IS 'Último latido del worker, q
 COMMENT ON COLUMN dataset_versions.token IS 'Token de descarga de la versión; habilita GET /api/versions/{id}/download sin sesión hasta token_expires_at (7 días; renovable con POST /api/versions/{id}/token).';
 COMMENT ON COLUMN version_items.task_id IS 'Referencia a la task origen; SET NULL si la task se elimina (la versión conserva su propia copia S3 de la imagen).';
 COMMENT ON COLUMN version_items.thumb IS 'Clave S3 de la miniatura propia de la versión (JPEG 256px); null si no se pudo generar.';
+COMMENT ON COLUMN version_items.augmented_thumb IS 'Clave S3 de la miniatura de su primera copia aumentada; null si no tiene copias o miniatura.';
 COMMENT ON TABLE models IS 'Modelos de preetiquetado de un proyecto. method: api, llm o yolo (valores en cvlabeler.domain.MODEL_METHODS); url es el endpoint (api) o la URL base del proveedor (llm).';
 COMMENT ON COLUMN models.config IS 'Configuración del método: body (api), preset claude|gemini|openai/model/effort/instructions (llm) o confidence/class_map/weights_key/weights_name/class_names (yolo).';
 COMMENT ON COLUMN models.api_key IS 'Secreto enviado al modelo (api, opcional) o token del proveedor LLM (obligatorio), cifrado con AES-256-GCM (formato enc:v1:...) con ENCRIPTION_SECRET_KEY; nunca se devuelve por la API (solo has_api_key).';

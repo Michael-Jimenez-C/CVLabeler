@@ -64,10 +64,13 @@ def build(db: Session, version: DatasetVersion, prefix: str, claim: Claim) -> No
     if len(skipped) == len(rows):
         raise ValueError("No se pudo leer ninguna imagen de la versión")
     item_ids = {item.task_id: item.id for item, _ in rows}
-    for index, (task_id, thumbnail) in enumerate(thumbs):
+    for index, (task_id, thumbnail, augmented) in enumerate(thumbs):
         key = f"{prefix}thumbs/{index:03d}.jpg"
         storage.upload_bytes(key, thumbnail)
-        db.execute(update(VersionItem).where(VersionItem.id == item_ids[task_id]).values(thumb=key))
+        augmented_key = f"{prefix}thumbs/{index:03d}_aug.jpg" if augmented else None
+        if augmented:
+            storage.upload_bytes(augmented_key, augmented)
+        db.execute(update(VersionItem).where(VersionItem.id == item_ids[task_id]).values(thumb=key, augmented_thumb=augmented_key))
     claim.save(status="completed", processed=len(rows), message=skipped_message(skipped))
     db.commit()
 

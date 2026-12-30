@@ -56,7 +56,7 @@ class VideoExportTest(unittest.TestCase):
             _, skipped, thumbs = store_raw_version(project, [item], "v/raw/", [{"type": "horizontal_flip", "probability": 1}], 2, {"image": {"tile": None}})
         storage.copy_image.assert_called_once_with("clave", "v/raw/videos/train/00001_a.mp4")
         storage.download_image.assert_called_once_with("miniatura")
-        self.assertEqual((skipped, thumbs), ([], [("t", b"jpg")]))
+        self.assertEqual((skipped, thumbs), ([], [("t", b"jpg", None)]))
 
     def test_coco_separates_videos_from_images(self):
         project = Project(name="p", project_type=int(ProjectType.IMAGE_CAPTIONING), project_metadata={"classes": []})

@@ -169,7 +169,7 @@ Crear una versión copia cada imagen en S3, así que con más de 10 000 la petic
 
 A diferencia de una importación, una versión interrumpida se puede repetir sin duplicar nada, porque escribe los mismos archivos bajo su prefijo; por eso vuelve a la cola en vez de fallar. Empieza desde el principio: reanudarla exigiría guardar el resultado de cada imagen. El último latido identifica al worker que la reclamó, para que uno que se quedó colgado no borre ni cierre la versión que ya continúa otro.
 
-A cambio, la API ya no devuelve `skipped` al crearla y los clientes deben consultar `status` antes de descargar. Cuándo revisarla: si una sola versión tarda demasiado con un S3 lento, copiar varias imágenes a la vez dentro del mismo slot.
+A cambio, la API ya no devuelve `skipped` al crearla y los clientes deben consultar `status` antes de descargar.
 
 ## 2026-12-30 — Borrados de S3, fusiones y copias de etiquetas en el worker
 
@@ -178,3 +178,9 @@ Eliminar una versión de 12 000 imágenes esperaba a S3 objeto por objeto dentro
 Las fusiones y copias son una sola transacción, así que repetirlas es seguro y un fallo no deja proyectos a medias; el avance se escribe desde otra conexión para que se vea antes de confirmar. Durante una fusión se rechazan los cambios en sus proyectos con 409, porque se perderían al reescribir las tasks. No ocupan slots ni reservan uno: apenas usan memoria y una fusión en espera bloquea a quienes etiquetan, por lo que no debe hacer cola detrás de un preetiquetado.
 
 El preetiquetado por API sigue llamando al modelo dentro de la petición. Quien implementa la API elige entre responder al momento o contestar `received` y enviar los resultados después, y la interfaz lo explica al elegir ese método. Cuándo revisarla: si muchas fusiones con imágenes repetidas (unas 75 por segundo) bloquean demasiado tiempo los proyectos.
+
+## 2026-12-30 — Varias imágenes a la vez dentro de cada versión
+
+S3 no tiene una petición que devuelva varios objetos, pero sí admite muchas simultáneas. Cada versión procesa 8 imágenes a la vez en hilos y recoge los resultados en orden, así que los nombres, el `annotations.json` y las miniaturas no dependen de cuál termine antes. Solo el hilo principal usa la base de datos, y ante un error o una parada se espera a los demás para que nada se suba después de borrar el prefijo.
+
+Cuando la versión solo copia, las dimensiones salen de `resources` y la imagen no se descarga. A cambio, un archivo dañado después de medirlo se copia en lugar de omitirse. Con preprocesado o aumentos hay hasta 8 imágenes decodificadas en memoria por versión. Cuándo revisarla: si los aumentos siguen siendo lentos, usar procesos, porque dependen de la CPU y los hilos apenas los aceleran.

@@ -1272,12 +1272,18 @@ def job_dict(db: Session, job: LabelingJob) -> dict:
 def version_dicts(db: Session, versions: list[DatasetVersion]) -> list[dict]:
     """Resumen de varias versiones con una sola consulta de conteos, sin leer sus ítems."""
     splits = {version.id: {"train": 0, "valid": 0, "test": 0} for version in versions}
-    for version_id, split, count in db.execute(
-        select(VersionItem.version_id, VersionItem.split, func.count())
+    file_splits = {version.id: {"train": 0, "valid": 0, "test": 0} for version in versions}
+    configs = {version.id: version.config for version in versions}
+    for version_id, split, count, videos in db.execute(
+        select(VersionItem.version_id, VersionItem.split, func.count(), func.count().filter(Resource.type == int(ResourceType.VIDEO)))
+        .outerjoin(Task, VersionItem.task_id == Task.id)
+        .outerjoin(Resource, Task.resource_id == Resource.id)
         .where(VersionItem.version_id.in_(splits))
         .group_by(VersionItem.version_id, VersionItem.split)
     ):
         splits[version_id][split] = count
+        # ponytail: se deduce de la configuración, sin restar las omitidas; un video cuya task se borró cuenta como imagen.
+        file_splits[version_id][split] = exporters.generated_count(configs[version_id], split, count - videos, videos)
     return [
         {
             "id": version.id,
@@ -1294,6 +1300,8 @@ def version_dicts(db: Session, versions: list[DatasetVersion]) -> list[dict]:
             "created_by": version.creator.name,
             "image_count": sum(splits[version.id].values()),
             "splits": splits[version.id],
+            "file_count": sum(file_splits[version.id].values()),
+            "file_splits": file_splits[version.id],
         }
         for version in versions
     ]

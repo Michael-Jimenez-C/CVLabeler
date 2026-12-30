@@ -257,7 +257,7 @@ class DatasetVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     project: Mapped[Project] = relationship()
     creator: Mapped[User] = relationship()
-    items: Mapped[list["VersionItem"]] = relationship(cascade="all, delete-orphan")
+    items: Mapped[list["VersionItem"]] = relationship(cascade="all, delete-orphan", order_by="VersionItem.id")
 
 
 class VersionItem(Base):
@@ -270,6 +270,7 @@ class VersionItem(Base):
     split: Mapped[str] = mapped_column(String(5))
     data: Mapped[dict] = mapped_column(JSONB, default=lambda: {"annotations": []})
     thumb: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    augmented_thumb: Mapped[str | None] = mapped_column(String(255), nullable=True)
     task: Mapped[Task | None] = relationship()
 
 

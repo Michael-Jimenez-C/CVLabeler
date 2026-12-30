@@ -2,11 +2,15 @@ import io
 import json
 import struct
 import tarfile
+import threading
 import zipfile
+from collections import deque
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
+from itertools import islice
 from pathlib import Path
 from typing import Callable, TypedDict
 
@@ -23,6 +27,7 @@ from cvlabeler.infrastructure.database import Project
 
 THUMB_LIMIT = 12
 THUMB_SIZE = 512
+VERSION_WORKERS = 8  # imágenes a la vez por versión; cada una ocupa memoria decodificada si hay preprocesado o aumentos
 
 
 @dataclass
@@ -33,7 +38,7 @@ class ExportItem:
     split: str
     data: dict
     resource_type: ResourceType = ResourceType.IMAGE
-    width: int = 0  # solo para videos; las imágenes se miden al exportar
+    width: int = 0  # 0 si se desconoce: las imágenes se descargan para medirlas
     height: int = 0
 
 
@@ -311,6 +316,14 @@ def version_storage_prefix(key: str) -> str:
     return key.removesuffix("raw/annotations.json") if is_raw_version(key) else key.rsplit("/", 1)[0] + "/"
 
 
+def generated_count(config: dict, split: str, images: int, videos: int) -> int:
+    """Archivos que salen de los ítems de un split: teselas y copias aumentadas; los videos se copian tal cual."""
+    tile = (config.get("preprocessing", {}).get("image") or {}).get("tile")
+    tiles = tile["columns"] * tile["rows"] if tile else 1
+    copies = config["augmentation_copies"] if split == "train" and config.get("augmentations") else 0
+    return images * tiles * (1 + copies) + videos
+
+
 def make_thumbnail(data: bytes) -> bytes | None:
     try:
         with Image.open(io.BytesIO(data)) as image:
@@ -443,6 +456,105 @@ def augment_image(image: Image.Image, annotations: dict, steps: list[dict], seed
     return encode_jpeg(Image.fromarray(transformed["image"])), augmented, width, height
 
 
+@dataclass
+class StoredItem:
+    """Resultado de guardar un ítem de la versión: el original y sus variantes, o nada si se omitió."""
+
+    entries: list[ImageEntry] = field(default_factory=list)
+    data: dict[str, dict] = field(default_factory=dict)  # anotaciones de las variantes, por id
+    thumbnail: bytes | None = None
+    augmented_thumbnail: bytes | None = None  # de la primera copia aumentada
+    skipped: bool = False
+
+
+def store_item(
+    index: int,
+    item: ExportItem,
+    prefix: str,
+    augmentations: list[dict] | None,
+    augmentation_copies: int,
+    preprocessing: dict | None,
+    want_thumbnail: bool,
+    cancelled: threading.Event,
+) -> StoredItem:
+    """Copia o genera los archivos de un ítem. Se ejecuta en un hilo: no usa la base de datos ni estado compartido."""
+    result = StoredItem()
+    if item.resource_type == ResourceType.VIDEO:
+        # Los videos se copian tal cual: el preprocesado y las augmentations son solo para imágenes.
+        file_name = f"videos/{item.split}/{index:05d}_{Path(item.resource_name).name}"
+        if not copy_original(item, prefix + file_name):
+            return StoredItem(skipped=True)
+        result.entries.append({"task_id": item.task_id, "file_name": file_name, "width": item.width, "height": item.height})
+        if want_thumbnail:
+            with suppress(ClientError):  # sin miniatura, la versión se crea igual
+                result.thumbnail = storage.download_image(storage.thumb_key(item.resource_prefix))[0]
+        return result
+    # La configuración va por tipo de recurso.
+    steps = (preprocessing or {}).get(RESOURCE_TYPE_NAMES[item.resource_type])
+    augmented = bool(augmentations) and item.split == "train"
+    width, height = item.width, item.height
+    image = None
+    if steps or augmented or want_thumbnail or not (width and height):
+        try:
+            data, _ = storage.download_image(item.resource_prefix)
+        except ClientError as error:
+            # Se pudo eliminar mientras se creaba la versión.
+            if not storage.is_missing(error):
+                raise
+            return StoredItem(skipped=True)
+        try:
+            width, height = image_dimensions(data)
+        except ValueError:
+            return StoredItem(skipped=True)
+        if want_thumbnail:
+            result.thumbnail = make_thumbnail(data)
+        if steps or augmented:
+            with Image.open(io.BytesIO(data)) as source:
+                image = source.convert("RGB")
+    folder, stem = f"images/{item.split}/{index:05d}_", Path(item.resource_name).stem
+    if steps:
+        variants = preprocess_image(image, item.data, steps)
+    else:
+        # Sin preprocesado se copia el archivo original, sin recomprimirlo.
+        file_name = folder + Path(item.resource_name).name
+        if not copy_original(item, prefix + file_name):
+            return StoredItem(skipped=True)
+        result.entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
+        variants = [("", image, item.data)]
+    for suffix, variant, variant_data in variants:
+        variant_id = item.task_id + suffix
+        if steps:
+            file_name = f"{folder}{stem}{suffix}.jpg"
+            storage.upload_bytes(prefix + file_name, encode_jpeg(variant))
+            result.data[variant_id] = variant_data
+            result.entries.append({"task_id": variant_id, "file_name": file_name, "width": variant.width, "height": variant.height})
+        if not augmented:
+            continue
+        for copy_index in range(1, augmentation_copies + 1):
+            if cancelled.is_set():
+                return result
+            augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(variant, variant_data, augmentations)
+            task_id = f"{variant_id}:augmented:{copy_index}"
+            augmented_name = f"{folder}{stem}{suffix}_aug_{copy_index:02d}.jpg"
+            storage.upload_bytes(prefix + augmented_name, augmented_data)
+            if want_thumbnail and result.augmented_thumbnail is None:
+                result.augmented_thumbnail = make_thumbnail(augmented_data)
+            result.data[task_id] = augmented_annotations
+            result.entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
+    return result
+
+
+def copy_original(item: ExportItem, key: str) -> bool:
+    """Copia el archivo dentro de S3; devuelve `False` si ya no existe."""
+    try:
+        storage.copy_image(item.resource_prefix, key)
+    except ClientError as error:
+        if not storage.is_missing(error):
+            raise
+        return False
+    return True
+
+
 def store_raw_version(
     project: Project,
     items: list[ExportItem],
@@ -451,81 +563,41 @@ def store_raw_version(
     augmentation_copies: int = 1,
     preprocessing: dict | None = None,
     on_progress: Callable[[int], None] = lambda _: None,
-) -> tuple[str, list[str], list[tuple[str, bytes]]]:
+) -> tuple[str, list[str], list[tuple[str, bytes, bytes | None]]]:
     """Guarda las imágenes y el `annotations.json` bajo `prefix`; repetirla con el mismo prefijo sobrescribe los mismos archivos.
 
-    `on_progress` recibe los ítems ya procesados antes de cada uno y al terminar; puede lanzar una excepción para interrumpir.
+    Devuelve la clave del JSON, los nombres omitidos y hasta THUMB_LIMIT miniaturas: (task, original, aumentada si la hay).
+    Procesa VERSION_WORKERS ítems a la vez y recoge los resultados en orden. `on_progress` se llama siempre desde el
+    hilo que invoca, con los ítems ya recogidos, antes de cada uno y al terminar; puede lanzar una excepción para
+    interrumpir. Ante cualquier error se espera a los hilos, de modo que nada se sube después de salir.
     """
     entries: list[ImageEntry] = []
     skipped: list[str] = []
-    thumbs: list[tuple[str, bytes]] = []
+    thumbs: list[tuple[str, bytes, bytes | None]] = []
     data_by_task = {item.task_id: item.data for item in items}
-    for index, item in enumerate(items, start=1):
-        on_progress(index - 1)
-        if item.resource_type == ResourceType.VIDEO:
-            # Los videos se copian tal cual: el preprocesado y las augmentations son solo para imágenes.
-            file_name = f"videos/{item.split}/{index:05d}_{Path(item.resource_name).name}"
-            try:
-                storage.copy_image(item.resource_prefix, prefix + file_name)
-            except ClientError as error:
-                if not storage.is_missing(error):
-                    raise
+    remaining = iter(enumerate(items, start=1))
+    pending: deque[tuple[ExportItem, Future[StoredItem]]] = deque()
+    cancelled = threading.Event()
+    pool = ThreadPoolExecutor(VERSION_WORKERS, thread_name_prefix="version")
+    try:
+        for processed in range(len(items)):
+            on_progress(processed)
+            for index, item in islice(remaining, VERSION_WORKERS * 2 - len(pending)):
+                want_thumbnail = len(thumbs) < THUMB_LIMIT
+                arguments = (index, item, prefix, augmentations, augmentation_copies, preprocessing, want_thumbnail, cancelled)
+                pending.append((item, pool.submit(store_item, *arguments)))
+            item, future = pending.popleft()
+            result = future.result()
+            if result.skipped:
                 skipped.append(item.resource_name)
                 continue
-            entries.append({"task_id": item.task_id, "file_name": file_name, "width": item.width, "height": item.height})
-            if len(thumbs) < THUMB_LIMIT:
-                with suppress(ClientError):  # sin miniatura, la versión se crea igual
-                    thumbs.append((item.task_id, storage.download_image(storage.thumb_key(item.resource_prefix))[0]))
-            continue
-        try:
-            data, _ = storage.download_image(item.resource_prefix)
-        except ClientError as error:
-            # Se pudo eliminar mientras se creaba la versión.
-            if not storage.is_missing(error):
-                raise
-            skipped.append(item.resource_name)
-            continue
-        try:
-            width, height = image_dimensions(data)
-        except ValueError:
-            skipped.append(item.resource_name)
-            continue
-        if len(thumbs) < THUMB_LIMIT:
-            thumbnail = make_thumbnail(data)
-            if thumbnail:
-                thumbs.append((item.task_id, thumbnail))
-        # La configuración va por tipo de recurso.
-        steps = (preprocessing or {}).get(RESOURCE_TYPE_NAMES[item.resource_type])
-        augmented = bool(augmentations) and item.split == "train"
-        folder, stem = f"images/{item.split}/{index:05d}_", Path(item.resource_name).stem
-        image = None
-        if steps or augmented:
-            with Image.open(io.BytesIO(data)) as source:
-                image = source.convert("RGB")
-        if steps:
-            variants = preprocess_image(image, item.data, steps)
-        else:
-            # Sin preprocesado se copia el archivo original, sin recomprimirlo.
-            file_name = folder + Path(item.resource_name).name
-            storage.copy_image(item.resource_prefix, prefix + file_name)
-            entries.append({"task_id": item.task_id, "file_name": file_name, "width": width, "height": height})
-            variants = [("", image, item.data)]
-        for suffix, variant, variant_data in variants:
-            variant_id = item.task_id + suffix
-            if steps:
-                file_name = f"{folder}{stem}{suffix}.jpg"
-                storage.upload_bytes(prefix + file_name, encode_jpeg(variant))
-                data_by_task[variant_id] = variant_data
-                entries.append({"task_id": variant_id, "file_name": file_name, "width": variant.width, "height": variant.height})
-            if not augmented:
-                continue
-            for copy_index in range(1, augmentation_copies + 1):
-                augmented_data, augmented_annotations, augmented_width, augmented_height = augment_image(variant, variant_data, augmentations)
-                task_id = f"{variant_id}:augmented:{copy_index}"
-                augmented_name = f"{folder}{stem}{suffix}_aug_{copy_index:02d}.jpg"
-                storage.upload_bytes(prefix + augmented_name, augmented_data)
-                data_by_task[task_id] = augmented_annotations
-                entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
+            entries.extend(result.entries)
+            data_by_task.update(result.data)
+            if result.thumbnail and len(thumbs) < THUMB_LIMIT:
+                thumbs.append((item.task_id, result.thumbnail, result.augmented_thumbnail))
+    finally:
+        cancelled.set()
+        pool.shutdown(cancel_futures=True)
     on_progress(len(items))
     augmentation_config = {"copies_per_training_image": augmentation_copies, "steps": augmentations} if augmentations else None
     for name, content in raw_files(project, entries, data_by_task, augmentation_config, preprocessing).items():

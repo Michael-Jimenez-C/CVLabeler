@@ -1022,6 +1022,7 @@ async def get_version(version_id: int, db: Session = Depends(get_db), user: User
                 "split": item.split,
                 "annotated": has_labels(item.data),
                 "thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}" if item.thumb else None,
+                "augmented_thumb_url": f"/api/versions/{version.id}/thumbs/{item.id}?augmented=true" if item.augmented_thumb else None,
             }
             for item in version.items
         ]
@@ -1051,6 +1052,7 @@ async def version_thumb(
     version_id: int,
     item_id: int,
     request: Request,
+    augmented: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     workspace_id: str = Depends(current_workspace_id),
@@ -1059,9 +1061,11 @@ async def version_thumb(
         version = version_or_404(db, version_id)
         user_project(db, user, version.project_id, workspace_id)
         item = db.get(VersionItem, item_id)
-        if item is None or item.version_id != version.id or not item.thumb:
+        key = None
+        if item is not None and item.version_id == version.id:
+            key = item.augmented_thumb if augmented else item.thumb
+        if not key:
             raise HTTPException(status_code=404, detail="Miniatura no encontrada")
-        key = item.thumb
         db.close()  # no retener la conexión mientras responde S3
         return redirect_to_s3(key, request) or stream_s3_image(key)
 

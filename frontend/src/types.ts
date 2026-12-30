@@ -220,6 +220,9 @@ export interface DatasetVersion {
   created_by: string;
   image_count: number;
   splits: Record<DatasetSplit, number>;
+  /** Archivos generados: incluyen teselas y copias aumentadas. */
+  file_count: number;
+  file_splits: Record<DatasetSplit, number>;
 }
 
 export interface VersionItem {
@@ -227,6 +230,7 @@ export interface VersionItem {
   split: DatasetSplit;
   annotated: boolean;
   thumb_url: string | null;
+  augmented_thumb_url: string | null;
 }
 
 export interface VersionDetail extends DatasetVersion {

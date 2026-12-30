@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob, backUrl, retryViaBackend } from "../api";
 import { isImageLevel } from "../types";
@@ -16,6 +16,11 @@ function VersionProgress({ version }: { version: DatasetVersion }) {
     {version.status !== "completed" && <span className={`request-status ${version.status}`}>{STATUS_LABELS[version.status]}{version.status === "running" ? ` ${version.processed}/${version.image_count}` : ""}</span>}
     {version.status === "running" && <progress className="import-progress" aria-label={`Progreso de v${version.number}`} max={version.image_count} value={version.processed} />}
   </>;
+}
+
+function VersionSource({ version }: { version: DatasetVersion }) {
+  if (version.file_count === version.image_count) return null;
+  return <p className="import-note">Generadas a partir de {version.image_count} imágenes del proyecto, con el preprocesado y las augmentations de la versión.</p>;
 }
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
@@ -85,7 +90,7 @@ export default function Versions({ projectId, navigate }: Props) {
         {versions.map((version) => <button key={version.id} className={`version-item ${selectedId === version.id ? "selected" : ""}`} onClick={() => setSelectedId(version.id)}>
           <span className="version-badge">v{version.number}</span>
           <strong>{version.name}</strong>
-          <small>{version.created_by} · {version.image_count} imágenes</small>
+          <small>{version.created_by} · {version.file_count} imágenes</small>
           <VersionProgress version={version} />
         </button>)}
       </aside>
@@ -94,7 +99,8 @@ export default function Versions({ projectId, navigate }: Props) {
           <div><span className="eyebrow">DATASET VERSION</span><h2><span className="version-badge">v{selected.number}</span> {selected.name}</h2><p>Por {selected.created_by} · {new Date(selected.created_at).toLocaleString("es-CO")}</p></div>
           <div className="header-actions"><button className="secondary danger-button" onClick={() => setDeleting(selected)}><Trash2 size={16} /> {isActive(selected) ? "Cancelar" : "Eliminar"}</button></div>
         </div>
-        <h3 className="version-section-title">{selected.image_count} imágenes en total</h3>
+        <h3 className="version-section-title">{selected.file_count} imágenes en total</h3>
+        <VersionSource version={selected} />
         <VersionProgress version={selected} />
         {selected.error ? <div className="error-message">{selected.error}</div> : <p className="import-note">La versión se crea en segundo plano: puedes salir de esta página y volver más tarde. Se podrá descargar cuando termine.</p>}
       </section>}
@@ -103,12 +109,16 @@ export default function Versions({ projectId, navigate }: Props) {
           <div><span className="eyebrow">DATASET VERSION · {detail.export_format.toUpperCase()}</span><h2><span className="version-badge">v{detail.number}</span> {detail.name}</h2><p>Por {detail.created_by} · {new Date(detail.created_at).toLocaleString("es-CO")}</p></div>
           <div className="header-actions"><button className="secondary" onClick={() => setDownloading(detail)}><Download size={16} /> Descargar dataset</button><button className="secondary danger-button" onClick={() => setDeleting(detail)}><Trash2 size={16} /> Eliminar</button></div>
         </div>
-        <h3 className="version-section-title">{detail.image_count} imágenes en total</h3>
+        <h3 className="version-section-title">{detail.file_count} imágenes en total</h3>
+        <VersionSource version={detail} />
         {detail.message && <p className="import-note">{detail.message}</p>}
-        {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item) => item.thumb_url ? <img key={item.task_id || item.thumb_url} src={backUrl(item.thumb_url)} alt="" onError={retryViaBackend} loading="lazy" /> : <span key={item.task_id} className="version-thumb-placeholder"><Images size={20} /></span>)}</div>}
+        {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item, index) => <Fragment key={item.task_id || index}>
+          {item.thumb_url ? <img src={backUrl(item.thumb_url)} alt="Imagen original" title="Original" onError={retryViaBackend} loading="lazy" /> : <span className="version-thumb-placeholder"><Images size={20} /></span>}
+          {item.augmented_thumb_url && <span className="version-thumb-augmented" title="Copia aumentada"><img src={backUrl(item.augmented_thumb_url)} alt="Copia aumentada" onError={retryViaBackend} loading="lazy" /><small>Aumentada</small></span>}
+        </Fragment>)}</div>}
         <h3 className="version-section-title">Dataset split</h3>
         <div className="version-splits">
-          {([["train", "#8b5cf6"], ["valid", "#38bdf8"], ["test", "#f59e0b"]] as Array<[DatasetSplit, string]>).map(([split, color]) => <div className="version-split-card" key={split} style={{ borderColor: color }}><span style={{ color }}>{split} set</span><strong>{detail.splits[split] || 0} imágenes</strong></div>)}
+          {([["train", "#8b5cf6"], ["valid", "#38bdf8"], ["test", "#f59e0b"]] as Array<[DatasetSplit, string]>).map(([split, color]) => <div className="version-split-card" key={split} style={{ borderColor: color }}><span style={{ color }}>{split} set</span><strong>{detail.file_splits[split] || 0} imágenes</strong></div>)}
         </div>
       </section>}
     </div>}

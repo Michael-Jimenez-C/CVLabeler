@@ -581,6 +581,9 @@ a.primary { text-decoration: none; }
 .version-section-title { margin: 18px 0 8px; font-size: 13px; }
 .version-thumbs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
 .version-thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid #32435a; flex: 0 0 auto; }
+.version-thumb-augmented { position: relative; flex: 0 0 auto; }
+.version-thumb-augmented img { display: block; border-color: #8b5cf6; }
+.version-thumb-augmented small { position: absolute; left: 4px; bottom: 4px; padding: 1px 5px; border-radius: 4px; background: rgb(19 27 38 / 85%); color: #c4b5fd; font-size: 9px; }
 .version-thumb-placeholder { display: inline-flex; align-items: center; justify-content: center; width: 84px; height: 84px; border-radius: 8px; border: 1px dashed #32435a; color: #59799e; flex: 0 0 auto; }
 .version-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .version-split-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid; border-radius: 10px; background: #131b26; }

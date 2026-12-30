@@ -133,8 +133,9 @@ class StoreVersionTest(unittest.TestCase):
             preprocessing={"image": {"tile": {"columns": 2, "rows": 1}}}, augmentations=[{"type": "horizontal_flip", "probability": 1}]
         )
         self.assertEqual(copied, 0)
+        # Las imágenes se procesan en paralelo: solo es fijo que los JSON van al final.
         self.assertEqual(
-            uploaded,
+            sorted(uploaded[:-3]) + uploaded[-3:],
             [
                 "raw/images/train/00001_foto_tile_01_01.jpg",
                 "raw/images/train/00001_foto_tile_01_01_aug_01.jpg",
