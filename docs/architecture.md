@@ -10,7 +10,7 @@ cvlabeler/
 │       ├── config.py                   # Configuración tipada y variables de entorno
 │       ├── domain.py                   # Enums y catálogos de nombres del dominio
 │       ├── security.py                 # Hash y verificación de contraseñas con scrypt
-│       ├── worker.py                   # Entrada `python -m cvlabeler.worker` del worker independiente
+│       ├── worker.py                   # Entrada `python -m cvlabeler.worker`: supervisor y un proceso por slot
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
 │       │   ├── cleanup.py              # Borrado de objetos S3 con registro en pending_deletions y reintento
@@ -123,7 +123,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 ## Arranque y entrega del frontend
 
 - `initialize_database()` aplica las migraciones de Alembic pendientes (`run_migrations()`, en una transacción y con un bloqueo de PostgreSQL que serializa arranques simultáneos), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
-- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado e importaciones en un hilo daemon y lo detiene al cerrar; las solicitudes de preetiquetado que queden a medias vuelven a la cola, y las importaciones vuelven a la cola si aún no habían creado nada (si no, quedan `failed` conservando lo importado).
+- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado e importaciones en `WORKER_CONCURRENCY` hilos daemon y los detiene al cerrar; el servicio aparte (`python -m cvlabeler.worker`) usa en su lugar un proceso por slot y un supervisor que reinicia el que termine. En ambos casos, las solicitudes de preetiquetado que queden a medias vuelven a la cola, y las importaciones vuelven a la cola si aún no habían creado nada (si no, quedan `failed` conservando lo importado).
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.

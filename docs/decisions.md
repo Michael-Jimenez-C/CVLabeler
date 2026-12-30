@@ -145,6 +145,12 @@ El navegador conserva las imágenes una hora en caché privada. A cambio, quien 
 
 Las importaciones suben hasta 8 imágenes a la vez y esperan a que terminen antes de cada commit, de modo que ninguna fila confirmada apunta a un archivo sin subir. Las miniaturas que faltan se buscan comparando el listado de `thumbs/` con la base, sin columna de estado. Cuándo revisarla: si ese listado se vuelve lento con millones de imágenes, guardar el estado en `resources`.
 
+## 2026-12-29 — Worker concurrente con slots reservados
+
+Con un solo proceso secuencial, una importación larga detenía el preetiquetado y viceversa. `WORKER_CONCURRENCY` reparte el trabajo en slots: procesos en el servicio `worker` (aprovechan varios núcleos y un fallo de memoria solo tumba uno, que se reinicia) e hilos en el worker embebido. Se reserva un slot por cola en lugar de usar prioridades, que solo cambian quién espera. La cola sigue en PostgreSQL, sin Redis ni Celery.
+
+Al correr a la vez, cada lote de importación bloquea los hashes de sus imágenes en orden, para que dos importaciones con las mismas imágenes no se interbloqueen, y las clases del proyecto destino se amplían con su fila bloqueada. En CPU, YOLO limita sus hilos según los slots. A cambio, cada proceso carga sus librerías y sus modelos, y varias importaciones suman disco temporal. Cuándo revisarla: si una sola solicitud grande sigue siendo lenta, paralelizar sus imágenes; si la memoria aprieta, separar la inferencia YOLO en un proceso compartido.
+
 ## 2026-12-29 — Despliegue por partes: `compose.dist.yaml` sin dependencias
 
 `compose.yaml` sigue siendo el entorno local completo. `compose.dist.yaml` no usa `depends_on`, para que `up -d <servicio>` levante solo esa parte y no arrastre las demás. A cambio, el orden de arranque se resuelve con reinicios y reintentos, y los primeros logs pueden mostrar errores de conexión. La app sigue sirviendo el frontend para no romper las instalaciones de un solo proceso.

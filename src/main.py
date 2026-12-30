@@ -1,11 +1,12 @@
 import threading
+import time
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 
 import uvicorn
 from cvlabeler.application.service import initialize_database
 from cvlabeler.application.worker import run_worker
-from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, FRONTEND_ORIGINS, SECURE_COOKIES, SESSION_SECRET
+from cvlabeler.config import EMBEDDED_WORKER, FRONTEND_DIST, FRONTEND_ORIGINS, SECURE_COOKIES, SESSION_SECRET, WORKER_CONCURRENCY
 from cvlabeler.presentation.api import router
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,13 +20,15 @@ from starlette.middleware.sessions import SessionMiddleware
 async def lifespan(app: FastAPI):
     await to_thread(initialize_database)
     stop = threading.Event()
-    worker = threading.Thread(target=run_worker, args=(stop,), name="prelabel-worker", daemon=True) if EMBEDDED_WORKER else None
-    if worker:
+    slots = WORKER_CONCURRENCY if EMBEDDED_WORKER else 0
+    workers = [threading.Thread(target=run_worker, args=(stop, slot, slots), name=f"worker-{slot}", daemon=True) for slot in range(slots)]
+    for worker in workers:
         worker.start()
     yield
     stop.set()
-    if worker:
-        await to_thread(worker.join, 5)
+    deadline = time.monotonic() + 5
+    for worker in workers:
+        await to_thread(worker.join, max(0, deadline - time.monotonic()))
 
 
 app = FastAPI(title="CVLabeler", lifespan=lifespan)

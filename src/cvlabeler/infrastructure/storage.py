@@ -36,7 +36,10 @@ def ensure_bucket() -> None:
     except ClientError as error:
         if error.response["Error"]["Code"] not in {"404", "NoSuchBucket"}:
             raise
-        client.create_bucket(Bucket=S3_BUCKET)
+        try:
+            client.create_bucket(Bucket=S3_BUCKET)
+        except client.exceptions.BucketAlreadyOwnedByYou:
+            pass  # otro proceso lo creó a la vez
 
 
 def safe_name(value: str) -> str:

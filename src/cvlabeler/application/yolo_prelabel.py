@@ -11,12 +11,13 @@ import pickle
 import zipfile
 from io import BytesIO
 from typing import BinaryIO
+from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image
 
 from cvlabeler.application.llm_prelabel import FatalPredictionError, PredictionError
-from cvlabeler.config import MODEL_CACHE_DIR, YOLO_DEVICE
+from cvlabeler.config import MODEL_CACHE_DIR, WORKER_CONCURRENCY, YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, SEGMENTATION_PROJECT_TYPES, ProjectType
 from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import ModelRecord, Project
@@ -122,7 +123,7 @@ def cached_weights(key: str) -> str:
     MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     path = MODEL_CACHE_DIR / f"{hashlib.sha256(key.encode()).hexdigest()}.pt"
     if not path.exists():
-        partial = path.with_suffix(".part")
+        partial = path.with_suffix(f".{uuid4().hex}.part")  # otro proceso puede estar descargando los mismos pesos
         try:
             storage.download_file(key, str(partial))
         except (ClientError, BotoCoreError, OSError) as error:
@@ -134,6 +135,15 @@ def cached_weights(key: str) -> str:
 
 def clamp(value: float) -> float:
     return min(max(float(value), 0.0), 1.0)
+
+
+def limit_cpu_threads() -> None:
+    """Reparte los núcleos entre los slots que pueden preetiquetar a la vez; Ultralytics usaría casi todos en cada uno."""
+    import torch
+
+    limit = max(1, (os.cpu_count() or 1) // max(1, WORKER_CONCURRENCY - 1))
+    if torch.get_num_threads() > limit:
+        torch.set_num_threads(limit)
 
 
 def load_yolo(path: str):
@@ -186,6 +196,8 @@ class YoloPredictor:
             raise PredictionError("No se pudo leer la imagen") from error
         try:
             result = self.yolo.predict(picture, conf=self.confidence, device=self.device, verbose=False)[0]
+            if self.device == "cpu":
+                limit_cpu_threads()  # tras predecir: Ultralytics fija sus hilos en la primera imagen
         except Exception as error:
             raise PredictionError("La inferencia YOLO falló para esta imagen") from error
         if self.project_type == ProjectType.CLASSIFICATION:

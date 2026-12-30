@@ -21,8 +21,10 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from itertools import batched
 from math import ceil
 from pathlib import Path
+from typing import TypeVar
 from urllib.parse import urlparse
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
@@ -36,6 +38,8 @@ from cvlabeler.application import cleanup
 from cvlabeler.application.service import (
     CLASS_COLORS,
     add_task,
+    image_hash,
+    lock_digests,
     normalize_keypoints,
     normalize_skeleton,
     sanitize_image,
@@ -49,6 +53,8 @@ from cvlabeler.infrastructure.database import ImportJob, IntegrationCredential, 
 from cvlabeler.presentation.schemas import AnnotationInput, AnnotationsInput
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 CREDENTIAL_PURPOSE = "integration_credentials.api_key"
 MAX_EXPORT_BYTES = 10 * 1024**3
@@ -516,7 +522,7 @@ def claim_next_import(db: Session) -> ImportJob | None:
     ).rowcount
     if stale:
         db.commit()
-    candidate = db.scalar(select(ImportJob.id).where(ImportJob.status == "queued").order_by(ImportJob.created_at).limit(1))
+    candidate = db.scalar(select(ImportJob.id).where(ImportJob.status == "queued").order_by(ImportJob.created_at).limit(1).with_for_update(skip_locked=True))
     if candidate is None:
         db.rollback()
         return None
@@ -562,7 +568,8 @@ def wait_for_export(api_key: str, external: dict, progress: Progress) -> str:
 def prepare_target(db: Session, job: ImportJob, dataset: ParsedDataset) -> tuple[Project, dict[int, int]]:
     project_type = ProjectType(job.external["project_type"])
     if job.target_project_id is not None:
-        project = db.get(Project, job.target_project_id)
+        # El bloqueo evita que otra importación simultánea al mismo proyecto pierda o duplique clases.
+        project = db.get(Project, job.target_project_id, with_for_update=True, populate_existing=True)
         if project is None or project.workspace_id != job.workspace_id or project.project_type != int(project_type):
             raise ImportFailure("El proyecto destino ya no existe o cambió de tipo")
         classes = [dict(item) for item in project.project_metadata.get("classes", [])]
@@ -627,6 +634,12 @@ def summary_message(dataset: ParsedDataset, skipped: int, dropped: int, repeated
     return "; ".join(notes + dataset.notes) or None
 
 
+def interruptible(contents: Iterable[T], progress: Progress) -> Iterator[T]:
+    for item in contents:
+        progress.check()
+        yield item
+
+
 def import_images(
     db: Session,
     job: ImportJob,
@@ -648,33 +661,32 @@ def import_images(
     repeated = 0
     with storage.UploadQueue() as uploads:
         try:
-            for position, (image, content) in enumerate(contents, start=1):
-                progress.check()
-                if content is None:
-                    job.skipped += 1
-                    continue
-                try:
-                    data, done, rejected = task_data(project, image, mapping)
-                except ValueError:
-                    job.skipped += 1
-                    continue
-                dropped += rejected
-                labeling_job = job_for(image, done)
-                resource = store_image(db, project, image.name, content[0], content[1], pending_keys, uploads)
-                if add_task(db, labeling_job, resource, data, done, image.split) is None:
-                    repeated += 1
-                    job.skipped += 1
-                else:
-                    job.processed += 1
-                if position % COMMIT_EVERY == 0:
-                    uploads.wait()
-                    job.heartbeat_at = datetime.now(timezone.utc)
-                    db.commit()
-                    pending_keys = []
-            uploads.wait()
+            for batch in batched(interruptible(contents, progress), COMMIT_EVERY):
+                lock_digests(db, project.workspace_id, [image_hash(content[0]) for _, content in batch if content is not None])
+                for image, content in batch:
+                    progress.check()
+                    if content is None:
+                        job.skipped += 1
+                        continue
+                    try:
+                        data, done, rejected = task_data(project, image, mapping)
+                    except ValueError:
+                        job.skipped += 1
+                        continue
+                    dropped += rejected
+                    labeling_job = job_for(image, done)
+                    resource = store_image(db, project, image.name, content[0], content[1], pending_keys, uploads)
+                    if add_task(db, labeling_job, resource, data, done, image.split) is None:
+                        repeated += 1
+                        job.skipped += 1
+                    else:
+                        job.processed += 1
+                uploads.wait()
+                job.heartbeat_at = datetime.now(timezone.utc)
+                db.commit()
+                pending_keys = []
             job.message = summary_message(dataset, job.skipped - repeated, dropped, repeated)
             db.commit()
-            pending_keys = []
         finally:
             if pending_keys:
                 try:

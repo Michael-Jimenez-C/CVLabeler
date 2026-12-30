@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cvlabeler.application.importers import (
+    COMMIT_EVERY,
     MAX_POLYGON_POINTS,
     SPLITS,
     ImportFailure,
@@ -48,7 +49,7 @@ T = TypeVar("T")
 
 REQUEST_WORKERS = 6
 READ_CHUNK = 30
-DOWNLOAD_AHEAD = 12
+DOWNLOAD_AHEAD = COMMIT_EVERY  # el lote siguiente se descarga mientras se sube el actual
 RETRY_SECONDS = (2, 5, 15, 30)
 MAX_RETRY_AFTER = 120
 MAX_KEYPOINT_EXPORTS = 3

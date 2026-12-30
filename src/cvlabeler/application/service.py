@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -193,6 +193,15 @@ def store_video(db: Session, project: Project, filename: str, stream: BinaryIO, 
         return store_resource(db, project, filename, upload, digest.hexdigest(), (width, height), ResourceType.VIDEO, uploaded)
 
 
+def lock_digests(db: Session, workspace_id: str, digests: Iterable[str]) -> None:
+    """Hasta confirmar, otra subida de las mismas imágenes en el workspace espera aquí en lugar de duplicarlas.
+
+    Una transacción con varias imágenes debe bloquearlas todas de una vez: el orden fijo evita interbloqueos con otras.
+    """
+    for digest in sorted(set(digests)):
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{workspace_id}:{digest}", 0))))
+
+
 def store_resource(
     db: Session,
     project: Project,
@@ -203,8 +212,7 @@ def store_resource(
     resource_type: ResourceType,
     uploaded: list[str],
 ) -> Resource:
-    # Hasta confirmar, otra subida de la misma imagen en el workspace espera aquí en lugar de duplicarla.
-    db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{project.workspace_id}:{digest}", 0))))
+    lock_digests(db, project.workspace_id, [digest])
     in_project = Resource.id.in_(select(Task.resource_id).where(Task.project_id == project.id))
     resource = db.scalar(
         select(Resource)

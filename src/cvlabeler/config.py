@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import gettempdir
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     yolo_device: Literal["none", "cpu", "cuda"] = "none"
     model_allow_local_urls: bool = False
     embedded_worker: bool = True
+    worker_concurrency: int = Field(default=4, ge=1, le=32)
     model_cache_dir: Path = Path(gettempdir()) / "cvlabeler-models"
     encription_secret_key: str | None = None
 
@@ -76,5 +77,6 @@ FRONTEND_ORIGINS = [origin for origin in settings.frontend_origins.split(",") if
 YOLO_DEVICE = settings.yolo_device
 MODEL_ALLOW_LOCAL_URLS = settings.model_allow_local_urls
 EMBEDDED_WORKER = settings.embedded_worker
+WORKER_CONCURRENCY = settings.worker_concurrency
 MODEL_CACHE_DIR = settings.model_cache_dir
 ENCRIPTION_SECRET_KEY = settings.encription_secret_key or None

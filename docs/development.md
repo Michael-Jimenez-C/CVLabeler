@@ -44,6 +44,8 @@ El worker de preetiquetado (LLM y YOLO) corre en un hilo del backend mientras `E
 uv run python -m cvlabeler.worker
 ```
 
+Lanza `WORKER_CONCURRENCY` procesos y necesita Linux (`signal.sigtimedwait`); con `1` trabaja en un solo proceso.
+
 Para habilitar YOLO instala uno de los extras (son excluyentes) y define `YOLO_DEVICE` igual:
 
 ```bash

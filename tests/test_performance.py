@@ -113,5 +113,28 @@ class MissingThumbnailsTest(unittest.TestCase):
         self.assertEqual([call.args[0] for call in upload.call_args_list], ["thumbs/b"])
 
 
+class WorkerSlotsTest(unittest.TestCase):
+    def kinds(self, slot, slots):
+        """Colas que atiende un slot: (preetiquetado, importaciones, mantenimiento)."""
+        stop = threading.Event()
+
+        def run_once(_, **kinds):
+            stop.set()
+            return True
+
+        with (
+            patch.object(worker, "run_once", side_effect=run_once) as run,
+            patch.object(worker, "clean_storage") as clean,
+            patch.object(worker, "create_missing_thumbnails"),
+        ):
+            worker.run_worker(stop, slot, slots)
+        return run.call_args.kwargs["prelabels"], run.call_args.kwargs["imports"], clean.called
+
+    def test_neither_queue_can_take_every_slot(self):
+        self.assertEqual(self.kinds(0, 1), (True, True, True))
+        self.assertEqual([self.kinds(slot, 2) for slot in range(2)], [(True, False, True), (False, True, False)])
+        self.assertEqual(self.kinds(2, 4), (True, True, False))
+
+
 if __name__ == "__main__":
     unittest.main()

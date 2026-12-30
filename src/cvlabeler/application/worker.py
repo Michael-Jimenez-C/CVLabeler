@@ -2,9 +2,11 @@
 reintenta periódicamente los borrados de S3 pendientes, crea al arrancar las miniaturas que faltan y, si está
 libre, mide las imágenes sin dimensiones.
 
-Puede ejecutarse embebido en un hilo de la app (EMBEDDED_WORKER=true) o como proceso aparte
-(`python -m cvlabeler.worker`). Varias instancias pueden convivir: cada solicitud se reclama con
-un UPDATE condicional y las que dejan de latir durante STALE_AFTER se vuelven a reclamar (las
+El trabajo se reparte en WORKER_CONCURRENCY slots, cada uno con una solicitud o importación a la vez: hilos
+de la app (EMBEDDED_WORKER=true) o procesos de `python -m cvlabeler.worker`. Con más de uno, el 0 solo
+preetiqueta y se ocupa del mantenimiento, el 1 solo importa y los demás hacen ambas cosas, así que ninguna
+cola bloquea a la otra. Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila
+y las que dejan de latir durante STALE_AFTER se vuelven a reclamar (las
 importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
 
@@ -46,7 +48,7 @@ def claimable(now: datetime):
 
 def claim_next(db: Session) -> PredictionRequest | None:
     now = datetime.now(timezone.utc)
-    candidate = db.scalar(select(PredictionRequest.id).where(claimable(now)).order_by(PredictionRequest.created_at).limit(1))
+    candidate = db.scalar(select(PredictionRequest.id).where(claimable(now)).order_by(PredictionRequest.created_at).limit(1).with_for_update(skip_locked=True))
     if candidate is None:
         db.rollback()
         return None
@@ -93,6 +95,9 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
             if request is None or request.status != "running":
                 logger.info("Solicitud %s cancelada o eliminada durante el proceso", request_id)
                 return
+            # También si la imagen falla: sin latido, otro slot reclamaría la solicitud en curso.
+            request.heartbeat_at = datetime.now(timezone.utc)
+            db.commit()
             task = db.scalar(select(Task).where(Task.id == task_id).options(joinedload(Task.resource)))
             if task is None or (task.done and len(request.task_ids) > 1) or task.project_id != request.project_id:
                 continue
@@ -108,8 +113,6 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
             summary = apply_results(db, request, [result], update_status=False)
             accepted += summary["accepted"]
             errors.extend(f"{task.resource.name}: {item['error']}" for item in summary["rejected"])
-            request.heartbeat_at = datetime.now(timezone.utc)
-            db.commit()
     except FatalPredictionError as error:
         db.rollback()
         finish(db, request_id, "failed", str(error))
@@ -127,14 +130,14 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
     finish(db, request_id, "completed" if accepted or not errors else "failed", detail)
 
 
-def run_once(stop: threading.Event) -> bool:
+def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = True) -> bool:
     with SessionLocal() as db:
-        request = claim_next(db)
+        request = claim_next(db) if prelabels else None
         if request is not None:
             logger.info("Procesando solicitud de preetiquetado %s (%s imágenes)", request.id, len(request.task_ids))
             process(db, request, stop)
             return True
-        job = importers.claim_next_import(db)
+        job = importers.claim_next_import(db) if imports else None
         if job is None:
             return False
         logger.info("Procesando importación %s desde %s", job.id, job.source)
@@ -189,19 +192,23 @@ def create_missing_thumbnails(stop: threading.Event) -> None:
         logger.exception("Fallo al crear las miniaturas que faltan")
 
 
-def run_worker(stop: threading.Event) -> None:
-    logger.info("Worker de preetiquetado e importaciones iniciado")
-    # En un hilo aparte: una cola larga de importaciones no debe retrasarlas.
-    threading.Thread(target=create_missing_thumbnails, args=(stop,), name="missing-thumbnails", daemon=True).start()
+def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
+    prelabels = slots == 1 or slot != 1
+    imports = slots == 1 or slot != 0
+    maintenance = slot == 0
+    logger.info("Worker de preetiquetado e importaciones iniciado (slot %s de %s)", slot + 1, slots)
+    if maintenance:
+        # En un hilo aparte: una cola larga no debe retrasarlas.
+        threading.Thread(target=create_missing_thumbnails, args=(stop,), name="missing-thumbnails", daemon=True).start()
     next_cleanup = 0.0
-    measuring = True
+    measuring = maintenance
     while not stop.is_set():
-        if time.monotonic() >= next_cleanup:
+        if maintenance and time.monotonic() >= next_cleanup:
             clean_storage(stop)
             next_cleanup = time.monotonic() + CLEANUP_SECONDS
             measuring = True
         try:
-            worked = run_once(stop)
+            worked = run_once(stop, prelabels=prelabels, imports=imports)
         except Exception:
             logger.exception("Fallo del worker al reclamar solicitudes; reintentando")
             worked = False
@@ -209,4 +216,4 @@ def run_worker(stop: threading.Event) -> None:
             worked = measuring = measure_images()
         if not worked:
             stop.wait(POLL_SECONDS)
-    logger.info("Worker de preetiquetado e importaciones detenido")
+    logger.info("Worker de preetiquetado e importaciones detenido (slot %s de %s)", slot + 1, slots)
