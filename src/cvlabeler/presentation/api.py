@@ -33,6 +33,7 @@ from cvlabeler.application.service import (
     job_dicts,
     move_tasks,
     move_unfinished_tasks,
+    orphan_resource_batches,
     preview_augmentation,
     project_dict,
     project_questions,
@@ -1402,6 +1403,19 @@ async def delete_resources(
         keys = delete_unlinked_resources(db, resource_ids)
         cleanup.commit_and_delete(db, keys)
         return {"deleted": len(keys), "skipped": len(resources) - len(keys)}
+
+    return await to_thread(work)
+
+
+@router.delete("/resources/orphans")
+async def delete_orphan_resources(db: Session = Depends(get_db), workspace_id: str = Depends(current_workspace_id)):
+    def work():
+        deleted = 0
+        for resource_ids in orphan_resource_batches(db, workspace_id):
+            keys = delete_unlinked_resources(db, resource_ids)
+            cleanup.commit_and_delete(db, keys)
+            deleted += len(keys)
+        return {"deleted": deleted}
 
     return await to_thread(work)
 

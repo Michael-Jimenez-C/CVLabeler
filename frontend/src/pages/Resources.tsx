@@ -18,6 +18,7 @@ export default function Resources({ user, navigate, onLogout }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selected, setSelected] = useState<Map<number, WorkspaceResource>>(new Map());
   const [toDelete, setToDelete] = useState<WorkspaceResource[]>();
+  const [deletingOrphans, setDeletingOrphans] = useState(false);
   const [page, setPage] = useState(1);
   const [typeFilter, setTypeFilter] = useState("all");
   const [projectFilter, setProjectFilter] = useState("all");
@@ -83,11 +84,26 @@ export default function Resources({ user, navigate, onLogout }: Props) {
     });
   };
 
+  const deleteResources = async (ids: number[]) => {
+    for (let index = 0; index < ids.length; index += 1000) {
+      await api("/api/resources", { method: "DELETE", body: JSON.stringify({ resource_ids: ids.slice(index, index + 1000) }) });
+    }
+  };
+  const afterDelete = () => {
+    setToDelete(undefined);
+    setDeletingOrphans(false);
+    setSelected(new Map());
+    setReload((current) => current + 1);
+  };
+  const orphansToDelete = toDelete?.filter((resource) => !resource.project_id) ?? [];
+
   return <div className="projects-page">
     <header className="projects-topbar"><Brand /><AccountMenu user={user} navigate={navigate} onLogout={onLogout} /></header>
     <main className="projects-content">
       <button className="back-link resources-back" onClick={() => navigate("/")}><ArrowLeft size={16} /> Volver a proyectos</button>
-      <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Recursos</h1><p>{result.total} recursos{hasFilters ? " en este filtro" : ""} · {result.orphan_total} sin proyecto en el workspace</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">ALMACENAMIENTO DEL WORKSPACE</span><h1>Recursos</h1><p>{result.total} recursos{hasFilters ? " en este filtro" : ""} · {result.orphan_total} sin proyecto en el workspace</p></div>
+        <div className="page-heading-actions"><button className="danger-button" disabled={loading || !result.orphan_total} title={result.orphan_total ? "Libera el almacenamiento de las imágenes y videos que no usa ningún proyecto" : "No hay recursos sin proyecto"} onClick={() => setDeletingOrphans(true)}><Trash2 size={16} /> Eliminar recursos sin proyecto</button></div>
+      </div>
       <div className="resource-notice"><ShieldAlert size={18} /><p>Eliminar un proyecto conserva sus imágenes y videos aquí. Solo puedes borrar recursos que no pertenezcan a ningún proyecto.</p></div>
       {error && <div className="error-message">{error}</div>}
       {selected.size > 0 && <div className="resource-selection">
@@ -119,27 +135,25 @@ export default function Resources({ user, navigate, onLogout }: Props) {
       </nav>}
     </main>
     {tagging && <TagsModal target={{ resource_ids: [...selected.keys()] }} count={selected.size} imageTags={selectedResources.map((resource) => resource.tags)} onClose={() => setTagging(false)} onDone={() => { setSelected(new Map()); setReload((current) => current + 1); }} />}
-    {toDelete && <DeleteResources resources={toDelete} onClose={() => setToDelete(undefined)} onDeleted={async () => { setToDelete(undefined); setSelected(new Map()); setReload((current) => current + 1); }} />}
+    {toDelete && <DeleteResources count={orphansToDelete.length} attached={toDelete.length - orphansToDelete.length} remove={() => deleteResources(orphansToDelete.map((resource) => resource.id))} onClose={() => setToDelete(undefined)} onDeleted={afterDelete} />}
+    {deletingOrphans && <DeleteResources count={result.orphan_total} everyOrphan remove={() => api("/api/resources/orphans", { method: "DELETE" })} onClose={() => setDeletingOrphans(false)} onDeleted={afterDelete} />}
   </div>;
 }
 
-function DeleteResources({ resources, onClose, onDeleted }: { resources: WorkspaceResource[]; onClose: () => void; onDeleted: () => Promise<void> }) {
+interface DeleteResourcesProps { count: number; attached?: number; everyOrphan?: boolean; remove: () => Promise<void>; onClose: () => void; onDeleted: () => void }
+
+function DeleteResources({ count, attached = 0, everyOrphan, remove, onClose, onDeleted }: DeleteResourcesProps) {
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const deletable = resources.filter((resource) => !resource.project_id);
-  const attached = resources.length - deletable.length;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (confirmation !== "delete" || !deletable.length) return;
+    if (confirmation !== "delete" || !count) return;
     setBusy(true);
     try {
-      const ids = deletable.map((resource) => resource.id);
-      for (let index = 0; index < ids.length; index += 1000) {
-        await api(`/api/resources`, { method: "DELETE", body: JSON.stringify({ resource_ids: ids.slice(index, index + 1000) }) });
-      }
-      await onDeleted();
+      await remove();
+      onDeleted();
     } catch (reason) { setError((reason as Error).message); setBusy(false); }
   };
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><form className="modal delete-resource-modal" onSubmit={submit}><span className="danger-icon"><Trash2 size={22} /></span><h2>Eliminar {deletable.length === 1 ? "recurso" : "recursos"} permanentemente</h2><p>Se eliminarán <strong>{deletable.length} {deletable.length === 1 ? "recurso sin proyecto" : "recursos sin proyecto"}</strong> y sus archivos de almacenamiento. Esta acción no se puede deshacer.</p>{attached > 0 && <p>{attached} {attached === 1 ? "recurso anclado se conservará" : "recursos anclados se conservarán"}.</p>}<label>Escribe <code>delete</code> para confirmar<input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="danger-button" disabled={busy || confirmation !== "delete" || !deletable.length}>{busy ? "Eliminando…" : `Eliminar ${deletable.length}`}</button></div></form></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><form className="modal delete-resource-modal" onSubmit={submit}><span className="danger-icon"><Trash2 size={22} /></span><h2>Eliminar {count === 1 ? "recurso" : "recursos"} permanentemente</h2><p>{everyOrphan ? "Se eliminarán todas las imágenes y videos del workspace que no usa ningún proyecto, aunque no aparezcan en el filtro actual: " : "Se eliminarán "}<strong>{count} {count === 1 ? "recurso sin proyecto" : "recursos sin proyecto"}</strong> y sus archivos de almacenamiento. Esta acción no se puede deshacer.</p>{attached > 0 && <p>{attached} {attached === 1 ? "recurso anclado se conservará" : "recursos anclados se conservarán"}.</p>}<label>Escribe <code>delete</code> para confirmar<input autoFocus value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="error-message">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="danger-button" disabled={busy || confirmation !== "delete" || !count}>{busy ? "Eliminando…" : `Eliminar ${count}`}</button></div></form></div>;
 }

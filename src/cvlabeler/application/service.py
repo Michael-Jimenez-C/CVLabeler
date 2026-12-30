@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -1009,6 +1009,20 @@ def delete_unlinked_resources(db: Session, resource_ids: list[int]) -> list[str]
     for resource in unlinked:
         db.delete(resource)
     return [resource.prefix for resource in unlinked]
+
+
+ORPHAN_BATCH = 1000
+
+
+def orphan_resource_batches(db: Session, workspace_id: str) -> Iterator[list[int]]:
+    """Recorre por lotes los ids de los recursos del workspace sin tasks; se puede confirmar o borrar entre lotes."""
+    last_id = 0
+    orphan = ~select(Task.id).where(Task.resource_id == Resource.id).exists()
+    while ids := list(
+        db.scalars(select(Resource.id).where(Resource.workspace_id == workspace_id, Resource.id > last_id, orphan).order_by(Resource.id).limit(ORPHAN_BATCH))
+    ):
+        yield ids
+        last_id = ids[-1]
 
 
 def delete_tasks(db: Session, tasks: list[Task]) -> list[str]:
