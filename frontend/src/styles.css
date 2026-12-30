@@ -937,6 +937,7 @@ a.primary { text-decoration: none; }
 .process-list { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
 .project-card .request-status { position: absolute; top: 12px; left: 12px; background: #1b2531; }
 .import-progress { width: 100%; height: 6px; margin: 6px 0 2px; accent-color: #8b5cf6; }
+.export-progress { margin: 14px 0 6px; color: #c4d3e4; font-size: 13px; }
 @media (max-width: 760px) {
   .import-columns, .import-row, .import-modes { grid-template-columns: 1fr; }
 }

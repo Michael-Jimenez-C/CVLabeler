@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob, backUrl, retryViaBackend } from "../api";
 import { isImageLevel } from "../types";
-import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail, VersionStatus } from "../types";
+import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail, VersionExport, VersionStatus } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
@@ -397,6 +397,15 @@ function AugmentationPreviewModal({ projectId, step, isNew, onApply, onClose }: 
 
 const FORMAT_LABELS: Record<string, string> = { raw: "Raw", coco: "COCO", yolo: "YOLO", masks: "Máscaras PNG" };
 
+function ExportProgress({ data, container }: { data?: VersionExport; container: string }) {
+  const percent = data?.total ? Math.min(100, Math.floor(data.processed * 100 / data.total)) : undefined;
+  const waiting = data?.status === "queued";
+  return <div className="export-progress" role="status">
+    <strong>{waiting ? "Espera un momento, en cola para comprimir…" : `Espera un momento, comprimiendo en ${container}…${percent === undefined ? "" : ` ${percent} %`}`}</strong>
+    <progress className="import-progress" aria-label={`Progreso del ${container}`} max={100} value={waiting ? undefined : percent} />
+  </div>;
+}
+
 function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: () => void }) {
   const [mode, setMode] = useState<"download" | "code">("download");
   const [format, setFormat] = useState(version.export_format);
@@ -404,6 +413,9 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const [compression, setCompression] = useState(derived ? "zip" : version.compression);
   const [busy, setBusy] = useState(false);
   const [showCode, setShowCode] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [prepared, setPrepared] = useState<VersionExport>();
+  const [error, setError] = useState("");
   const [tab, setTab] = useState<"terminal" | "url">("terminal");
   const [copied, setCopied] = useState(false);
   const [token, setToken] = useState(version.token);
@@ -412,7 +424,30 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
   const filename = `${version.name.replace(/\s+/g, "_")}-v${version.number}.${extension}`;
   const expired = !expiresAt || new Date(expiresAt).getTime() <= Date.now();
   const rawUrl = new URL(backUrl(`/api/versions/${version.id}/download?token=${token}&export_format=${format}&compression=${compression}`), window.location.origin).href;
-  const snippet = `curl -L -o "${filename}" "${rawUrl}"`;
+  // El servidor responde 503 mientras comprime: --retry espera, y -C - continúa si se repite tras un corte.
+  const snippet = `curl -fL -C - --retry 999 -o "${filename}" "${rawUrl}"`;
+  const container = compression === "tgz" ? "TAR.GZ" : "ZIP";
+  useEffect(() => {
+    if (!preparing) return;
+    let active = true;
+    const update = (data: VersionExport) => {
+      if (!active) return;
+      setPrepared(data);
+      if (data.status === "queued" || data.status === "running") {
+        window.setTimeout(() => { if (active) api<VersionExport>(`/api/versions/${version.id}/exports/${data.id}`).then(update).catch(fail); }, 1500);
+        return;
+      }
+      setPreparing(false);
+      if (data.status === "failed") { setError(data.error || "No se pudo preparar la descarga"); return; }
+      if (mode === "code") return;
+      window.location.href = backUrl(`/api/versions/${version.id}/download?export_format=${format}&compression=${compression}`);
+      window.setTimeout(onClose, 600);
+    };
+    const fail = (reason: Error) => { if (active) { setPreparing(false); setError(reason.message); } };
+    api<VersionExport>(`/api/versions/${version.id}/exports`, { method: "POST", body: JSON.stringify({ export_format: format, compression }) }).then(update).catch(fail);
+    // Al cerrar se deja de esperar, pero el worker termina el archivo. `preparing` cambia al acabar sin cancelar el cierre.
+    return () => { active = false; };
+  }, [preparing]);
   const rotate = async () => {
     setBusy(true);
     try {
@@ -422,24 +457,27 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
     } finally { setBusy(false); }
   };
   const confirm = () => {
-    if (mode === "code") { setShowCode(true); return; }
-    setBusy(true);
-    window.location.href = backUrl(`/api/versions/${version.id}/download?export_format=${format}&compression=${compression}`);
-    setTimeout(onClose, 600);
+    setError("");
+    setPrepared(undefined);
+    setPreparing(true);
+    if (mode === "code") setShowCode(true);
   };
+  const locked = preparing || (!showCode && prepared?.status === "completed");
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
   };
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}><section className="modal split-modal" role="dialog" aria-modal="true" aria-labelledby="download-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={onClose} disabled={busy}><X size={18} /></button>
     {!showCode ? <>
       <span className="eyebrow">v{version.number} · {format.toUpperCase()}</span><h2 id="download-title">Descargar</h2>
-      {derived && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={busy}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label><label><span>Contenedor</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={busy}><option value="zip">ZIP (sin compresión)</option><option value="tgz">TAR.GZ</option></select></label></div>}
+      {derived && <div className="export-fields"><label><span>Formato de anotaciones</span><select value={format} onChange={(event) => setFormat(event.target.value)} disabled={locked}>{version.download_formats.map((value) => <option key={value} value={value}>{FORMAT_LABELS[value] || value.toUpperCase()}</option>)}</select></label><label><span>Contenedor</span><select value={compression} onChange={(event) => setCompression(event.target.value)} disabled={locked}><option value="zip">ZIP (sin compresión)</option><option value="tgz">TAR.GZ</option></select></label></div>}
       <p>{format === "raw" ? <>Formato <strong>Raw</strong>: <code>annotations.json</code> con las anotaciones canónicas en coordenadas normalizadas.</> : format === "coco" ? <>Formato <strong>COCO</strong>: <code>annotations.json</code> con cajas, polígonos, máscaras, keypoints, clasificación o captions, según el tipo de proyecto.</> : format === "masks" ? <>Formato <strong>Máscaras PNG</strong>: un PNG de un canal por imagen en <code>masks/</code>, donde cada píxel vale 0 (fondo) o el valor de su clase en <code>classes.json</code>.</> : <>Formato <strong>YOLO</strong>: <code>data.yaml</code> y etiquetas normalizadas por imagen para detección, segmentación o pose.</>}</p>
       <div className="download-options">
-        <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
-        <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>
+        <button type="button" className={`download-option ${mode === "download" ? "selected" : ""}`} disabled={locked} onClick={() => setMode("download")}><Download size={18} /><span><strong>Descargar al equipo</strong><small>Archivo {extension} con imágenes, anotaciones y clases.</small></span></button>
+        <button type="button" className={`download-option ${mode === "code" ? "selected" : ""}`} disabled={locked} onClick={() => setMode("code")}><Terminal size={18} /><span><strong>Mostrar código de descarga</strong><small>Descarga el dataset desde la terminal o con una URL directa.</small></span></button>
       </div>
-      <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy} onClick={confirm}>{busy ? "Preparando descarga…" : "Continuar"}</button></div>
+      {preparing && <><ExportProgress data={prepared} container={container} /><p className="import-note">La descarga empezará sola. Si cierras esta ventana, el archivo se sigue preparando y podrás descargarlo después.</p></>}
+      {error && <div className="error-message" role="alert">{error}</div>}
+      <div className="modal-actions"><button className="secondary" onClick={onClose}>{preparing ? "Cerrar" : "Cancelar"}</button><button className="primary" disabled={locked} onClick={confirm}>{preparing ? "Comprimiendo…" : prepared?.status === "completed" ? "Descargando…" : "Continuar"}</button></div>
     </> : <>
       <span className="eyebrow">DESCARGAR v{version.number}</span><h2 id="download-title">Código de descarga</h2>
       <div className="board-tabs code-tabs"><button className={tab === "terminal" ? "active" : ""} onClick={() => setTab("terminal")}><Terminal size={15} /> Terminal</button><button className={tab === "url" ? "active" : ""} onClick={() => setTab("url")}>URL directa</button></div>
@@ -450,6 +488,10 @@ function DownloadModal({ version, onClose }: { version: VersionDetail; onClose: 
         <p>URL con token de acceso. No la compartas fuera de tu equipo: permite descargar esta versión sin iniciar sesión.</p>
         <div className="code-snippet"><code>{rawUrl}</code><button className="icon-button" aria-label="Copiar URL" onClick={() => copy(rawUrl)}><Copy size={14} /></button></div>
       </>}
+      {preparing && <ExportProgress data={prepared} container={container} />}
+      {error ? <div className="error-message" role="alert">{error}</div> : prepared?.status === "completed" && prepared.expires_at
+        ? <p className="import-note">El {container} está listo hasta el {new Date(prepared.expires_at).toLocaleString("es-CO")}. Después se borra, y al usar el enlace se vuelve a preparar.</p>
+        : preparing && <p className="import-note">Ya puedes usar el comando: espera a que el archivo esté listo. La URL directa en un navegador solo funciona cuando termine.</p>}
       {expired ? <div className="distribution-note"><span>El token de descarga está expirado. <button className="link-button" disabled={busy} onClick={() => void rotate()}>Generar uno nuevo</button> (válido por 7 días).</span></div> : <div className="distribution-note"><span>Token válido hasta el {new Date(expiresAt!).toLocaleDateString()}. <button className="link-button" disabled={busy} onClick={() => void rotate()}>Regenerar</button> si necesitas invalidar el anterior.</span></div>}
       {copied && <div className="distribution-note"><span>Copiado al portapapeles.</span></div>}
       <div className="modal-actions"><button className="primary" onClick={onClose}>Listo</button></div>

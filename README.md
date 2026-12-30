@@ -133,7 +133,8 @@ uv run uvicorn main:app --app-dir src
 | `S3_ENDPOINT_URL` | Endpoint del almacenamiento; en Compose usa el servicio `silo`. |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Credenciales de acceso a S3 y SILO. |
 | `S3_BUCKET` | Bucket utilizado por la aplicación. |
-| `S3_DIRECT_URLS` | `false` por defecto; `true` hace que el navegador descargue imágenes y videos directamente de S3 con URLs firmadas. Útil con un S3 remoto. |
+| `S3_DIRECT_URLS` | `false` por defecto; `true` hace que el navegador descargue imágenes, videos y versiones directamente de S3 con URLs firmadas. Útil con un S3 remoto o si una CDN corta las descargas largas. |
+| `DOWNLOAD_TTL_HOURS` | Horas que se conserva en S3 el ZIP o TAR.GZ preparado para descargar una versión (`24` por defecto); después se borra solo. |
 | `PUBLIC_URL` | Opcional: URL pública con la que los modelos de preetiquetado descargan imágenes y envían resultados. |
 | `BACK_URL` | Opcional: URL del backend que se fija al compilar el frontend; vacía o `none` usa rutas relativas. |
 | `FRONTEND_ORIGINS` | Opcional: orígenes permitidos (CORS) de un frontend servido aparte, separados por comas. |
@@ -142,7 +143,7 @@ uv run uvicorn main:app --app-dir src
 | `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos y de Roboflow. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
 | `MODEL_ALLOW_LOCAL_URLS` | `false` rechaza modelos con URL local o de red interna; `true` los permite (por ejemplo Ollama o vLLM en la misma máquina). |
 | `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado, importaciones y limpieza de S3 dentro de la app, junto con la creación de versiones, las fusiones y las copias de etiquetas; Compose usa el servicio `worker`. |
-| `WORKER_CONCURRENCY` | Preetiquetados, importaciones y versiones simultáneos del worker (`4` por defecto). Bájalo si el servidor tiene poca memoria. |
+| `WORKER_CONCURRENCY` | Preetiquetados, importaciones, versiones y descargas simultáneos del worker (`4` por defecto). Bájalo si el servidor tiene poca memoria. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
@@ -217,4 +218,4 @@ La pestaña **Versiones** del proyecto (junto al Board) congela las imágenes en
 
 La versión se crea en segundo plano en el worker: puedes salir de la página, y la lista muestra una barra con su avance. Se puede cancelar mientras tanto y descargar cuando termina.
 
-Cada versión se lista con su número (v1, v2…), autor y conteos por split. Desde el detalle puedes **Descargar dataset**: directo al equipo, o mediante **código de descarga** — un snippet de terminal con `curl` o una URL con token que permite descargarla sin iniciar sesión. Eliminar una versión borra también sus imágenes, etiquetas y miniaturas de S3. Las versiones creadas antes de este cambio conservan su archivo y formato original.
+Cada versión se lista con su número (v1, v2…), autor y conteos por split. Desde el detalle puedes **Descargar dataset**: directo al equipo, o mediante **código de descarga** — un snippet de terminal con `curl` o una URL con token que permite descargarla sin iniciar sesión. La primera vez, el worker comprime el archivo y la interfaz muestra su avance; el comando `curl` espera solo y, si la descarga se corta, repetirlo la continúa. El archivo se borra de S3 a las 24 horas sin usarse (`DOWNLOAD_TTL_HOURS`) y se vuelve a preparar al pedirlo. Eliminar una versión borra también sus imágenes, etiquetas y miniaturas de S3. Las versiones creadas antes de este cambio conservan su archivo y formato original.

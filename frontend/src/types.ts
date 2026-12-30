@@ -225,6 +225,18 @@ export interface DatasetVersion {
   file_splits: Record<DatasetSplit, number>;
 }
 
+/** Archivo de descarga de una versión; `id` es nulo en las versiones antiguas, que ya guardan el suyo. */
+export interface VersionExport {
+  id: number | null;
+  status: VersionStatus;
+  export_format: string;
+  compression: string;
+  processed: number;
+  total: number;
+  error: string | null;
+  expires_at: string | null;
+}
+
 export interface VersionItem {
   task_id: string | null;
   split: DatasetSplit;

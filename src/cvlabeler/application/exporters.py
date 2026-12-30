@@ -5,9 +5,9 @@ import tarfile
 import threading
 import zipfile
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Generator, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import islice
@@ -28,6 +28,8 @@ from cvlabeler.infrastructure.database import Project
 THUMB_LIMIT = 12
 THUMB_SIZE = 512
 VERSION_WORKERS = 8  # imágenes a la vez por versión; cada una ocupa memoria decodificada si hay preprocesado o aumentos
+
+PREFETCH_BYTES = 25 * 1024 * 1024  # tamaño máximo de una imagen subida; los videos mayores se leen por partes
 
 
 @dataclass
@@ -622,20 +624,36 @@ class ChunkWriter:
         return data
 
 
-def stream_export(key: str, export_format: str, compression: str = "zip") -> Iterator[bytes]:
-    extension = "tar.gz" if compression == "tgz" else "zip"
-    cache_key = version_storage_prefix(key) + f"cache/{export_format}.{extension}"
-    cached = storage.open_cached_stream(cache_key)
-    if cached is not None:
+def fetch_file(key: str) -> tuple[int, list[bytes] | None]:
+    """Tamaño y contenido de un archivo; sin contenido si es grande y conviene leerlo por partes."""
+    response = storage.open_stream(key)
+    with closing(response["Body"]) as body:
+        size = response["ContentLength"]
+        return size, [body.read()] if size <= PREFETCH_BYTES else None
 
-        def download_cached() -> Iterator[bytes]:
-            try:
-                yield from cached.iter_chunks(512 * 1024)
-            finally:
-                cached.close()
 
-        return download_cached()
+def stream_file(key: str) -> Iterator[bytes]:
+    with closing(storage.open_stream(key)["Body"]) as body:
+        yield from body.iter_chunks(512 * 1024)
 
+
+def read_files(keys: list[str]) -> Iterator[tuple[int, Iterable[bytes]]]:
+    """Lee archivos de S3 en orden, adelantando VERSION_WORKERS a la vez: uno a uno, cada imagen esperaría a la red."""
+    remaining = iter(keys)
+    pending: deque[tuple[str, Future[tuple[int, list[bytes] | None]]]] = deque()
+    pool = ThreadPoolExecutor(VERSION_WORKERS, thread_name_prefix="export")
+    try:
+        for _ in keys:
+            pending.extend((key, pool.submit(fetch_file, key)) for key in islice(remaining, VERSION_WORKERS - len(pending)))
+            key, future = pending.popleft()
+            size, content = future.result()
+            yield size, stream_file(key) if content is None else content
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def export_chunks(key: str, export_format: str, compression: str, on_progress: Callable[[int, int], None]) -> Generator[bytes]:
+    """Genera por partes el ZIP o TAR.GZ de una versión raw. `on_progress(hechos, total)` puede lanzar una excepción para interrumpir."""
     try:
         raw, _ = storage.download_image(key)
         document = json.loads(raw)
@@ -656,55 +674,50 @@ def stream_export(key: str, export_format: str, compression: str = "zip") -> Ite
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("La versión raw no contiene los metadatos necesarios para exportarla") from error
     prefix = key.rsplit("/", 1)[0] + "/"
+    # Las máscaras se dibujan al escribirlas y tardan como una imagen; los demás archivos son texto ya generado.
+    total = len(entries) + sum(callable(content) for content in files.values())
+    processed = 0
+    writer = ChunkWriter()
 
-    def generate() -> Iterator[bytes]:
-        writer = ChunkWriter()
+    def written() -> bytes:
+        on_progress(processed, total)
+        return writer.drain()
+
+    with closing(read_files([prefix + entry["file_name"] for entry in entries])) as contents:
         if compression == "zip":
             with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
-                for entry in entries:
-                    body = storage.open_stream(prefix + entry["file_name"])["Body"]
-                    try:
-                        with archive.open(entry["file_name"], "w") as output:
-                            for chunk in body.iter_chunks(512 * 1024):
-                                output.write(chunk)
-                                if data := writer.drain():
-                                    yield data
-                    finally:
-                        body.close()
+                for entry, (size, chunks) in zip(entries, contents, strict=True):
+                    info = zipfile.ZipInfo(entry["file_name"])
+                    info.file_size = size  # para que use ZIP64 si el archivo lo necesita
+                    with archive.open(info, "w") as output:
+                        for chunk in chunks:
+                            output.write(chunk)
+                            yield written()
+                    processed += 1
                 for name, content in files.items():
-                    archive.writestr(name, content() if callable(content) else content.encode())
-                    if data := writer.drain():
-                        yield data
+                    # Sin fecha: dos generaciones de la misma versión son idénticas y una descarga a medias se puede reanudar.
+                    archive.writestr(zipfile.ZipInfo(name), content() if callable(content) else content.encode())
+                    processed += callable(content)
+                    yield written()
         else:
             with tarfile.open(fileobj=writer, mode="w|gz") as archive:
-                for entry in entries:
-                    response = storage.open_stream(prefix + entry["file_name"])
-                    body = response["Body"]
-                    try:
-                        info = tarfile.TarInfo(entry["file_name"])
-                        info.size = response["ContentLength"]
-                        info.mtime = 0
-                        # Como `addfile`, pero por partes: un video entero no debe acumularse en memoria.
-                        archive.fileobj.write(info.tobuf(archive.format, archive.encoding, archive.errors))
-                        for chunk in body.iter_chunks(512 * 1024):
-                            archive.fileobj.write(chunk)
-                            if data := writer.drain():
-                                yield data
-                        padding = -info.size % tarfile.BLOCKSIZE
-                        archive.fileobj.write(b"\0" * padding)
-                        archive.offset += tarfile.BLOCKSIZE + info.size + padding
-                    finally:
-                        body.close()
+                for entry, (size, chunks) in zip(entries, contents, strict=True):
+                    info = tarfile.TarInfo(entry["file_name"])
+                    info.size = size
+                    # Como `addfile`, pero por partes: un video entero no debe acumularse en memoria.
+                    archive.fileobj.write(info.tobuf(archive.format, archive.encoding, archive.errors))
+                    for chunk in chunks:
+                        archive.fileobj.write(chunk)
+                        yield written()
+                    padding = -size % tarfile.BLOCKSIZE
+                    archive.fileobj.write(b"\0" * padding)
+                    archive.offset += tarfile.BLOCKSIZE + size + padding
+                    processed += 1
                 for name, content in files.items():
                     content_bytes = content() if callable(content) else content.encode()
                     info = tarfile.TarInfo(name)
                     info.size = len(content_bytes)
-                    info.mtime = 0
                     archive.addfile(info, io.BytesIO(content_bytes))
-                    if data := writer.drain():
-                        yield data
-        if data := writer.drain():
-            yield data
-
-    media_type = "application/gzip" if compression == "tgz" else "application/zip"
-    return storage.cache_stream(cache_key, generate(), media_type)
+                    processed += callable(content)
+                    yield written()
+    yield written()

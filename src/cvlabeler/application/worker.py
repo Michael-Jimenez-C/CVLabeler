@@ -1,13 +1,13 @@
-"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO, las importaciones y las
-versiones de dataset en cola, borra de S3 los archivos pendientes, fusiona proyectos y copia etiquetas, crea al
+"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO, las importaciones, las
+versiones de dataset y sus archivos de descarga en cola, borra de S3 los archivos pendientes, fusiona proyectos y copia etiquetas, crea al
 arrancar las miniaturas que faltan y, si está libre, mide las imágenes sin dimensiones.
 
 El trabajo se reparte en WORKER_CONCURRENCY slots, cada uno con un trabajo a la vez: hilos
 de la app (EMBEDDED_WORKER=true) o procesos de `python -m cvlabeler.worker`. Con tres o más, el 0
-solo preetiqueta y se ocupa del mantenimiento, el 1 solo importa, el 2 solo crea versiones y los demás hacen
+solo preetiqueta y se ocupa del mantenimiento, el 1 solo importa, el 2 solo prepara descargas y crea versiones y los demás hacen
 de todo, así que ninguna cola bloquea a otra; con dos, el 1 importa y crea versiones. Los borrados de S3 y las
 operaciones de proyectos no ocupan slots: van en hilos propios del 0.
-Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila y las que dejan de latir durante STALE_AFTER se vuelven a reclamar, igual que las versiones (las
+Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila y las que dejan de latir durante STALE_AFTER se vuelven a reclamar, igual que las versiones y las descargas (las
 importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
 
@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, health, importers, operations, versions
+from cvlabeler.application import cleanup, exports, health, importers, operations, versions
 from cvlabeler.application.exporters import make_thumbnail
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
@@ -144,6 +144,12 @@ def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = T
             logger.info("Procesando importación %s desde %s", job.id, job.source)
             importers.process_import(db, job, stop)
             return True
+        # Antes que las versiones: alguien espera la descarga y suele tardar menos.
+        export = exports.claim_next_export(db) if dataset_versions else None
+        if export is not None:
+            logger.info("Preparando la descarga %s de la versión %s", export.id, export.version_id)
+            exports.process_export(db, export, stop)
+            return True
         version = versions.claim_next_version(db) if dataset_versions else None
         if version is None:
             return False
@@ -156,6 +162,7 @@ def clean_storage(stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             with SessionLocal() as db:
+                exports.delete_expired(db)
                 complete = cleanup.purge_pending(db, stop)
         except Exception:
             logger.exception("Fallo al revisar los borrados pendientes de S3")

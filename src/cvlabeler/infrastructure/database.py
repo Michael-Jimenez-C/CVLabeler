@@ -274,6 +274,26 @@ class VersionItem(Base):
     task: Mapped[Task | None] = relationship()
 
 
+class VersionExport(Base):
+    """Archivo de descarga de una versión, que el worker genera y borra al caducar."""
+
+    __tablename__ = "version_exports"
+    __table_args__ = (UniqueConstraint("version_id", "export_format", "compression"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("dataset_versions.id", ondelete="CASCADE"))
+    export_format: Mapped[str] = mapped_column(String(20))
+    compression: Mapped[str] = mapped_column(String(10))
+    key: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class ProjectOperation(Base):
     """Fusión de proyectos o copia de etiquetas en cola para el worker."""
 

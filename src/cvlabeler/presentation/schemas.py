@@ -342,6 +342,11 @@ class VersionInput(BaseModel):
     augmentation_copies: int = Field(default=1, ge=1, le=10)
 
 
+class VersionExportInput(BaseModel):
+    export_format: str = Field(max_length=20)
+    compression: Literal["zip", "tgz"] = "zip"
+
+
 class AugmentationPreviewInput(BaseModel):
     augmentations: list[AugmentationInput] = Field(min_length=1, max_length=20)
     seed: int = Field(default=0, ge=0, le=2_147_483_647)

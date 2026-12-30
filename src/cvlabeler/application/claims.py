@@ -1,4 +1,4 @@
-"""Reclamo de trabajos que el worker puede repetir desde el principio: versiones y operaciones de proyectos."""
+"""Reclamo de trabajos que el worker puede repetir desde el principio: versiones, sus descargas y operaciones de proyectos."""
 
 import threading
 import time
@@ -8,11 +8,11 @@ from typing import TypeVar
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from cvlabeler.infrastructure.database import DatasetVersion, ProjectOperation
+from cvlabeler.infrastructure.database import DatasetVersion, ProjectOperation, VersionExport
 
 PROGRESS_SECONDS = 2
 
-Job = TypeVar("Job", DatasetVersion, ProjectOperation)
+Job = TypeVar("Job", DatasetVersion, ProjectOperation, VersionExport)
 
 
 class Interrupted(Exception):
@@ -39,7 +39,7 @@ def claim_next(db: Session, model: type[Job], stale_after: timedelta) -> Job | N
 class Claim:
     """Trabajo reclamado por este worker. El último latido lo identifica: si cambió en la base, ya no es suyo."""
 
-    def __init__(self, db: Session, job: DatasetVersion | ProjectOperation, stop: threading.Event):
+    def __init__(self, db: Session, job: DatasetVersion | ProjectOperation | VersionExport, stop: threading.Event):
         self.db = db  # `progress` la confirma: no debe tener cambios pendientes
         self.model = type(job)
         self.job_id = job.id

@@ -184,3 +184,11 @@ El preetiquetado por API sigue llamando al modelo dentro de la petición. Quien 
 S3 no tiene una petición que devuelva varios objetos, pero sí admite muchas simultáneas. Cada versión procesa 8 imágenes a la vez en hilos y recoge los resultados en orden, así que los nombres, el `annotations.json` y las miniaturas no dependen de cuál termine antes. Solo el hilo principal usa la base de datos, y ante un error o una parada se espera a los demás para que nada se suba después de borrar el prefijo.
 
 Cuando la versión solo copia, las dimensiones salen de `resources` y la imagen no se descarga. A cambio, un archivo dañado después de medirlo se copia en lugar de omitirse. Con preprocesado o aumentos hay hasta 8 imágenes decodificadas en memoria por versión. Cuándo revisarla: si los aumentos siguen siendo lentos, usar procesos, porque dependen de la CPU y los hilos apenas los aceleran.
+
+## 2026-12-30 — Descargas de versiones preparadas en el worker
+
+El ZIP se generaba dentro de la petición de descarga. No tenía tamaño ni se podía reanudar, un corte de la CDN o del proxy obligaba a empezar de cero y la copia en S3 solo se guardaba si alguien lo descargaba completo de una vez. Además, esa copia caducaba a las 5 horas pero solo se borraba al volver a pedirla. Ahora el worker deja el archivo en S3, la descarga admite `Range` (o va directa a S3 con `S3_DIRECT_URLS`) y otro proceso lo borra al caducar.
+
+La cola es una tabla propia, no columnas de `dataset_versions`, porque cada versión tiene un archivo por formato y contenedor. Cada generación usa una clave nueva para que el borrado de una caducada no afecte a la siguiente.
+
+A cambio, la primera descarga espera a que termine la compresión y `GET /download` puede responder 503 con `Retry-After`: los clientes deben reintentar, como hace `curl --retry`. Cuándo revisarla: si las descargas esperan mucho detrás de la creación de versiones, darles un hilo propio como a las operaciones de proyectos.

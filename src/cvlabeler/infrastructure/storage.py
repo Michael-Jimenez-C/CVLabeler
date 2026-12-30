@@ -1,9 +1,9 @@
 import logging
 import re
-import time
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import PurePosixPath
@@ -29,6 +29,7 @@ client = boto3.client(
 
 
 DELETE_BATCH = 1000  # máximo de S3 por llamada
+PART_SIZE = 32 * 1024 * 1024  # S3 admite 10 000 partes: archivos de hasta unos 312 GB
 
 
 @cache
@@ -167,9 +168,11 @@ def open_stream(key: str, byte_range: str | None = None):
     return client.get_object(Bucket=S3_BUCKET, Key=key, **({"Range": byte_range} if byte_range else {}))
 
 
-def signed_url(key: str, expires: int, cache_control: str) -> str:
+def signed_url(key: str, expires: int, cache_control: str, disposition: str | None = None) -> str:
     """URL temporal para leer un objeto directamente de S3. Se firma en local: no comprueba que el objeto exista."""
     params = {"Bucket": S3_BUCKET, "Key": key, "ResponseCacheControl": cache_control}
+    if disposition:
+        params["ResponseContentDisposition"] = disposition
     return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
 
@@ -177,47 +180,29 @@ def is_missing(error: ClientError) -> bool:
     return str(error.response["Error"]["Code"]) in {"404", "NoSuchKey", "NotFound"}
 
 
-def open_cached_stream(key: str):
-    try:
-        response = client.head_object(Bucket=S3_BUCKET, Key=key)
-    except ClientError as error:
-        if is_missing(error):
-            return None
-        raise
-    if float(response.get("Metadata", {}).get("expires-at", "0")) <= time.time():
-        # ponytail: borrado perezoso; añadir limpieza programada si debe liberarse a las 5 h exactas
-        client.delete_object(Bucket=S3_BUCKET, Key=key)
-        return None
-    return client.get_object(Bucket=S3_BUCKET, Key=key)["Body"]
-
-
-def cache_stream(key: str, chunks: Iterable[bytes], content_type: str) -> Iterator[bytes]:
+def upload_stream(key: str, chunks: Generator[bytes], content_type: str) -> None:
+    """Sube un archivo mientras se genera, sin guardarlo en disco. Ante un error no queda nada en S3."""
     ensure_bucket()
-    upload = client.create_multipart_upload(
-        Bucket=S3_BUCKET,
-        Key=key,
-        ContentType=content_type,
-        Metadata={"expires-at": str(int(time.time() + 5 * 60 * 60))},
-    )
-    upload_id = upload["UploadId"]
+    upload_id = client.create_multipart_upload(Bucket=S3_BUCKET, Key=key, ContentType=content_type)["UploadId"]
     parts = []
     buffered = bytearray()
+
+    def upload_part() -> None:
+        number = len(parts) + 1
+        response = client.upload_part(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, PartNumber=number, Body=bytes(buffered[:PART_SIZE]))
+        del buffered[:PART_SIZE]
+        parts.append({"ETag": response["ETag"], "PartNumber": number})
+
     try:
-        for chunk in chunks:
-            buffered.extend(chunk)
-            if len(buffered) >= 5 * 1024 * 1024:
-                response = client.upload_part(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, PartNumber=len(parts) + 1, Body=bytes(buffered))
-                parts.append({"ETag": response["ETag"], "PartNumber": len(parts) + 1})
-                buffered.clear()
-            yield chunk
+        with closing(chunks):
+            for chunk in chunks:
+                buffered.extend(chunk)
+                while len(buffered) >= PART_SIZE:
+                    upload_part()
         if buffered or not parts:
-            response = client.upload_part(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, PartNumber=len(parts) + 1, Body=bytes(buffered))
-            parts.append({"ETag": response["ETag"], "PartNumber": len(parts) + 1})
+            upload_part()
         client.complete_multipart_upload(Bucket=S3_BUCKET, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts})
     except BaseException:
-        close = getattr(chunks, "close", None)
-        if close:
-            close()
         try:
             client.abort_multipart_upload(Bucket=S3_BUCKET, Key=key, UploadId=upload_id)
         except (BotoCoreError, ClientError):

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, exporters, health, importers, operations, prelabeling, service
+from cvlabeler.application import cleanup, exporters, exports, health, importers, operations, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     add_task,
@@ -77,6 +77,7 @@ from cvlabeler.infrastructure.database import (
     Task,
     User,
     UserWorkspace,
+    VersionExport,
     VersionItem,
     Workspace,
     WorkspaceInvitation,
@@ -116,6 +117,7 @@ from cvlabeler.presentation.schemas import (
     TasksUpdateInput,
     UniverseResolveInput,
     UuidStr,
+    VersionExportInput,
     VersionInput,
     WorkspaceCreateInput,
     WorkspaceDeleteInput,
@@ -161,15 +163,22 @@ IMAGE_CACHE_CONTROL = "private, max-age=3600"
 # Vigencia de las URLs firmadas de S3. La de los videos es mayor porque el navegador pide más rangos mientras se reproduce.
 SIGNED_IMAGE_SECONDS = 15 * 60
 SIGNED_VIDEO_SECONDS = 60 * 60
+# S3 solo la comprueba al empezar: este margen permite además reanudar una descarga grande desde el navegador.
+SIGNED_DOWNLOAD_SECONDS = 6 * 60 * 60
+DOWNLOAD_RETRY_SECONDS = 5
 
 
 VIDEO_CONTENT_TYPES = ("video/mp4", "video/webm")
 
 
+def allows_direct(request: Request) -> bool:
+    # Con API key no se redirige: un cliente que reenvíe `Authorization` a S3 sería rechazado.
+    return S3_DIRECT_URLS and "authorization" not in request.headers and request.query_params.get("direct") != "false"
+
+
 def redirect_to_s3(key: str, request: Request, expires: int = SIGNED_IMAGE_SECONDS) -> Response | None:
     """Redirección a S3 si está activada, o None si el archivo debe pasar por el backend."""
-    # Con API key no se redirige: un cliente que reenvíe `Authorization` a S3 sería rechazado.
-    if not S3_DIRECT_URLS or "authorization" in request.headers or request.query_params.get("direct") == "false":
+    if not allows_direct(request):
         return None
     # La redirección caduca antes que la firma para que el navegador nunca reutilice una URL vencida.
     headers = {"Cache-Control": f"private, max-age={expires - 5 * 60}"}
@@ -185,7 +194,7 @@ def stream_resource(db: Session, resource: Resource, request: Request, thumb: bo
     if direct and (redirect := redirect_to_s3(storage.thumb_key(key) if thumb else key, request, expires)):
         return redirect
     if is_video and not thumb:
-        return stream_s3_video(key, request.headers.get("range"))
+        return stream_s3_range(key, request.headers.get("range"))
     # El contenido de una clave nunca cambia, así que basta con ella para identificarlo.
     etag = f'"{sha256(f"{key}:{thumb}".encode()).hexdigest()[:32]}"'
     headers = {"ETag": etag, "Cache-Control": IMAGE_CACHE_CONTROL}
@@ -197,8 +206,8 @@ def stream_resource(db: Session, resource: Resource, request: Request, thumb: bo
     return response
 
 
-def stream_s3_video(key: str, requested_range: str | None) -> StreamingResponse:
-    """Sirve el video completo o el rango pedido, que el navegador necesita para adelantar y retroceder."""
+def stream_s3_range(key: str, requested_range: str | None) -> StreamingResponse:
+    """Sirve un archivo completo o el rango pedido, necesario para adelantar un video o reanudar una descarga."""
     if requested_range and not re.fullmatch(r"bytes=(\d+-\d*|-\d+)", requested_range):
         requested_range = None  # los rangos múltiples se ignoran, como permite HTTP
     try:
@@ -280,6 +289,8 @@ API_KEY_OPERATIONS = {
     "list_versions": "read",
     "get_version": "read",
     "version_thumb": "read",
+    "prepare_version_export": "read",
+    "get_version_export": "read",
     "download_version": "read",
     "list_resources": "read",
     "get_resource_image": "read",
@@ -1087,6 +1098,63 @@ async def rotate_version_token(
     return await to_thread(work)
 
 
+def requested_export(db: Session, version: DatasetVersion, export_format: str, compression: str, retry_failed: bool = False) -> VersionExport | None:
+    """Archivo de descarga de la versión, o None si es de las antiguas, que ya guardan el suyo."""
+    if version.status != "completed":
+        raise HTTPException(status_code=409, detail="La versión falló al crearse" if version.status == "failed" else "La versión todavía se está creando")
+    raw_version = exporters.is_raw_version(version.key)
+    if export_format not in (exporters.available_formats(version.project.project_type) if raw_version else [version.export_format]):
+        raise HTTPException(status_code=422, detail="Formato de descarga no soportado para esta versión")
+    return exports.request_export(db, version, export_format, compression, retry_failed) if raw_version else None
+
+
+@router.post("/versions/{version_id}/exports", status_code=202)
+async def prepare_version_export(
+    version_id: int,
+    data: VersionExportInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id, workspace_id)
+        export = requested_export(db, version, data.export_format, data.compression, retry_failed=True)
+        if export is None:
+            return {"id": None, "status": "completed", **data.model_dump(), "processed": 0, "total": 0, "error": None, "expires_at": None}
+        return exports.export_dict(export)
+
+    return await to_thread(work)
+
+
+@router.get("/versions/{version_id}/exports/{export_id}")
+async def get_version_export(
+    version_id: int, export_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+):
+    def work():
+        version = version_or_404(db, version_id)
+        user_project(db, user, version.project_id, workspace_id)
+        export = db.get(VersionExport, export_id)
+        if export is None or export.version_id != version.id:
+            raise HTTPException(status_code=404, detail="La descarga ya no existe; vuelve a prepararla")
+        return exports.export_dict(export)
+
+    return await to_thread(work)
+
+
+def serve_download(key: str, filename: str, request: Request) -> Response:
+    disposition = f'attachment; filename="{filename}"'
+    if allows_direct(request):
+        url = storage.signed_url(key, SIGNED_DOWNLOAD_SECONDS, "private, no-store", disposition)
+        return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+    etag = f'"{sha256(key.encode()).hexdigest()[:32]}"'
+    # Con otro ETag el archivo se volvió a generar: se envía entero en lugar de continuar el anterior.
+    requested_range = request.headers.get("range") if request.headers.get("if-range", etag) == etag else None
+    response = stream_s3_range(key, requested_range)
+    response.headers.update({"Content-Disposition": disposition, "ETag": etag, "Cache-Control": "private, no-store"})
+    return response
+
+
 @router.get("/versions/{version_id}/download")
 async def download_version(
     version_id: int,
@@ -1098,44 +1166,34 @@ async def download_version(
 ):
     def work():
         version = version_or_404(db, version_id)
-        requested_format = export_format or version.export_format
         expires_at = version.token_expires_at
         token_valid = token and expires_at and expires_at > datetime.now(timezone.utc) and hmac.compare_digest(token, version.token)
         if not token_valid:
             user = current_user(request=request, db=db)
             workspace_id = current_workspace_id(request=request, db=db, user=user)
             user_project(db, user, version.project_id, workspace_id)
-        if version.status != "completed":
-            raise HTTPException(status_code=409, detail="La versión falló al crearse" if version.status == "failed" else "La versión todavía se está creando")
-        raw_version = exporters.is_raw_version(version.key)
-        allowed_formats = exporters.available_formats(version.project.project_type) if raw_version else [version.export_format]
-        if requested_format not in allowed_formats:
-            raise HTTPException(status_code=422, detail="Formato de descarga no soportado para esta versión")
-        if raw_version:
-            try:
-                stream = exporters.stream_export(version.key, requested_format, compression)
-            except ValueError as error:
-                raise HTTPException(status_code=422, detail=str(error)) from error
-            except (ClientError, BotoCoreError) as error:
-                raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-            extension = "tar.gz" if compression == "tgz" else "zip"
-            filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}-{requested_format}.{extension}"
-            media_type = "application/gzip" if compression == "tgz" else "application/zip"
-            return StreamingResponse(stream, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
-        try:
-            body = storage.open_stream(version.key)["Body"]
-        except (ClientError, BotoCoreError) as error:
-            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-        extension = "tar.gz" if version.key.endswith(".tar.gz") else version.key.rsplit(".", 1)[-1]
-        filename = f"{Path(version.project.name).stem.replace(' ', '_')}-v{version.number}.{extension}"
-
-        def stream():
-            try:
-                yield from body.iter_chunks(512 * 1024)
-            finally:
-                body.close()
-
-        return StreamingResponse(stream(), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+        requested_format = export_format or version.export_format
+        export = requested_export(db, version, requested_format, compression)
+        name = storage.safe_name(Path(version.project.name).stem.replace(" ", "_")) or "dataset"
+        if export is None:
+            key = version.key
+            filename = f"{name}-v{version.number}.{'tar.gz' if key.endswith('.tar.gz') else key.rsplit('.', 1)[-1]}"
+        elif export.status == "completed":
+            key = export.key
+            filename = f"{name}-v{version.number}-{requested_format}.{'tar.gz' if compression == 'tgz' else 'zip'}"
+        elif export.status == "failed":
+            error = export.error
+            db.delete(export)  # el fallo se informa una vez; la siguiente petición lo intenta de nuevo
+            db.commit()
+            raise HTTPException(status_code=409, detail=f"No se pudo preparar la descarga: {error}", headers={"Cache-Control": "no-store"})
+        else:
+            raise HTTPException(
+                status_code=503,
+                detail="Espera un momento: el archivo se está comprimiendo. Vuelve a intentarlo en unos segundos",
+                headers={"Retry-After": str(DOWNLOAD_RETRY_SECONDS), "Cache-Control": "no-store"},
+            )
+        db.close()  # no retener la conexión mientras se envía el archivo
+        return serve_download(key, filename, request)
 
     return await to_thread(work)
 

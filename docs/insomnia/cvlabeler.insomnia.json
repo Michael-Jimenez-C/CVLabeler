@@ -458,7 +458,7 @@
       "name": "Descargar versión",
       "method": "GET",
       "url": "{{ _.base_url }}/api/versions/{{ _.version_id }}/download",
-      "description": "**Permiso:** `read`\n\n409 si la versión no está `completed`. Se transmite en streaming: escríbela a disco por partes. `export_format`: `raw`, `coco`, `yolo` (bounding boxes, instance segmentation y keypoints) o `masks` (PNG, semantic segmentation). `compression`: `zip` o `tgz`.\n\n## Respuesta 200\n\n`Content-Type: application/zip`, contenido binario.",
+      "description": "**Permiso:** `read`\n\nLa primera petición de cada combinación deja el archivo en cola y responde **503 con `Retry-After`** (segundos) mientras un worker lo comprime: espera y repite la petición hasta recibir 200. 409 si la versión no está `completed` o si no se pudo preparar el archivo; en este caso, la siguiente petición lo intenta de nuevo. Escribe la respuesta a disco por partes; `Content-Length` indica el tamaño y admite `Range` para reanudar. El archivo caduca a las 24 horas sin usarse (configurable en el servidor) y se regenera al pedirlo.\n\nPara mostrar el avance, `POST /api/versions/{id}/exports` con `{\"export_format\": \"coco\", \"compression\": \"zip\"}` y luego `GET /api/versions/{id}/exports/{export_id}` devuelven `id`, `status`, `processed`, `total`, `error` y `expires_at` (mismo permiso `read`).\n\n `export_format`: `raw`, `coco`, `yolo` (bounding boxes, instance segmentation y keypoints) o `masks` (PNG, semantic segmentation). `compression`: `zip` o `tgz`.\n\n## Respuesta 200\n\n`Content-Type: application/zip`, contenido binario.",
       "body": {},
       "parameters": [
         {
