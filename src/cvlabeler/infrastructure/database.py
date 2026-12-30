@@ -247,6 +247,12 @@ class DatasetVersion(Base):
     token: Mapped[str] = mapped_column(UuidText, unique=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     key: Mapped[str] = mapped_column(String(255))
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    processed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(UuidText, ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     project: Mapped[Project] = relationship()
@@ -256,6 +262,7 @@ class DatasetVersion(Base):
 
 class VersionItem(Base):
     __tablename__ = "version_items"
+    __table_args__ = (Index("ix_version_items_version_id_split", "version_id", "split"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     version_id: Mapped[int] = mapped_column(ForeignKey("dataset_versions.id"))

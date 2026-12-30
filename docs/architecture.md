@@ -25,7 +25,8 @@ cvlabeler/
 │       │   ├── yolo_prelabel.py        # Inferencia con pesos YOLO (.pt) de Ultralytics
 │       │   ├── importers.py            # Conexiones de Roboflow, solicitudes de importación y conversión de sus exports
 │       │   ├── roboflow_clone.py       # Modo clone: copia jobs, batches y dataset de un proyecto de Roboflow
-│       │   └── worker.py               # Cola de preetiquetado e importaciones, borrados S3 pendientes y medición de imágenes, en background (hilo embebido o proceso aparte)
+│       │   ├── versions.py             # Creación de versiones de dataset en el worker
+│       │   └── worker.py               # Cola de preetiquetado, importaciones y versiones, borrados S3 pendientes y medición de imágenes, en background (hilo embebido o proceso aparte)
 │       ├── infrastructure/
 │       │   ├── database.py             # Engine, sesión, modelos y relaciones SQLAlchemy
 │       │   ├── migrations/             # Entorno de Alembic y revisiones del esquema (`versions/`)
@@ -123,7 +124,7 @@ Al agregar una operación, ubica primero la regla en la capa que ya tenga respon
 ## Arranque y entrega del frontend
 
 - `initialize_database()` aplica las migraciones de Alembic pendientes (`run_migrations()`, en una transacción y con un bloqueo de PostgreSQL que serializa arranques simultáneos), inserta catálogos ausentes y, si `AUTO_SEED=true`, crea workspace, usuario demo y proyecto inicial cuando no existen.
-- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado e importaciones en `WORKER_CONCURRENCY` hilos daemon y los detiene al cerrar; el servicio aparte (`python -m cvlabeler.worker`) usa en su lugar un proceso por slot y un supervisor que reinicia el que termine. En ambos casos, las solicitudes de preetiquetado que queden a medias vuelven a la cola, y las importaciones vuelven a la cola si aún no habían creado nada (si no, quedan `failed` conservando lo importado).
+- Si `EMBEDDED_WORKER=true`, `lifespan` arranca el worker de preetiquetado, importaciones y versiones en `WORKER_CONCURRENCY` hilos daemon y los detiene al cerrar; el servicio aparte (`python -m cvlabeler.worker`) usa en su lugar un proceso por slot y un supervisor que reinicia el que termine. En ambos casos, las solicitudes de preetiquetado y las versiones que queden a medias vuelven a la cola, y las importaciones vuelven a la cola si aún no habían creado nada (si no, quedan `failed` conservando lo importado).
 - `SessionMiddleware` usa la cookie `cvlabeler_session`, `same_site="lax"` y el valor configurado de `SECURE_COOKIES`.
 - En desarrollo, Vite escucha en `5173` y redirige `/api` a `localhost:8000`.
 - En producción, FastAPI monta `frontend/dist/assets` y devuelve `frontend/dist/index.html` para rutas que no comienzan por `api/`.

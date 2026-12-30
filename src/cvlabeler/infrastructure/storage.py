@@ -149,11 +149,15 @@ def signed_url(key: str, expires: int, cache_control: str) -> str:
     return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
 
+def is_missing(error: ClientError) -> bool:
+    return str(error.response["Error"]["Code"]) in {"404", "NoSuchKey", "NotFound"}
+
+
 def open_cached_stream(key: str):
     try:
         response = client.head_object(Bucket=S3_BUCKET, Key=key)
     except ClientError as error:
-        if str(error.response["Error"]["Code"]) in {"404", "NoSuchKey", "NotFound"}:
+        if is_missing(error):
             return None
         raise
     if float(response.get("Metadata", {}).get("expires-at", "0")) <= time.time():

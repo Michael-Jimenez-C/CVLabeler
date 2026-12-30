@@ -16,8 +16,7 @@ from sqlalchemy import ARRAY, ColumnElement, Text, all_, cast, column, delete, f
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
-from cvlabeler.application import cleanup, exporters
-from cvlabeler.application.exporters import ExportItem, store_raw_version
+from cvlabeler.application import exporters
 from cvlabeler.application.preprocessing import map_classes, resolve_classes, unique_labels, validate_image_steps
 from cvlabeler.application.videos import MAX_VIDEO_BYTES, read_video
 from cvlabeler.config import ALLOW_NEW_USERS, AUTO_SEED, DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD
@@ -767,6 +766,10 @@ def merge_projects(db: Session, target: Project, sources: list[Project]) -> None
         select(func.count(PredictionRequest.id)).where(PredictionRequest.project_id.in_(source_ids), PredictionRequest.status.in_(ACTIVE_REQUEST_STATUSES))
     ):
         raise ValueError("Espera a que terminen los preetiquetados en curso de los proyectos a fusionar")
+    if db.scalar(
+        select(func.count(DatasetVersion.id)).where(DatasetVersion.project_id.in_([target.id, *source_ids]), DatasetVersion.status.in_(ACTIVE_REQUEST_STATUSES))
+    ):
+        raise ValueError("Espera a que terminen de crearse las versiones de los proyectos a fusionar")
     project_type = ProjectType(target.project_type)
     classes = [dict(item) for item in target.project_metadata.get("classes", [])]
     version_number = db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == target.id)) or 0
@@ -1019,7 +1022,8 @@ def preview_augmentation(db: Session, project: Project, data: AugmentationPrevie
     return augmented
 
 
-def create_version(db: Session, project: Project, user: User, data: VersionInput) -> tuple[DatasetVersion, list[str]]:
+def create_version(db: Session, project: Project, user: User, data: VersionInput) -> DatasetVersion:
+    """Congela anotaciones y splits y deja la versión en cola; sus imágenes las copia el worker (application/versions.py)."""
     tasks = list(
         db.scalars(
             select(Task)
@@ -1045,44 +1049,9 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         splits = {task.id: task.split or "train" for task in tasks}
     else:
         splits = planned_splits(tasks, data.split_proportions)
-    items = [
-        ExportItem(
-            task.id,
-            task.resource.name,
-            task.resource.prefix,
-            splits[task.id],
-            data_by_task[task.id],
-            ResourceType(task.resource.type),
-            task.resource.width or 0,
-            task.resource.height or 0,
-        )
-        for task in tasks
-    ]
     number = (db.scalar(select(func.max(DatasetVersion.number)).where(DatasetVersion.project_id == project.id)) or 0) + 1
     # Sufijo único: el número se reutiliza al borrar la última versión y podría haber un borrado pendiente de su prefijo.
     prefix = f"exports/{project.id}/versions/v{number}-{uuid4().hex[:8]}/"
-    raw_prefix = f"{prefix}raw/"
-    thumb_keys = {}
-    try:
-        key, skipped, thumbs = store_raw_version(
-            # Copia sin sesión: las clases de la versión pueden diferir de las del proyecto.
-            Project(
-                name=project.name,
-                project_type=project.project_type,
-                project_metadata={"classes": classes},
-            ),
-            items,
-            raw_prefix,
-            [step.model_dump() for step in data.augmentations],
-            data.augmentation_copies,
-            {key: value for key, value in preprocessing.items() if value},
-        )
-        thumb_keys = {task_id: f"{prefix}thumbs/{index:03d}.jpg" for index, (task_id, _) in enumerate(thumbs)}
-        for task_id, thumbnail in thumbs:
-            storage.upload_bytes(thumb_keys[task_id], thumbnail)
-    except Exception:
-        cleanup.rollback_and_delete(db, [prefix])
-        raise
     version = DatasetVersion(
         number=number,
         name=data.name or f"v{number}",
@@ -1091,14 +1060,21 @@ def create_version(db: Session, project: Project, user: User, data: VersionInput
         compression="zip",
         token=str(uuid4()),
         token_expires_at=datetime.now(timezone.utc) + timedelta(days=7),
-        key=key,
+        key=f"{prefix}raw/annotations.json",
+        config={
+            "project_name": project.name,
+            "classes": classes,
+            "augmentations": [step.model_dump() for step in data.augmentations],
+            "augmentation_copies": data.augmentation_copies,
+            "preprocessing": {key: value for key, value in preprocessing.items() if value},
+        },
+        status="queued",
         created_by=user.id,
-        items=[VersionItem(task_id=item.task_id, split=item.split, data=item.data, thumb=thumb_keys.get(item.task_id)) for item in items],
+        items=[VersionItem(task_id=task.id, split=splits[task.id], data=data_by_task[task.id]) for task in tasks],
     )
     db.add(version)
     db.commit()
-    db.refresh(version)
-    return version, skipped
+    return version
 
 
 def save_annotations(db: Session, task: Task, data: AnnotationsInput) -> None:
@@ -1232,23 +1208,38 @@ def job_dict(db: Session, job: LabelingJob) -> dict:
     return job_dicts(db, [job])[0]
 
 
-def version_dict(version: DatasetVersion) -> dict:
-    splits = {"train": 0, "valid": 0, "test": 0}
-    for item in version.items:
-        splits[item.split] = splits.get(item.split, 0) + 1
-    download_formats = exporters.available_formats(version.project.project_type) if exporters.is_raw_version(version.key) else [version.export_format]
-    return {
-        "id": version.id,
-        "number": version.number,
-        "name": version.name,
-        "export_format": version.export_format,
-        "download_formats": download_formats,
-        "compression": version.compression,
-        "created_at": version.created_at.isoformat(),
-        "created_by": version.creator.name,
-        "image_count": len(version.items),
-        "splits": splits,
-    }
+def version_dicts(db: Session, versions: list[DatasetVersion]) -> list[dict]:
+    """Resumen de varias versiones con una sola consulta de conteos, sin leer sus ítems."""
+    splits = {version.id: {"train": 0, "valid": 0, "test": 0} for version in versions}
+    for version_id, split, count in db.execute(
+        select(VersionItem.version_id, VersionItem.split, func.count())
+        .where(VersionItem.version_id.in_(splits))
+        .group_by(VersionItem.version_id, VersionItem.split)
+    ):
+        splits[version_id][split] = count
+    return [
+        {
+            "id": version.id,
+            "number": version.number,
+            "name": version.name,
+            "status": version.status,
+            "processed": version.processed,
+            "message": version.message,
+            "error": version.error,
+            "export_format": version.export_format,
+            "download_formats": exporters.available_formats(version.project.project_type) if exporters.is_raw_version(version.key) else [version.export_format],
+            "compression": version.compression,
+            "created_at": version.created_at.isoformat(),
+            "created_by": version.creator.name,
+            "image_count": sum(splits[version.id].values()),
+            "splits": splits[version.id],
+        }
+        for version in versions
+    ]
+
+
+def version_dict(db: Session, version: DatasetVersion) -> dict:
+    return version_dicts(db, [version])[0]
 
 
 def task_dict(task: Task) -> dict:

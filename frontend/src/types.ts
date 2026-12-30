@@ -203,10 +203,16 @@ export interface Preprocessing {
   image?: ImagePreprocessing;
 }
 
+export type VersionStatus = "queued" | "running" | "completed" | "failed";
+
 export interface DatasetVersion {
   id: number;
   number: number;
   name: string;
+  status: VersionStatus;
+  processed: number;
+  message: string | null;
+  error: string | null;
   export_format: string;
   download_formats: string[];
   compression: string;

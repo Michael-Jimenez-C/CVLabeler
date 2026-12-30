@@ -450,22 +450,41 @@ def store_raw_version(
     augmentations: list[dict] | None = None,
     augmentation_copies: int = 1,
     preprocessing: dict | None = None,
+    on_progress: Callable[[int], None] = lambda _: None,
 ) -> tuple[str, list[str], list[tuple[str, bytes]]]:
+    """Guarda las imágenes y el `annotations.json` bajo `prefix`; repetirla con el mismo prefijo sobrescribe los mismos archivos.
+
+    `on_progress` recibe los ítems ya procesados antes de cada uno y al terminar; puede lanzar una excepción para interrumpir.
+    """
     entries: list[ImageEntry] = []
     skipped: list[str] = []
     thumbs: list[tuple[str, bytes]] = []
     data_by_task = {item.task_id: item.data for item in items}
     for index, item in enumerate(items, start=1):
+        on_progress(index - 1)
         if item.resource_type == ResourceType.VIDEO:
             # Los videos se copian tal cual: el preprocesado y las augmentations son solo para imágenes.
             file_name = f"videos/{item.split}/{index:05d}_{Path(item.resource_name).name}"
-            storage.copy_image(item.resource_prefix, prefix + file_name)
+            try:
+                storage.copy_image(item.resource_prefix, prefix + file_name)
+            except ClientError as error:
+                if not storage.is_missing(error):
+                    raise
+                skipped.append(item.resource_name)
+                continue
             entries.append({"task_id": item.task_id, "file_name": file_name, "width": item.width, "height": item.height})
             if len(thumbs) < THUMB_LIMIT:
                 with suppress(ClientError):  # sin miniatura, la versión se crea igual
                     thumbs.append((item.task_id, storage.download_image(storage.thumb_key(item.resource_prefix))[0]))
             continue
-        data, _ = storage.download_image(item.resource_prefix)
+        try:
+            data, _ = storage.download_image(item.resource_prefix)
+        except ClientError as error:
+            # Se pudo eliminar mientras se creaba la versión.
+            if not storage.is_missing(error):
+                raise
+            skipped.append(item.resource_name)
+            continue
         try:
             width, height = image_dimensions(data)
         except ValueError:
@@ -507,6 +526,7 @@ def store_raw_version(
                 storage.upload_bytes(prefix + augmented_name, augmented_data)
                 data_by_task[task_id] = augmented_annotations
                 entries.append({"task_id": task_id, "file_name": augmented_name, "width": augmented_width, "height": augmented_height})
+    on_progress(len(items))
     augmentation_config = {"copies_per_training_image": augmentation_copies, "steps": augmentations} if augmentations else None
     for name, content in raw_files(project, entries, data_by_task, augmentation_config, preprocessing).items():
         storage.upload_bytes(prefix + name, content.encode(), "application/json")

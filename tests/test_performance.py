@@ -115,7 +115,7 @@ class MissingThumbnailsTest(unittest.TestCase):
 
 class WorkerSlotsTest(unittest.TestCase):
     def kinds(self, slot, slots):
-        """Colas que atiende un slot: (preetiquetado, importaciones, mantenimiento)."""
+        """Colas que atiende un slot: (preetiquetado, importaciones, versiones, mantenimiento)."""
         stop = threading.Event()
 
         def run_once(_, **kinds):
@@ -128,12 +128,15 @@ class WorkerSlotsTest(unittest.TestCase):
             patch.object(worker, "create_missing_thumbnails"),
         ):
             worker.run_worker(stop, slot, slots)
-        return run.call_args.kwargs["prelabels"], run.call_args.kwargs["imports"], clean.called
+        return *(run.call_args.kwargs[kind] for kind in ("prelabels", "imports", "dataset_versions")), clean.called
 
-    def test_neither_queue_can_take_every_slot(self):
-        self.assertEqual(self.kinds(0, 1), (True, True, True))
-        self.assertEqual([self.kinds(slot, 2) for slot in range(2)], [(True, False, True), (False, True, False)])
-        self.assertEqual(self.kinds(2, 4), (True, True, False))
+    def test_no_queue_can_take_every_slot(self):
+        self.assertEqual(self.kinds(0, 1), (True, True, True, True))
+        self.assertEqual([self.kinds(slot, 2) for slot in range(2)], [(True, False, False, True), (False, True, True, False)])
+        self.assertEqual(
+            [self.kinds(slot, 4) for slot in range(4)],
+            [(True, False, False, True), (False, True, False, False), (False, False, True, False), (True, True, True, False)],
+        )
 
 
 if __name__ == "__main__":

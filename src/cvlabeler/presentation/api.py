@@ -48,6 +48,7 @@ from cvlabeler.application.service import (
     update_project_questions,
     update_resource_tags,
     version_dict,
+    version_dicts,
 )
 from cvlabeler.application.videos import video_content_type
 from cvlabeler.application.yolo_prelabel import inspect_weights
@@ -940,8 +941,8 @@ def version_or_404(db: Session, version_id: int) -> DatasetVersion:
 async def list_versions(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
         project = user_project(db, user, project_id, workspace_id)
-        versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number)).unique()
-        return [version_dict(version) for version in versions]
+        versions = db.scalars(select(DatasetVersion).where(DatasetVersion.project_id == project.id).order_by(DatasetVersion.number))
+        return version_dicts(db, list(versions))
 
     return await to_thread(work)
 
@@ -974,12 +975,10 @@ async def add_version(
     def work():
         project = user_project(db, user, project_id, workspace_id)
         try:
-            version, skipped = create_version(db, project, user, data)
+            version = create_version(db, project, user, data)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        except ClientError as error:
-            raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
-        return {**version_dict(version), "token": version.token, "skipped": skipped}
+        return {**version_dict(db, version), "token": version.token}
 
     return await to_thread(work)
 
@@ -999,7 +998,7 @@ async def get_version(version_id: int, db: Session = Depends(get_db), user: User
             for item in version.items
         ]
         return {
-            **version_dict(version),
+            **version_dict(db, version),
             "token": version.token,
             "token_expires_at": version.token_expires_at.isoformat() if version.token_expires_at else None,
             "items": items,
@@ -1075,6 +1074,8 @@ async def download_version(
             user = current_user(request=request, db=db)
             workspace_id = current_workspace_id(request=request, db=db, user=user)
             user_project(db, user, version.project_id, workspace_id)
+        if version.status != "completed":
+            raise HTTPException(status_code=409, detail="La versión falló al crearse" if version.status == "failed" else "La versión todavía se está creando")
         raw_version = exporters.is_raw_version(version.key)
         allowed_formats = exporters.available_formats(version.project.project_type) if raw_version else [version.export_format]
         if requested_format not in allowed_formats:

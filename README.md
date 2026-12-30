@@ -141,8 +141,8 @@ uv run uvicorn main:app --app-dir src
 | `YOLO_DEVICE` | `none`, `cpu` o `cuda`: habilita el preetiquetado con pesos YOLO y, en Compose, la variante de PyTorch de la imagen. |
 | `ENCRIPTION_SECRET_KEY` | Clave de 32 bytes (`openssl rand -base64 32`) para cifrar con AES-256-GCM las API keys de los modelos y de Roboflow. Necesaria para guardarlas; guárdala bien, sin ella no se pueden descifrar. |
 | `MODEL_ALLOW_LOCAL_URLS` | `false` rechaza modelos con URL local o de red interna; `true` los permite (por ejemplo Ollama o vLLM en la misma máquina). |
-| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado, importaciones y limpieza de S3 dentro de la app; Compose usa el servicio `worker`. |
-| `WORKER_CONCURRENCY` | Preetiquetados e importaciones simultáneos del worker (`4` por defecto). Bájalo si el servidor tiene poca memoria. |
+| `EMBEDDED_WORKER` | `true` ejecuta el worker de preetiquetado, importaciones y limpieza de S3 dentro de la app, junto con la creación de versiones; Compose usa el servicio `worker`. |
+| `WORKER_CONCURRENCY` | Preetiquetados, importaciones y versiones simultáneos del worker (`4` por defecto). Bájalo si el servidor tiene poca memoria. |
 
 Consulta `.env.example` para ver la lista completa y sus placeholders. No incluye credenciales utilizables.
 
@@ -214,5 +214,7 @@ La importación corre en el worker de background; su avance aparece en **Importa
 ## Versiones y exportación del dataset
 
 La pestaña **Versiones** del proyecto (junto al Board) congela las imágenes en estado dataset como versiones inmutables estilo Roboflow. Al crear una versión eliges su nombre y el reparto train/valid/test (con el slider, o conservando los splits actuales); la aplicación copia las imágenes originales a S3 junto al `annotations.json` raw canónico, sin recomprimirlas. El **preprocesado** opcional se aplica a todos los splits: redimensionar (estirar o letterbox), dividir en teselas y omitir, renombrar o unir clases; las imágenes procesadas se guardan como JPEG y la configuración queda en `preprocessing.json`. Raw, COCO, YOLO o máscaras PNG se eligen al descargar y se generan bajo demanda como ZIP sin compresión o TAR.GZ, en streaming y sin archivos temporales, apto para datasets de varios GB. La primera descarga guarda simultáneamente una copia en S3 mediante subida multipart; las descargas del mismo formato y contenedor reutilizan esa copia durante 5 horas. Al vencer se borra cuando se detecta en un nuevo acceso y se genera otra si hace falta. YOLO está disponible para bounding boxes, segmentación de instancias y keypoints; las máscaras PNG, para segmentación semántica. Opcionalmente puedes generar de 1 a 10 copias augmentadas por imagen de entrenamiento con pasos parametrizables Crop, Rotation, Shear, Hue, flips, brillo/contraste, desenfoque, ruido y escala de grises. El modal muestra una preview real antes de exportar; las anotaciones se transforman junto con la imagen y la configuración queda en `augmentations.json`.
+
+La versión se crea en segundo plano en el worker: puedes salir de la página, y la lista muestra una barra con su avance. Se puede cancelar mientras tanto y descargar cuando termina.
 
 Cada versión se lista con su número (v1, v2…), autor y conteos por split. Desde el detalle puedes **Descargar dataset**: directo al equipo, o mediante **código de descarga** — un snippet de terminal con `curl` o una URL con token que permite descargarla sin iniciar sesión. Eliminar una versión borra también sus imágenes, etiquetas y miniaturas de S3. Las versiones creadas antes de este cambio conservan su archivo y formato original.

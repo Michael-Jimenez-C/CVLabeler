@@ -2,10 +2,21 @@ import { useEffect, useState } from "react";
 import { Copy, Download, Eye, History, Images, Plus, RefreshCw, Terminal, Trash2, X } from "lucide-react";
 import { api, apiBlob, backUrl, retryViaBackend } from "../api";
 import { isImageLevel } from "../types";
-import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail } from "../types";
+import type { Augmentation, DatasetSplit, DatasetVersion, ImagePreprocessing, LabelClass, Preprocessing, ProjectDetail, SplitProportions, VersionDetail, VersionStatus } from "../types";
 import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import SplitSlider, { applyBoundary, SplitLabels, SplitModeSelector } from "../components/SplitSlider";
 import ConfirmModal from "../components/ConfirmModal";
+
+const STATUS_LABELS: Record<VersionStatus, string> = { queued: "En cola", running: "Creando", completed: "Completada", failed: "Falló" };
+
+const isActive = (version: DatasetVersion) => version.status === "queued" || version.status === "running";
+
+function VersionProgress({ version }: { version: DatasetVersion }) {
+  return <>
+    {version.status !== "completed" && <span className={`request-status ${version.status}`}>{STATUS_LABELS[version.status]}{version.status === "running" ? ` ${version.processed}/${version.image_count}` : ""}</span>}
+    {version.status === "running" && <progress className="import-progress" aria-label={`Progreso de v${version.number}`} max={version.image_count} value={version.processed} />}
+  </>;
+}
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
 
@@ -21,10 +32,29 @@ export default function Versions({ projectId, navigate }: Props) {
   useEffect(() => { api<ProjectDetail>(`/api/projects/${projectId}`).then(setProject).catch((reason) => setError(reason.message)); }, [projectId]);
   const loadVersions = () => api<DatasetVersion[]>(`/api/projects/${projectId}/versions`).then(setVersions).catch((reason) => setError(reason.message));
   useEffect(() => { void loadVersions(); }, [projectId]);
+  const working = versions.some(isActive);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (selectedId === undefined) { setDetail(undefined); return; }
-    api<VersionDetail>(`/api/versions/${selectedId}`).then(setDetail).catch((reason) => setError(reason.message));
-  }, [selectedId]);
+    if (!working) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api<DatasetVersion[]>(`/api/projects/${projectId}/versions`)
+        .then((data) => { if (active) { setVersions(data); setError(""); } })
+        .catch((reason) => { if (active) setError(reason.message); })
+        .finally(() => { if (active) setTick((value) => value + 1); });
+    }, 3000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [working, projectId, tick]);
+  const selected = versions.find((version) => version.id === selectedId);
+  // El detalle trae todos los ítems: solo se pide al terminar la versión, no mientras avanza.
+  const selectedReady = selected?.status === "completed";
+  useEffect(() => {
+    setDetail(undefined);
+    if (selectedId === undefined || !selectedReady) return;
+    let active = true;
+    api<VersionDetail>(`/api/versions/${selectedId}`).then((data) => { if (active) setDetail(data); }).catch((reason) => { if (active) setError(reason.message); });
+    return () => { active = false; };
+  }, [selectedId, selectedReady]);
 
   const datasetJobs = project?.jobs.filter((job) => job.status === "dataset") || [];
   const datasetImages = datasetJobs.reduce((sum, job) => sum + job.annotated_count, 0);
@@ -56,14 +86,25 @@ export default function Versions({ projectId, navigate }: Props) {
           <span className="version-badge">v{version.number}</span>
           <strong>{version.name}</strong>
           <small>{version.created_by} · {version.image_count} imágenes</small>
+          <VersionProgress version={version} />
         </button>)}
       </aside>
+      {selected && !selectedReady && <section className="version-detail">
+        <div className="version-detail-head">
+          <div><span className="eyebrow">DATASET VERSION</span><h2><span className="version-badge">v{selected.number}</span> {selected.name}</h2><p>Por {selected.created_by} · {new Date(selected.created_at).toLocaleString("es-CO")}</p></div>
+          <div className="header-actions"><button className="secondary danger-button" onClick={() => setDeleting(selected)}><Trash2 size={16} /> {isActive(selected) ? "Cancelar" : "Eliminar"}</button></div>
+        </div>
+        <h3 className="version-section-title">{selected.image_count} imágenes en total</h3>
+        <VersionProgress version={selected} />
+        {selected.error ? <div className="error-message">{selected.error}</div> : <p className="import-note">La versión se crea en segundo plano: puedes salir de esta página y volver más tarde. Se podrá descargar cuando termine.</p>}
+      </section>}
       {detail && <section className="version-detail">
         <div className="version-detail-head">
           <div><span className="eyebrow">DATASET VERSION · {detail.export_format.toUpperCase()}</span><h2><span className="version-badge">v{detail.number}</span> {detail.name}</h2><p>Por {detail.created_by} · {new Date(detail.created_at).toLocaleString("es-CO")}</p></div>
           <div className="header-actions"><button className="secondary" onClick={() => setDownloading(detail)}><Download size={16} /> Descargar dataset</button><button className="secondary danger-button" onClick={() => setDeleting(detail)}><Trash2 size={16} /> Eliminar</button></div>
         </div>
         <h3 className="version-section-title">{detail.image_count} imágenes en total</h3>
+        {detail.message && <p className="import-note">{detail.message}</p>}
         {!!detail.items.length && <div className="version-thumbs">{detail.items.slice(0, 12).map((item) => item.thumb_url ? <img key={item.task_id || item.thumb_url} src={backUrl(item.thumb_url)} alt="" onError={retryViaBackend} loading="lazy" /> : <span key={item.task_id} className="version-thumb-placeholder"><Images size={20} /></span>)}</div>}
         <h3 className="version-section-title">Dataset split</h3>
         <div className="version-splits">
@@ -80,7 +121,7 @@ export default function Versions({ projectId, navigate }: Props) {
       onDone={async (id) => { setCreating(false); await loadVersions(); setSelectedId(id); }}
     />}
     {downloading && <DownloadModal version={downloading} onClose={() => setDownloading(undefined)} />}
-    {deleting && <ConfirmModal title={`Eliminar v${deleting.number} “${deleting.name}”`} message="Se eliminará la versión y su archivo de descarga. Esta acción no se puede deshacer." busy={busy} onConfirm={() => void remove()} onClose={() => setDeleting(undefined)} />}
+    {deleting && <ConfirmModal title={`${isActive(deleting) ? "Cancelar" : "Eliminar"} v${deleting.number} “${deleting.name}”`} message={isActive(deleting) ? "Se detendrá la creación de la versión y se eliminará lo que ya se haya copiado." : "Se eliminará la versión y su archivo de descarga. Esta acción no se puede deshacer."} busy={busy} onConfirm={() => void remove()} onClose={() => setDeleting(undefined)} />}
   </ProjectLayout>;
 }
 
@@ -300,7 +341,7 @@ function CreateVersionModal({ project, imageCount, unannotated, canKeep, onClose
       <div className="distribution-note"><span>Cada copia se suma a su imagen de partida. Las anotaciones espaciales se transforman junto con cada copia.</span></div>
     </div>}
     {error && <div className="error-message">{error}</div>}
-    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (preprocess && !preprocessingSteps(preprocessing).length) || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Creando versión…" : "Crear"}</button></div>
+    <div className="modal-actions"><button className="secondary" onClick={onClose} disabled={busy}>Cancelar</button><button className="primary" disabled={busy || !imageCount || (preprocess && !preprocessingSteps(preprocessing).length) || (augment && !steps.length)} onClick={() => void create()}>{busy ? "Enviando…" : "Crear"}</button></div>
   </section>{previewStep && <AugmentationPreviewModal projectId={project.id} step={previewStep.step} isNew={previewStep.index === null} onApply={(next) => { setSteps((current) => previewStep.index === null ? [...current, next] : current.map((item, itemIndex) => itemIndex === previewStep.index ? next : item)); }} onClose={() => setPreviewStep(undefined)} />}</div>;
 }
 

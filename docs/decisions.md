@@ -117,7 +117,7 @@ Como no hay catálogo, un tag desaparece con su último uso y renombrarlo exige 
 
 `preprocessing` separa `classes`, que solo cambia anotaciones y vale para cualquier recurso, de una clave por tipo (`image`). Hoy solo hay imágenes; un tipo nuevo añade su propia clave y su función, sin mezclar pasos incompatibles en una misma lista. Las claves desconocidas se rechazan para no ignorar en silencio un paso que el servidor no aplica.
 
-Los pasos se ejecutan al crear la versión y no al descargar, para que siga siendo un snapshot inmutable y las descargas no repitan el trabajo. El orden es fijo (clases, tiling, resize) porque el tamaño final debe ser el del resize. La configuración se guarda junto al raw en S3, como la de augmentations, sin columnas nuevas. Cuándo revisarla: si el procesamiento de datasets grandes supera el tiempo de una petición HTTP, pasar la creación a la cola del worker; si el detalle de la versión debe mostrar o filtrar la configuración, guardarla en `dataset_versions`.
+Los pasos se ejecutan al crear la versión y no al descargar, para que siga siendo un snapshot inmutable y las descargas no repitan el trabajo. El orden es fijo (clases, tiling, resize) porque el tamaño final debe ser el del resize. La configuración se guarda junto al raw en S3, como la de augmentations, sin columnas nuevas. Cuándo revisarla: la creación ya pasó a la cola del worker (ver 2026-12-30); si el detalle de la versión debe mostrar o filtrar la configuración, guardarla en `dataset_versions`.
 
 ## 2026-12-27 — Pesos YOLO: carga restringida en lugar de un administrador de la instancia
 
@@ -147,7 +147,7 @@ Las importaciones suben hasta 8 imágenes a la vez y esperan a que terminen ante
 
 ## 2026-12-29 — Worker concurrente con slots reservados
 
-Con un solo proceso secuencial, una importación larga detenía el preetiquetado y viceversa. `WORKER_CONCURRENCY` reparte el trabajo en slots: procesos en el servicio `worker` (aprovechan varios núcleos y un fallo de memoria solo tumba uno, que se reinicia) e hilos en el worker embebido. Se reserva un slot por cola en lugar de usar prioridades, que solo cambian quién espera. La cola sigue en PostgreSQL, sin Redis ni Celery.
+Con un solo proceso secuencial, una importación larga detenía el preetiquetado y viceversa. `WORKER_CONCURRENCY` reparte el trabajo en slots: procesos en el servicio `worker` (aprovechan varios núcleos y un fallo de memoria solo tumba uno, que se reinicia) e hilos en el worker embebido. Se reserva un slot por cola (desde 2026-12-30 también para las versiones) en lugar de usar prioridades, que solo cambian quién espera. La cola sigue en PostgreSQL, sin Redis ni Celery.
 
 Al correr a la vez, cada lote de importación bloquea los hashes de sus imágenes en orden, para que dos importaciones con las mismas imágenes no se interbloqueen, y las clases del proyecto destino se amplían con su fila bloqueada. En CPU, YOLO limita sus hilos según los slots. A cambio, cada proceso carga sus librerías y sus modelos, y varias importaciones suman disco temporal. Cuándo revisarla: si una sola solicitud grande sigue siendo lenta, paralelizar sus imágenes; si la memoria aprieta, separar la inferencia YOLO en un proceso compartido.
 
@@ -162,3 +162,11 @@ Al correr a la vez, cada lote de importación bloquea los hashes de sus imágene
 Con un S3 remoto, cada archivo pasa dos veces por la conexión del backend. `S3_DIRECT_URLS` responde una redirección a una URL firmada en lugar de incluirla en el JSON: el permiso se sigue comprobando en cada imagen, las URLs no caducan con la página abierta y el navegador conserva su caché. Está apagada por defecto porque SILO no es accesible desde el navegador en Compose.
 
 En una simulación con 100 ms hasta S3 y 40 ms hasta el backend, sin límite de ancho de banda ir directo fue algo más lento, por el salto adicional. Con el backend a 50 Mbps, 10 originales de 1,7 MB pasaron de 2,9 s a 0,5 s y las miniaturas quedaron igual. Cuándo revisarla: si se añade una CDN, firmar sus URLs en lugar de las de S3.
+
+## 2026-12-30 — Creación de versiones en la cola del worker
+
+Crear una versión copia cada imagen en S3, así que con más de 10 000 la petición HTTP caducaba. Ahora la petición solo valida y congela los ítems, y el worker hace las copias. Los ítems se guardan al pedirla y no al procesarla, para que la espera en cola no cambie el contenido. La cola son columnas de `dataset_versions` en lugar de una tabla aparte: la versión existe desde el principio y el avance se muestra en su propia lista.
+
+A diferencia de una importación, una versión interrumpida se puede repetir sin duplicar nada, porque escribe los mismos archivos bajo su prefijo; por eso vuelve a la cola en vez de fallar. Empieza desde el principio: reanudarla exigiría guardar el resultado de cada imagen. El último latido identifica al worker que la reclamó, para que uno que se quedó colgado no borre ni cierre la versión que ya continúa otro.
+
+A cambio, la API ya no devuelve `skipped` al crearla y los clientes deben consultar `status` antes de descargar. Cuándo revisarla: si una sola versión tarda demasiado con un S3 lento, copiar varias imágenes a la vez dentro del mismo slot.

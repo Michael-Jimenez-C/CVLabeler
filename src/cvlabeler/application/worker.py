@@ -1,12 +1,12 @@
-"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO y las importaciones en cola,
-reintenta periódicamente los borrados de S3 pendientes, crea al arrancar las miniaturas que faltan y, si está
+"""Worker de background: procesa las solicitudes de preetiquetado LLM y YOLO, las importaciones y las
+versiones de dataset en cola, reintenta periódicamente los borrados de S3 pendientes, crea al arrancar las miniaturas que faltan y, si está
 libre, mide las imágenes sin dimensiones.
 
-El trabajo se reparte en WORKER_CONCURRENCY slots, cada uno con una solicitud o importación a la vez: hilos
-de la app (EMBEDDED_WORKER=true) o procesos de `python -m cvlabeler.worker`. Con más de uno, el 0 solo
-preetiqueta y se ocupa del mantenimiento, el 1 solo importa y los demás hacen ambas cosas, así que ninguna
-cola bloquea a la otra. Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila
-y las que dejan de latir durante STALE_AFTER se vuelven a reclamar (las
+El trabajo se reparte en WORKER_CONCURRENCY slots, cada uno con un trabajo a la vez: hilos
+de la app (EMBEDDED_WORKER=true) o procesos de `python -m cvlabeler.worker`. Con tres o más, el 0
+solo preetiqueta y se ocupa del mantenimiento, el 1 solo importa, el 2 solo crea versiones y los demás hacen
+de todo, así que ninguna cola bloquea a otra; con dos, el 1 importa y crea versiones. Varias instancias pueden convivir: cada solicitud se reclama bloqueando su fila
+y las que dejan de latir durante STALE_AFTER se vuelven a reclamar, igual que las versiones (las
 importaciones, en cambio, se marcan fallidas para no duplicar imágenes; ver application/importers.py).
 """
 
@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, health, importers
+from cvlabeler.application import cleanup, health, importers, versions
 from cvlabeler.application.exporters import make_thumbnail
 from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredictor, PredictionError
 from cvlabeler.application.prelabeling import apply_results
@@ -130,7 +130,7 @@ def process(db: Session, request: PredictionRequest, stop: threading.Event) -> N
     finish(db, request_id, "completed" if accepted or not errors else "failed", detail)
 
 
-def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = True) -> bool:
+def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = True, dataset_versions: bool = True) -> bool:
     with SessionLocal() as db:
         request = claim_next(db) if prelabels else None
         if request is not None:
@@ -138,10 +138,15 @@ def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = T
             process(db, request, stop)
             return True
         job = importers.claim_next_import(db) if imports else None
-        if job is None:
+        if job is not None:
+            logger.info("Procesando importación %s desde %s", job.id, job.source)
+            importers.process_import(db, job, stop)
+            return True
+        version = versions.claim_next_version(db) if dataset_versions else None
+        if version is None:
             return False
-        logger.info("Procesando importación %s desde %s", job.id, job.source)
-        importers.process_import(db, job, stop)
+        logger.info("Creando la versión %s del proyecto %s", version.id, version.project_id)
+        versions.process_version(db, version, stop)
         return True
 
 
@@ -192,11 +197,17 @@ def create_missing_thumbnails(stop: threading.Event) -> None:
         logger.exception("Fallo al crear las miniaturas que faltan")
 
 
+def slot_kinds(slot: int, slots: int) -> dict[str, bool]:
+    """Trabajos que atiende un slot; los primeros se reservan para que ninguna cola espere a otra."""
+    if slots == 1 or slot > 2:
+        return {"prelabels": True, "imports": True, "dataset_versions": True}
+    return {"prelabels": slot == 0, "imports": slot == 1, "dataset_versions": slot == 2 or (slot == 1 and slots == 2)}
+
+
 def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
-    prelabels = slots == 1 or slot != 1
-    imports = slots == 1 or slot != 0
+    kinds = slot_kinds(slot, slots)
     maintenance = slot == 0
-    logger.info("Worker de preetiquetado e importaciones iniciado (slot %s de %s)", slot + 1, slots)
+    logger.info("Worker de preetiquetado, importaciones y versiones iniciado (slot %s de %s)", slot + 1, slots)
     if maintenance:
         # En un hilo aparte: una cola larga no debe retrasarlas.
         threading.Thread(target=create_missing_thumbnails, args=(stop,), name="missing-thumbnails", daemon=True).start()
@@ -208,7 +219,7 @@ def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
             next_cleanup = time.monotonic() + CLEANUP_SECONDS
             measuring = True
         try:
-            worked = run_once(stop, prelabels=prelabels, imports=imports)
+            worked = run_once(stop, **kinds)
         except Exception:
             logger.exception("Fallo del worker al reclamar solicitudes; reintentando")
             worked = False
@@ -216,4 +227,4 @@ def run_worker(stop: threading.Event, slot: int = 0, slots: int = 1) -> None:
             worked = measuring = measure_images()
         if not worked:
             stop.wait(POLL_SECONDS)
-    logger.info("Worker de preetiquetado e importaciones detenido (slot %s de %s)", slot + 1, slots)
+    logger.info("Worker de preetiquetado, importaciones y versiones detenido (slot %s de %s)", slot + 1, slots)
