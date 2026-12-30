@@ -277,6 +277,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .image-card > small { display: block; color: #59799e; font-size: 9px; }
 .placeholder { background: #232e3d; animation: placeholder 1.4s ease-in-out infinite; }
 .job-card.placeholder { height: 118px; }
+.project-card.placeholder { pointer-events: none; }
 .image-card > span.placeholder { width: 70%; height: 10px; border-radius: 4px; }
 @keyframes placeholder { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }

@@ -72,7 +72,7 @@ Después usa tarjetas para elegir **Sin augmentation** o **Con augmentation**. E
 
 ## Imágenes de un job
 
-Las cuadrículas de `JobGrid` y `Resources` y las portadas de proyecto piden las imágenes con `?thumb=true`; el editor usa siempre la original. Durante la carga, `JobGrid` y `ProjectBoard` muestran tarjetas de relleno con la clase `.placeholder` (las clases `skeleton-*` son del esqueleto de keypoints).
+Las cuadrículas de `JobGrid` y `Resources` y las portadas de proyecto piden las imágenes con `?thumb=true`; el editor usa siempre la original. Durante la carga, `Projects`, `JobGrid` y `ProjectBoard` muestran tarjetas de relleno con la clase `.placeholder` (las clases `skeleton-*` son del esqueleto de keypoints).
 
 `JobGrid` solicita las imágenes en páginas de 100 mediante `GET /api/jobs/{id}?page=N&page_size=100`. Los filtros Todas, Sin etiquetar y Etiquetadas se aplican en el backend con `done`, reinician la página y muestran los totales globales del job. La navegación Anterior/Siguiente cambia de página sin cargar el resto de las tasks; los contadores de progreso y de cierre de revisión no dependen de la página visible.
 

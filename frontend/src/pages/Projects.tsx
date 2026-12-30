@@ -18,6 +18,7 @@ interface Props {
 
 export default function Projects({ user, navigate, onLogout }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [menuProject, setMenuProject] = useState<number>();
@@ -27,7 +28,7 @@ export default function Projects({ user, navigate, onLogout }: Props) {
   const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
 
-  const load = () => api<Project[]>("/api/projects").then(setProjects).catch((reason) => setError(reason.message));
+  const load = () => api<Project[]>("/api/projects").then(setProjects).catch((reason) => setError(reason.message)).finally(() => setLoading(false));
   useEffect(() => { if (user.workspace_id) void load(); }, []);
   useEffect(() => { api<Workspace[]>("/api/workspaces").then(setWorkspaces).catch(() => undefined); }, []);
   useEffect(() => {
@@ -102,10 +103,10 @@ export default function Projects({ user, navigate, onLogout }: Props) {
         <div className="page-heading"><div><span className="eyebrow">WORKSPACE</span><h1>{currentWorkspace?.name || (user.workspace_id ? "Workspace" : "Crea tu workspace")}</h1><p>Todos los miembros pueden ver los proyectos del workspace.</p></div>{user.workspace_id && <div className="page-heading-actions"><button className="secondary" onClick={() => navigate("/resources")}><Images size={17} /> Recursos del espacio</button>{isAdmin && <button className="secondary" onClick={() => navigate("/import/roboflow")}><CloudDownload size={17} /> Importar</button>}{isAdmin && <button className="primary" onClick={() => setShowCreate(true)}><Plus size={18} /> Nuevo proyecto</button>}</div>}</div>
         {error && <div className="error-message">{error}</div>}
         {!user.workspace_id ? <div className="empty-projects workspace-empty"><FolderPlus size={34} /><h2>Empieza con un workspace</h2><p>Tu cuenta se conserva. Crea un espacio para organizar proyectos y equipo.</p><form className="workspace-bootstrap" onSubmit={(event) => { event.preventDefault(); void createWorkspace(); }}><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Nombre del workspace" maxLength={100} required /><button className="primary" disabled={!newName.trim()}>Crear workspace</button></form></div> : <>
-          <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{projects.length} {projects.length === 1 ? "proyecto" : "proyectos"}</span></div>
-          <div className="project-grid">
+          <div className="project-toolbar"><div className="search-field"><Search size={18} /><input placeholder="Buscar proyectos…" value={query} onChange={(event) => setQuery(event.target.value)} /></div><span>{loading ? "Cargando…" : `${projects.length} ${projects.length === 1 ? "proyecto" : "proyectos"}`}</span></div>
+          <div className="project-grid" aria-busy={loading}>
             {filtered.map((project) => <ProjectCard key={project.id} project={project} menuOpen={menuProject === project.id} onMenu={() => setMenuProject(menuProject === project.id ? undefined : project.id)} onOpen={() => navigate(`/projects/${project.id}`)} onDelete={isAdmin ? () => { setMenuProject(undefined); setDeleteProject(project); } : undefined} onMerge={isAdmin ? () => { setMenuProject(undefined); setMergeProject(project); } : undefined} onCopy={isAdmin && !isClassless(project.project_type_id) ? () => { setMenuProject(undefined); setCopyProject(project); } : undefined} />)}
-            {!filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : isAdmin ? "Crea tu primer proyecto" : "Aún no hay proyectos"}</h2><p>{query ? "Prueba con otro nombre." : isAdmin ? "Define las clases y empieza a etiquetar." : "Un admin puede crear el primer proyecto."}</p>{!query && isAdmin && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
+            {loading ? Array.from({ length: 6 }, (_, index) => <div className="project-card placeholder" key={index} />) : !filtered.length && <div className="empty-projects"><FolderPlus size={34} /><h2>{query ? "Sin resultados" : isAdmin ? "Crea tu primer proyecto" : "Aún no hay proyectos"}</h2><p>{query ? "Prueba con otro nombre." : isAdmin ? "Define las clases y empieza a etiquetar." : "Un admin puede crear el primer proyecto."}</p>{!query && isAdmin && <button className="secondary" onClick={() => setShowCreate(true)}>Crear proyecto</button>}</div>}
           </div>
         </>}
       </main>
