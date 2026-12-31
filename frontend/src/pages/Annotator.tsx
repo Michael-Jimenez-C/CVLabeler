@@ -7,6 +7,7 @@ import type { Annotation, Answer, BoxAnnotation, ClassificationAnnotation, Keypo
 import { answerText, answerValues, isImageLevel, keypointColor, skeletonFor } from "../types";
 import { combine, gridFor, ringsBounds, ringsContain, ringsPath, ringsRegion, strokeRegion } from "../mask";
 import type { Bounds } from "../mask";
+import KeypointMagnifier from "../components/KeypointMagnifier";
 import { usePrelabelModels } from "../components/PrelabelModels";
 import VideoPlayer from "../components/VideoPlayer";
 import TagsModal from "../components/TagsModal";
@@ -123,6 +124,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [draft, setDraft] = useState<BoxAnnotation>();
   const [polygonDraft, setPolygonDraft] = useState<Point[]>([]);
   const [polygonCursor, setPolygonCursor] = useState<Point>();
+  const [draggedKeypoint, setDraggedKeypoint] = useState<number>();
   const [zoom, setZoom] = useState(1);
   const [imageSize, setImageSize] = useState<{ width: number; height: number }>();
   const [settledId, setSettledId] = useState<string>(); // task cuya imagen ya cargó o falló
@@ -512,6 +514,7 @@ export default function Annotator({ taskId, navigate }: Props) {
     setSelectedId(annotation.id);
     setLabelEditorId(undefined);
     interaction.current = { kind: "keypoint", pointerId: event.pointerId, annotationId: annotation.id, pointIndex };
+    setDraggedKeypoint(pointIndex);
   };
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
     moveBrushCursor(event);
@@ -626,6 +629,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       setLabelEditorId(active.clickedId);
     }
     interaction.current = undefined;
+    setDraggedKeypoint(undefined);
     setMarquee(undefined);
     draftRef.current = undefined;
     setDraft(undefined);
@@ -1015,6 +1019,7 @@ export default function Annotator({ taskId, navigate }: Props) {
           <div className="label-editor-options">{task?.classes.map((item, index) => <button type="button" key={item.id} className={selectedAnnotation.class_id === item.id ? "selected" : ""} aria-pressed={selectedAnnotation.class_id === item.id} onClick={() => assignClass(item.id)}><kbd>{index + 1}</kbd><i style={{ background: item.color }} /><span>{item.name}</span>{selectedAnnotation.class_id === item.id && <Check size={14} />}</button>)}</div>
         </div>}
       </div></div>
+      {selectedAnnotation?.type === "keypoints" && !reviewMode && (draggedKeypoint !== undefined || (tool === "keypoints" && !selectionActive && !isComplete(selectedAnnotation))) && <KeypointMagnifier target={canvas} annotation={selectedAnnotation} label={classFor(selectedAnnotation.class_id)} dragged={draggedKeypoint} />}
       {tool === "polygon" && <div className="polygon-hint">{polygonDraft.length >= 3 ? "Pulsa el primer vértice para cerrar el polígono" : "Haz clic en la imagen para agregar vértices"}</div>}
       {paintMode && !reviewMode && <div className="brush-panel">
         <label>Grosor <input type="range" min={MIN_BRUSH} max={MAX_BRUSH} value={brushSize} onChange={(event) => resizeBrush(Number(event.target.value))} onPointerUp={(event) => event.currentTarget.blur()} /><output>{brushSize} px</output></label>

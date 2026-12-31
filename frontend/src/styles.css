@@ -799,6 +799,11 @@ a.primary { text-decoration: none; }
 .annotation-canvas .keypoint-skeleton { fill: none; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .keypoint-handle { position: absolute; z-index: 3; width: 14px; height: 14px; padding: 0; border: 3px solid #a78bfa; border-radius: 50%; background: #f5f7fa; box-shadow: 0 1px 5px #000a; transform: translate(-50%, -50%); cursor: move; }
 .keypoint-handle::after { content: attr(data-label); position: absolute; left: 11px; top: -8px; padding: 3px 5px; border-radius: 4px; background: #18212de8; color: #f5f7fa; font-size: 9px; line-height: 1; white-space: nowrap; pointer-events: none; }
+.keypoint-magnifier { position: absolute; top: 12px; z-index: 4; width: min(220px, 40%); overflow: hidden; border: 1px solid #59799e; border-radius: 10px; background: #101823; box-shadow: 0 8px 25px #0009; pointer-events: none; }
+.keypoint-magnifier.left { left: 12px; }
+.keypoint-magnifier.right { right: 12px; }
+.keypoint-magnifier canvas { display: block; width: 100%; aspect-ratio: 1; }
+.keypoint-magnifier span { display: block; padding: 6px 10px; border-top: 1px solid #32435a; overflow: hidden; color: #d1dae6; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .tool-keypoints .canvas-document { cursor: crosshair; }
 .image-thumb polyline, .image-thumb line { fill: none; stroke: #a78bfa; stroke-width: .008; }
 .image-thumb .video-badge svg, .resource-image .video-badge svg { position: static; width: 12px; height: 12px; }
