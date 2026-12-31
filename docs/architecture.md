@@ -13,6 +13,7 @@ cvlabeler/
 │       ├── worker.py                   # Entrada `python -m cvlabeler.worker`: supervisor y un proceso por slot
 │       ├── application/
 │       │   ├── service.py              # Inicialización, seed y operaciones de negocio
+│       │   ├── assisted.py             # Etiquetado asistido: SAM en un proceso hijo de la app
 │       │   ├── claims.py               # Reclamo, latido y avance de los trabajos repetibles del worker
 │       │   ├── cleanup.py              # Borrado de objetos S3 en el worker, con registro en pending_deletions
 │       │   ├── health.py               # Salud del dataset y medición de imágenes sin dimensiones o hash

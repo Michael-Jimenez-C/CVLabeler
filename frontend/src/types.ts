@@ -384,6 +384,7 @@ export interface ModelOptions {
   yolo_device: "none" | "cpu" | "cuda";
   allow_local_urls: boolean;
   max_weights_mb: number;
+  assisted: boolean; // etiquetado asistido con SAM en el editor
 }
 
 export type PredictionRequestStatus = "pending" | "received" | "queued" | "running" | "completed" | "failed" | "expired";

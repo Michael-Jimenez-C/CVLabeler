@@ -24,6 +24,8 @@ services:
     env_file: .env
     environment:
       EMBEDDED_WORKER: "false"
+    volumes:
+      - model_cache:/tmp/cvlabeler-models
     restart: unless-stopped
 
   worker:

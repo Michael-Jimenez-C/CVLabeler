@@ -412,6 +412,14 @@ class PointInput(BaseModel):
     y: float = Field(ge=0, le=1)
 
 
+class AssistedPointInput(PointInput):
+    include: bool = True
+
+
+class AssistedInput(BaseModel):
+    points: list[AssistedPointInput] = Field(default_factory=list, max_length=100)
+
+
 MAX_MASK_POINTS = 20_000
 
 

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, delete, func, literal, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cvlabeler.application import cleanup, exporters, exports, health, importers, operations, prelabeling, service
+from cvlabeler.application import assisted, cleanup, exporters, exports, health, importers, operations, prelabeling, service
 from cvlabeler.application.label_import import MAX_LABELS_BYTES, check_files, import_labels
 from cvlabeler.application.service import (
     add_task,
@@ -89,6 +89,7 @@ from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     ApiKeyInput,
     AssignmentInput,
+    AssistedInput,
     AugmentationPreviewInput,
     CalibrationSampleInput,
     ClassesUpdateInput,
@@ -1785,6 +1786,31 @@ async def get_image(
     return await to_thread(work)
 
 
+@router.post("/tasks/{task_id}/assisted")
+async def assisted_segmentation(
+    task_id: UuidStr,
+    data: AssistedInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        if not assisted.enabled():
+            raise HTTPException(status_code=422, detail="El etiquetado asistido está deshabilitado en este servidor")
+        task = user_task(db, user, task_id, workspace_id)
+        if ProjectType(task.job.project.project_type) not in assisted.ASSISTED_PROJECT_TYPES or task.resource.type != int(ResourceType.IMAGE):
+            raise HTTPException(status_code=422, detail="El etiquetado asistido solo admite bounding boxes y segmentación")
+        key = task.resource.prefix
+        db.close()  # la inferencia puede tardar: no retiene la conexión mientras tanto
+        return key
+
+    key = await to_thread(work)
+    try:
+        return {"rings": await assisted.segment(key, [(point.x, point.y, point.include) for point in data.points])}
+    except assisted.AssistedError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
 @router.get("/projects/{project_id}/models")
 async def list_models(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
@@ -1797,7 +1823,7 @@ async def list_models(project_id: int, db: Session = Depends(get_db), user: User
 
 @router.get("/model-options")
 async def get_model_options(user: User = Depends(current_user)):
-    return prelabeling.model_options()
+    return {**prelabeling.model_options(), "assisted": assisted.enabled()}
 
 
 @router.post("/projects/{project_id}/models", status_code=201)

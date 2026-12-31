@@ -7,6 +7,7 @@ import type { ModelOptions, PredictionModel } from "../types";
 export function usePrelabelModels(projectId?: number) {
   const [models, setModels] = useState<PredictionModel[]>([]);
   const [selected, setSelected] = useState<number>();
+  const [assisted, setAssisted] = useState(false);
   useEffect(() => {
     if (!projectId) return;
     let active = true;
@@ -15,10 +16,11 @@ export function usePrelabelModels(projectId?: number) {
       const usable = items.filter((model) => options.methods.includes(model.method) && (model.method !== "yolo" || model.config.has_weights));
       setModels(usable);
       setSelected(usable[0]?.id);
+      setAssisted(options.assisted);
     }).catch(() => { if (active) setModels([]); });
     return () => { active = false; };
   }, [projectId]);
-  return { models, selected, setSelected };
+  return { models, selected, setSelected, assisted };
 }
 
 /** Quien implementa la API decide si responde en el momento o más tarde. */

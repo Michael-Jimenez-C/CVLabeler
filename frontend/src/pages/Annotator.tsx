@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { ArrowLeft, Ban, Bot, Brush, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Eraser, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Tag, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, Ban, Bot, Brush, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Eraser, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Tag, Trash2, Undo2, WandSparkles, X } from "lucide-react";
 import { api, backUrl } from "../api";
 import { useImagePreload } from "../imagePreload";
 import type { Annotation, Answer, BoxAnnotation, ClassificationAnnotation, KeypointAnnotation, MaskAnnotation, Point, PolygonAnnotation, ProjectQuestion, QaPair, TaskData, TaskDetail } from "../types";
@@ -17,7 +17,7 @@ interface Props { taskId: string; navigate: (path: string) => void }
 type Corner = "nw" | "ne" | "sw" | "se";
 type Edge = "n" | "e" | "s" | "w";
 type ResizeHandle = Corner | Edge;
-type Tool = "draw" | "select" | "polygon" | "keypoints" | "brush" | "eraser";
+type Tool = "draw" | "select" | "polygon" | "keypoints" | "brush" | "eraser" | "assist";
 type Interaction = { recorded?: boolean } & (
   | { kind: "draw"; pointerId: number; start: Point }
   | { kind: "move"; pointerId: number; start: Point; annotations: Annotation[]; clickedId: string }
@@ -28,7 +28,10 @@ type Interaction = { recorded?: boolean } & (
   | { kind: "keypoint"; pointerId: number; annotationId: string; pointIndex: number });
 /** Cómo se guardará la imagen: "auto" cuenta como etiquetada si tiene contenido, "null" es nula explícita y "pending" está sin confirmar. */
 type Mark = "auto" | "null" | "pending";
-interface Snapshot { annotations: Annotation[]; caption: string; qa: QaPair[]; mark: Mark; polygonDraft: Point[] }
+interface AssistPoint extends Point { include: boolean }
+/** Objeto del etiquetado asistido: admite más puntos mientras siga seleccionado y nada más cambie `applied`. */
+interface Assist { id?: string; classId: number; base: Annotation[]; applied: Annotation[]; points: AssistPoint[] }
+interface Snapshot { annotations: Annotation[]; caption: string; qa: QaPair[]; mark: Mark; polygonDraft: Point[]; assist?: Assist }
 interface History { past: Snapshot[]; future: Snapshot[] }
 interface Clipboard { projectId: number; annotations: Annotation[]; caption: string; qa: QaPair[] }
 
@@ -42,6 +45,9 @@ const MIN_BOX_SIZE = 0.005;
 const MIN_BRUSH = 2;
 const MAX_BRUSH = 200;
 let sharedBrushSize = 28;
+const ASSIST_DELAY_MS = 1000; // agrupa en una sola petición los puntos marcados seguidos
+const MAX_ASSIST_POINTS = 100;
+let sharedAssistShape: "box" | "mask" = "box";
 const HANDLES: ResizeHandle[] = ["nw", "ne", "sw", "se", "n", "e", "s", "w"];
 const pointsAttribute = (points: Point[]) => points.map((point) => `${point.x},${point.y}`).join(" ");
 const isArea = (annotation: Annotation): annotation is PolygonAnnotation | MaskAnnotation => annotation.type === "polygon" || annotation.type === "mask";
@@ -76,6 +82,7 @@ const annotationSignature = (annotation: Annotation) => JSON.stringify([
   isArea(annotation) ? ringsOf(annotation).map((ring) => ring.map((point) => [point.x, point.y])) : annotation.type === "classification" ? [] : [annotation.x, annotation.y, annotation.width, annotation.height],
   annotation.type === "keypoints" ? annotation.keypoints.map((point) => [point.x, point.y]) : [],
 ]);
+const requestAssist = (taskId: string, points: AssistPoint[], signal: AbortSignal) => api<{ rings: Point[][] }>(`/api/tasks/${taskId}/assisted`, { method: "POST", body: JSON.stringify({ points }), signal });
 const isTyping = (event: KeyboardEvent) => event.target instanceof HTMLElement && !!event.target.closest("input, textarea, select, [contenteditable]");
 const sameQuestion = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hasAnswer = (pair: QaPair) => answerValues(pair.answer).length > 0;
@@ -144,11 +151,15 @@ export default function Annotator({ taskId, navigate }: Props) {
   const [notice, setNotice] = useState("");
   const [tagsOpen, setTagsOpen] = useState(false);
   const [prelabelOpen, setPrelabelOpen] = useState(false);
-  const { models: allModels, selected: prelabelModel, setSelected: setPrelabelModel } = usePrelabelModels(task?.project_id);
+  const { models: allModels, selected: prelabelModel, setSelected: setPrelabelModel, assisted } = usePrelabelModels(task?.project_id);
   // Los videos solo se envían a modelos por API: los LLM reciben una imagen.
   const models = task?.resource_type === "video" ? allModels.filter((model) => model.method === "api") : allModels;
-  const latest = useRef<Snapshot>({ annotations, caption, qa, mark, polygonDraft });
-  latest.current = { annotations, caption, qa, mark, polygonDraft };
+  const [assist, setAssist] = useState<Assist>();
+  const [assistDraft, setAssistDraft] = useState<Assist>(); // con puntos que aún no tienen respuesta
+  const [assistShape, setAssistShape] = useState(sharedAssistShape);
+  const [assistLoading, setAssistLoading] = useState(false); // la imagen se está preparando en el servidor
+  const latest = useRef<Snapshot>({ annotations, caption, qa, mark, polygonDraft, assist });
+  latest.current = { annotations, caption, qa, mark, polygonDraft, assist };
   const lastTyping = useRef(0);
   const typingField = useRef("");
   const interaction = useRef<Interaction | undefined>(undefined);
@@ -191,7 +202,9 @@ export default function Annotator({ taskId, navigate }: Props) {
       setLabelEditorId(undefined);
       setPolygonDraft([]);
       setPolygonCursor(undefined);
-      setTool(data.project_type_id === 5 || data.project_type_id === 6 ? "brush" : "draw");
+      setAssist(undefined);
+      setAssistDraft(undefined);
+      setTool((current) => current === "assist" ? current : data.project_type_id === 5 || data.project_type_id === 6 ? "brush" : "draw");
       setDirty(false);
       setMark(!data.done ? "pending" : ![2, 4, 8].includes(data.project_type_id) && !data.annotations.length ? "null" : "auto");
       setHistory(EMPTY_HISTORY);
@@ -328,6 +341,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       if (event.key === "Escape") {
         setLabelEditorId(undefined);
         cancelPolygon();
+        setAssistDraft(undefined);
         if (!incompleteKeypoints) setSelectedId(undefined);
       }
       const typing = isTyping(event);
@@ -365,6 +379,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       if (event.key === "p" && !keypointMode) { setTool("polygon"); setLabelEditorId(undefined); }
       if ((event.key === "m" || event.key === "e") && !keypointMode) activateTool(event.key === "m" ? "brush" : "eraser");
       if (paintMode && !event.ctrlKey && !event.metaKey && ["+", "]", "-", "["].includes(event.key)) resizeBrush(brushSize + (event.key === "+" || event.key === "]" ? 1 : -1) * Math.max(2, Math.round(brushSize * 0.15)));
+      if (event.key === "a" && canAssist && !event.repeat) activateTool("assist");
       if (event.key === "k" && keypointMode) { setTool("keypoints"); setLabelEditorId(undefined); cancelPolygon(); }
       if (event.key === "v") { setTool("select"); cancelPolygon(); }
       if (event.key === "n") requestNull();
@@ -423,6 +438,33 @@ export default function Annotator({ taskId, navigate }: Props) {
     return () => stage.removeEventListener("wheel", wheel);
   }, [metadataMode, zoomBy]);
 
+  // Prepara la imagen al activar la herramienta: es la parte lenta y así la primera máscara llega antes.
+  const assistTaskId = tool === "assist" && task?.id === taskId ? taskId : undefined;
+  useEffect(() => {
+    if (!assistTaskId) { setAssistDraft(undefined); return; }
+    const controller = new AbortController();
+    setAssistLoading(true);
+    requestAssist(assistTaskId, [], controller.signal)
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message); })
+      .finally(() => { if (!controller.signal.aborted) setAssistLoading(false); });
+    return () => { controller.abort(); setAssistLoading(false); };
+  }, [assistTaskId]);
+  // Cada punto nuevo reinicia la espera y descarta la petición anterior.
+  useEffect(() => {
+    if (!assistDraft || !assistTaskId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      requestAssist(assistTaskId, assistDraft.points, controller.signal)
+        .then(({ rings }) => { if (!controller.signal.aborted) applyAssist.current(assistDraft, rings); })
+        .catch((reason) => {
+          if (controller.signal.aborted) return;
+          setAssistDraft(undefined);
+          setError(reason.message);
+        });
+    }, ASSIST_DELAY_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [assistDraft, assistTaskId]);
+
   const selectionActive = tool === "select" || selectModifier;
   const pointFromEvent = (event: { clientX: number; clientY: number }): Point => {
     const bounds = canvas.current!.getBoundingClientRect();
@@ -462,7 +504,12 @@ export default function Annotator({ taskId, navigate }: Props) {
     interaction.current = { kind: "marquee", pointerId: event.pointerId, start: pointFromEvent(event), base, toggleId: pressedId };
   };
   const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || reviewMode) return;
+    if (reviewMode) return;
+    if (tool === "assist" && !selectModifier && !event.ctrlKey && (event.button === 0 || event.button === 2)) {
+      addAssistPoint({ ...pointFromEvent(event), include: event.button === 0 && !event.shiftKey });
+      return;
+    }
+    if (event.button !== 0) return;
     setLabelEditorId(undefined);
     if (tool === "keypoints") {
       const annotation = annotations.find((item) => item.id === selectedId && item.type === "keypoints");
@@ -674,6 +721,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   };
   const goToTask = async (direction: number) => {
     if (!task) return;
+    if (assistDraft) { setNotice("Espera a que termine la segmentación, o cancélala con Escape"); return; }
     if ((dirty || polygonDraft.length) && !(await save())) return;
     const index = task.task_ids.indexOf(task.id);
     const next = task.task_ids[index + direction];
@@ -746,8 +794,44 @@ export default function Annotator({ taskId, navigate }: Props) {
     setSelectedClass(classId);
     setLabelEditorId(undefined);
     // Elegir una clase con el pincel empieza un objeto nuevo.
-    if (paintMode) setSelectedId(undefined);
-    setTool((current) => current === "polygon" || current === "brush" ? current : drawTool);
+    if (paintMode || tool === "assist") setSelectedId(undefined);
+    setAssistDraft(undefined);
+    setTool((current) => current === "polygon" || current === "brush" || current === "assist" ? current : drawTool);
+  };
+  // Con el objeto sin tocar desde la última respuesta, los puntos nuevos lo refinan; si no, empiezan otro.
+  const activeAssist = assistDraft || (assist && assist.applied === annotations && assist.id === selectedId ? assist : undefined);
+  const addAssistPoint = (point: AssistPoint) => {
+    if (!activeAssist && !point.include) { setNotice("Marca primero un punto dentro del objeto"); return; }
+    if (activeAssist && activeAssist.points.length >= MAX_ASSIST_POINTS) { setNotice(`Cada objeto admite hasta ${MAX_ASSIST_POINTS} puntos`); return; }
+    setError("");
+    setLabelEditorId(undefined);
+    if (!activeAssist) setSelectedId(undefined);
+    setAssistDraft(activeAssist ? { ...activeAssist, points: [...activeAssist.points, point] } : { classId: selectedClass, base: annotations, applied: annotations, points: [point] });
+  };
+  const applyAssist = useRef<(draft: Assist, rings: Point[][]) => void>(() => undefined);
+  applyAssist.current = (draft, rings) => {
+    setAssistDraft(undefined);
+    // Las anotaciones cambiaron durante la espera (deshacer, pegar, borrar…): el resultado ya no corresponde.
+    if (draft.applied !== annotations) return;
+    const { left, top, right, bottom } = ringsBounds(rings);
+    const asBox = projectType === 1 && assistShape === "box";
+    if (!rings.length || (asBox && (right - left < MIN_BOX_SIZE || bottom - top < MIN_BOX_SIZE))) { setNotice("No se encontró un objeto en esos puntos"); return; }
+    let items: Annotation[];
+    let id = draft.id;
+    if (semanticMode) ({ items, id } = addToClass(draft.base, draft.classId, rings));
+    else {
+      id ??= crypto.randomUUID();
+      items = [...draft.base, asBox ? { id, class_id: draft.classId, x: left, y: top, width: right - left, height: bottom - top } : { id, class_id: draft.classId, type: "mask", rings }];
+    }
+    remember();
+    setAnnotations(items);
+    setAssist({ ...draft, id, applied: items });
+    setSelectedId(id);
+    setDirty(true);
+  };
+  const changeAssistShape = (shape: "box" | "mask") => {
+    sharedAssistShape = shape;
+    setAssistShape(shape);
   };
   const resizeBrush = (size: number) => {
     sharedBrushSize = Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, size));
@@ -852,6 +936,8 @@ export default function Annotator({ taskId, navigate }: Props) {
     setQa(snapshot.qa);
     setMark(snapshot.mark);
     setPolygonDraft(snapshot.polygonDraft);
+    setAssist(snapshot.assist);
+    setAssistDraft(undefined);
     setPolygonCursor(undefined);
     setLabelEditorId(undefined);
     setError("");
@@ -862,7 +948,8 @@ export default function Annotator({ taskId, navigate }: Props) {
       setTool("keypoints");
       return;
     }
-    setSelectedIds((ids) => ids.filter((id) => snapshot.annotations.some((item) => item.id === id)));
+    if (tool === "assist") setSelectedId(snapshot.assist?.applied === snapshot.annotations ? snapshot.assist.id : undefined);
+    else setSelectedIds((ids) => ids.filter((id) => snapshot.annotations.some((item) => item.id === id)));
     if (snapshot.polygonDraft.length) setTool("polygon");
     else if (tool === "keypoints") setTool(drawTool);
   };
@@ -955,6 +1042,7 @@ export default function Annotator({ taskId, navigate }: Props) {
   const isNull = mark === "null" && !annotations.length;
   const editableJob = task?.job_status === "unassigned" || task?.job_status === "in_progress";
   const canSkip = editableJob;
+  const canAssist = assisted && (projectType === 1 || segmentationMode);
   const isEditing = dirty || polygonDraft.length > 0;
   const selectedBox = selectedAnnotation?.type === "box" || selectedAnnotation?.type === "keypoints" || (selectedAnnotation && !selectedAnnotation.type) ? selectedAnnotation as BoxAnnotation | KeypointAnnotation : undefined;
   const selectedBounds = selectedAnnotation && selectedAnnotation.type !== "classification" ? annotationBounds(selectedAnnotation) : undefined;
@@ -1005,9 +1093,9 @@ export default function Annotator({ taskId, navigate }: Props) {
 
   return <div className={`annotator${reviewMode ? " review-mode" : ""}`}>
     {header}{tagsModal}
-    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { pickClass(item.id); cancelPolygon(); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS{selectedIds.length > 1 ? ` · ${selectedIds.length} SELECCIONADOS` : ""}</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedIds.includes(annotation.id) ? "selected" : ""} title="Shift + clic para seleccionar varias" onClick={(event) => { if (event.shiftKey) { activateTool("select"); setSelectedIds(toggleId(selectedIds, annotation.id)); } else openAnnotation(annotation); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "mask" ? <Brush size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : semanticMode ? "Elige una clase y pinta su área; cada píxel tiene una sola clase." : segmentationMode ? "Elige una clase y pinta el área de cada objeto." : "Dibuja una caja agrega vértices para crear un polígono o pinta el área del objeto."}</p>}</div><div className="shortcut-help">{!segmentationMode && <span><kbd>B</kbd> Caja</span>}{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <><span><kbd>P</kbd> Polígono</span><span><kbd>M</kbd> Pincel</span><span><kbd>E</kbd> Borrador</span><span><kbd>+ / -</kbd> Grosor</span></>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Arrastrar / Shift</kbd> Varias</span><span><kbd>Ctrl A</kbd> Todas</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>Ctrl Z / Y</kbd> Deshacer / rehacer</span><span><kbd>Ctrl C / V</kbd> Copiar / pegar</span><span><kbd>Ctrl + rueda</kbd> Zoom</span><span><kbd>S</kbd> Omitir</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
+    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { pickClass(item.id); cancelPolygon(); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS{selectedIds.length > 1 ? ` · ${selectedIds.length} SELECCIONADOS` : ""}</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedIds.includes(annotation.id) ? "selected" : ""} title="Shift + clic para seleccionar varias" onClick={(event) => { if (event.shiftKey) { activateTool("select"); setSelectedIds(toggleId(selectedIds, annotation.id)); } else openAnnotation(annotation); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "mask" ? <Brush size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : semanticMode ? "Elige una clase y pinta su área; cada píxel tiene una sola clase." : segmentationMode ? "Elige una clase y pinta el área de cada objeto." : "Dibuja una caja agrega vértices para crear un polígono o pinta el área del objeto."}</p>}</div><div className="shortcut-help">{!segmentationMode && <span><kbd>B</kbd> Caja</span>}{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <><span><kbd>P</kbd> Polígono</span><span><kbd>M</kbd> Pincel</span><span><kbd>E</kbd> Borrador</span><span><kbd>+ / -</kbd> Grosor</span>{canAssist && <span><kbd>A</kbd> Asistido</span>}</>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Arrastrar / Shift</kbd> Varias</span><span><kbd>Ctrl A</kbd> Todas</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>Ctrl Z / Y</kbd> Deshacer / rehacer</span><span><kbd>Ctrl C / V</kbd> Copiar / pegar</span><span><kbd>Ctrl + rueda</kbd> Zoom</span><span><kbd>S</kbd> Omitir</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
     <main className={`annotation-stage tool-${selectionActive ? "select" : tool}`}>
-      <div className="canvas-scroll" ref={scroller}><div className="canvas-document" ref={canvas} style={{ width: aspect ? `calc(min(100%, (100vh - 130px) * ${aspect}) * ${zoom})` : `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (brushCursor.current) brushCursor.current.style.visibility = "hidden"; if (!interaction.current) setPolygonCursor(undefined); }}>
+      <div className="canvas-scroll" ref={scroller}><div className="canvas-document" ref={canvas} style={{ width: aspect ? `calc(min(100%, (100vh - 130px) * ${aspect}) * ${zoom})` : `${zoom * 100}%` }} onPointerDown={pointerDown} onContextMenu={(event) => { if (tool === "assist") event.preventDefault(); }} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (brushCursor.current) brushCursor.current.style.visibility = "hidden"; if (!interaction.current) setPolygonCursor(undefined); }}>
         {task && <img src={backUrl(task.image_url)} alt={task.name} draggable={false} onLoad={(event) => { setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setSettledId(task.id); setError(""); }} onError={() => { setSettledId(task.id); setError("No se pudo cargar la imagen"); }} />}
         {isNull && !isEditing && <div className="null-overlay"><Ban size={28} /><span>Imagen nula</span></div>}
         <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
@@ -1045,6 +1133,7 @@ export default function Annotator({ taskId, navigate }: Props) {
         {tool === "polygon" && polygonDraft.map((point, index) => index === 0
           ? <button key={index} type="button" className="polygon-vertex first-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} title={polygonDraft.length >= 3 ? "Cerrar polígono" : "Primer vértice"} aria-label="Cerrar polígono" onPointerDown={(event) => { event.stopPropagation(); closePolygon(); }} />
           : <span key={index} className="polygon-vertex" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />)}
+        {tool === "assist" && activeAssist?.points.map((point, index) => <span key={index} className={`assist-point${point.include ? "" : " exclude"}`} style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} />)}
         {selectionActive && selectedBox && HANDLES.map((handle) => {
           const x = handle === "nw" || handle === "sw" || handle === "w" ? selectedBox.x : handle === "ne" || handle === "se" || handle === "e" ? selectedBox.x + selectedBox.width : selectedBox.x + selectedBox.width / 2;
           const y = handle === "nw" || handle === "ne" || handle === "n" ? selectedBox.y : handle === "sw" || handle === "se" || handle === "s" ? selectedBox.y + selectedBox.height : selectedBox.y + selectedBox.height / 2;
@@ -1067,12 +1156,17 @@ export default function Annotator({ taskId, navigate }: Props) {
           : tool === "eraser" ? "Empieza a borrar encima de una máscara" : `Pinta un objeto nuevo: ${classFor(selectedClass)?.name || "clase activa"}`}</span>
         {!semanticMode && tool === "brush" && selectedAnnotation && isArea(selectedAnnotation) && <button type="button" title="Empezar otro objeto (Escape)" onClick={() => setSelectedId(undefined)}>Nuevo objeto</button>}
       </div>}
+      {tool === "assist" && !reviewMode && <div className="brush-panel">
+        {projectType === 1 && <div className="assist-shape" role="group" aria-label="Forma del resultado"><button type="button" className={assistShape === "box" ? "active" : ""} aria-pressed={assistShape === "box"} onClick={() => changeAssistShape("box")}>Caja</button><button type="button" className={assistShape === "mask" ? "active" : ""} aria-pressed={assistShape === "mask"} onClick={() => changeAssistShape("mask")}>Máscara</button></div>}
+        <span role="status">{assistDraft ? "Segmentando…" : assistLoading ? "Preparando la imagen…" : activeAssist ? "Clic para sumar zonas; clic derecho o Shift para excluirlas" : `Haz clic en un objeto: ${classFor(selectedClass)?.name || "clase activa"}`}</span>
+        {activeAssist && <button type="button" title="Empezar otro objeto (Escape)" onClick={() => { setAssistDraft(undefined); setSelectedId(undefined); }}>Nuevo objeto</button>}
+      </div>}
       {tool === "keypoints" && <div className="polygon-hint">{selectedAnnotation?.type === "keypoints" && selectedAnnotation.keypoints.length < (classFor(selectedAnnotation.class_id)?.keypoints?.length || 0) && <i className="keypoint-swatch" style={{ background: keypointColor(classFor(selectedAnnotation.class_id), selectedAnnotation.keypoints.length) }} />}{selectedAnnotation?.type === "keypoints" ? `Siguiente: ${classFor(selectedAnnotation.class_id)?.keypoints?.[selectedAnnotation.keypoints.length] || "completo"} · ${selectedAnnotation.keypoints.length}/${classFor(selectedAnnotation.class_id)?.keypoints?.length || 0}. Haz clic dentro de la caja.` : "Selecciona una caja de keypoints o dibuja una nueva"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       {reviewPanel}
       <div className="zoom-controls"><button title="Alejar (Ctrl + rueda)" aria-label="Alejar" onClick={() => zoomBy((current) => current - 0.25)}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button title="Acercar (Ctrl + rueda)" aria-label="Acercar" onClick={() => zoomBy((current) => current + 0.25)}><Plus size={16} /></button><button title="Ajustar a la ventana" aria-label="Ajustar a la ventana" onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
     </main>
-    {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl). Arrastra un recuadro para elegir varias; Shift suma a la selección" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button>{!segmentationMode && <button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button>}{keypointMode ? <button className={tool === "keypoints" ? "active" : ""} title="Colocar keypoints (K)" onClick={() => activateTool("keypoints")}><Crosshair size={20} /></button> : <><button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button><button className={tool === "brush" ? "active" : ""} title="Pincel de segmentación (M). Pinta el área del objeto" aria-label="Pincel de segmentación" onClick={() => activateTool("brush")}><Brush size={20} /></button><button className={tool === "eraser" ? "active" : ""} title="Borrador de segmentación (E)" aria-label="Borrador de segmentación" onClick={() => activateTool("eraser")}><Eraser size={20} /></button></>}<button title="Eliminar selección" disabled={!selectedIds.length} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span />{editActions}<button className="tool-confirm" title="Guardar y confirmar" disabled={saving || incompleteKeypoints} onClick={() => void save(true)}><Check size={20} /></button></aside>}
+    {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl). Arrastra un recuadro para elegir varias; Shift suma a la selección" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button>{!segmentationMode && <button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button>}{keypointMode ? <button className={tool === "keypoints" ? "active" : ""} title="Colocar keypoints (K)" onClick={() => activateTool("keypoints")}><Crosshair size={20} /></button> : <><button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button><button className={tool === "brush" ? "active" : ""} title="Pincel de segmentación (M). Pinta el área del objeto" aria-label="Pincel de segmentación" onClick={() => activateTool("brush")}><Brush size={20} /></button><button className={tool === "eraser" ? "active" : ""} title="Borrador de segmentación (E)" aria-label="Borrador de segmentación" onClick={() => activateTool("eraser")}><Eraser size={20} /></button>{canAssist && <button className={tool === "assist" ? "active" : ""} title="Etiquetado asistido (A). Haz clic en un objeto para obtener su forma" aria-label="Etiquetado asistido" onClick={() => activateTool("assist")}><WandSparkles size={20} /></button>}</>}<button title="Eliminar selección" disabled={!selectedIds.length} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span />{editActions}<button className="tool-confirm" title="Guardar y confirmar" disabled={saving || incompleteKeypoints} onClick={() => void save(true)}><Check size={20} /></button></aside>}
     {overlays}
     {nullConfirm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setNullConfirm(false); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="null-title"><button className="modal-close icon-button" aria-label="Cerrar" onClick={() => setNullConfirm(false)}><X size={18} /></button><span className="eyebrow">SIN DETECCIONES</span><h2 id="null-title">Marcar como nula</h2><p>Esta imagen tiene {annotations.length} {annotations.length === 1 ? "anotación" : "anotaciones"}. Marcarla como nula las borrará y la contará como etiquetada sin detecciones relevantes.</p><div className="modal-actions"><button className="secondary" onClick={() => setNullConfirm(false)}>Cancelar</button><button className="primary" disabled={saving} onClick={() => void markAsNull()}>{saving ? "Guardando…" : "Borrar y marcar nula"}</button></div></section></div>}
   </div>;

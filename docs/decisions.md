@@ -216,3 +216,9 @@ A cambio, un trazo suelto del pincel agranda la caja, y el ángulo no distingue 
 Un `.pt` pose devuelve los puntos en el orden de su entrenamiento, y sus nombres faltan a menudo. Suponer que coinciden con la plantilla daría anotaciones con los nombres cambiados sin ningún error visible, así que preetiquetar exige que un admin indique antes, sobre una imagen real, qué es cada punto. También permite usar solo parte de los puntos y crear la clase con sus nombres. La inferencia va por el worker, el único que tiene PyTorch en Compose, y reutiliza `prediction_requests` con una marca en lugar de otra cola.
 
 A cambio, hay que calibrar cada clase del modelo por separado y repetirlo al cambiar los pesos, aunque conserven el orden. Un keypoint sin equivalente en el modelo impide usarlo con esa clase. Cuándo revisarla: si se reentrenan modelos a menudo, conservar la calibración cuando coincidan el número y los nombres de los puntos.
+
+## 2026-12-30 — Etiquetado asistido con MobileSAM en un proceso hijo de la app
+
+La máscara es un punto de partida que una persona corrige, así que se prioriza la rapidez: MobileSAM por defecto, configurable con `SAM_MODEL`. Usa Ultralytics, que ya era un extra opcional, sin dependencias nuevas. En CPU, preparar una imagen tarda alrededor de 1 s y cada consulta posterior, menos de 0,1 s, porque el proceso guarda el embedding de las últimas 16 imágenes.
+
+No pasa por la cola del worker, que se consulta por sondeo y puede estar ocupada con un preetiquetado largo. Corre en un proceso hijo de la app para que un fallo de PyTorch no detenga la API; si muere, la siguiente consulta arranca otro. A cambio, la app carga PyTorch en ese proceso y, con `cuda`, su contenedor también necesita la GPU. El editor espera un segundo desde el último clic para enviar todos los puntos en una sola petición. Las consultas de todos los usuarios van en serie. Cuándo revisarla: si varias personas a la vez notan esperas, moverlo a un servicio propio.

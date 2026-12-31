@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     public_url: str | None = None
     frontend_origins: str = ""
     yolo_device: Literal["none", "cpu", "cuda"] = "none"
+    sam_model: str = Field(default="mobile_sam.pt", pattern=r"^(none|[\w.-]+\.pt)$")
     model_allow_local_urls: bool = False
     embedded_worker: bool = True
     worker_concurrency: int = Field(default=4, ge=1, le=32)
@@ -77,6 +78,7 @@ FRONTEND_DIST = settings.frontend_dist
 PUBLIC_URL = settings.public_url.rstrip("/") if settings.public_url else None
 FRONTEND_ORIGINS = [origin for origin in settings.frontend_origins.split(",") if origin]
 YOLO_DEVICE = settings.yolo_device
+SAM_MODEL = settings.sam_model
 MODEL_ALLOW_LOCAL_URLS = settings.model_allow_local_urls
 EMBEDDED_WORKER = settings.embedded_worker
 WORKER_CONCURRENCY = settings.worker_concurrency

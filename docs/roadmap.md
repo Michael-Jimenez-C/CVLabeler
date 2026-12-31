@@ -4,7 +4,7 @@ Lista de trabajo del 2026-12-22 para acercar CVLabeler a la experiencia de Robof
 
 ## Etiquetado y dataset
 
-- [ ] **Segmentación asistida tipo SAM:** un clic en el objeto genera la máscara / Pospuesta por ahora.
+- [x] **Segmentación asistida tipo SAM:** un clic en el objeto genera la máscara (ver `docs/frontend.md`).
 
 ## Ciclo con el modelo
 
