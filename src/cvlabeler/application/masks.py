@@ -4,6 +4,7 @@ Una máscara es una lista de contornos cerrados (`rings`) en coordenadas normali
 par-impar: un contorno dentro de otro es un hueco, y puede haber varias partes separadas.
 """
 
+import cv2
 import numpy as np
 
 Rings = list[list[dict]]
@@ -88,6 +89,16 @@ def single_polygon(rings: Rings) -> np.ndarray:
 
 def mask_area(rings: Rings, width: float, height: float) -> float:
     return sum(abs(signed_area(outer)) - sum(abs(signed_area(hole)) for hole in holes) for outer, holes in components(ring_arrays(rings, width, height)))
+
+
+def oriented_box(rings: Rings, width: int, height: int) -> np.ndarray:
+    """Las 4 esquinas normalizadas del rectángulo girado de menor área que contiene la forma.
+
+    Se ajusta en píxeles: en coordenadas normalizadas los ángulos se deforman si la imagen no es cuadrada. Las esquinas
+    que salen de la imagen se llevan a su borde, porque YOLO espera valores entre 0 y 1.
+    """
+    points = np.concatenate(ring_arrays(rings, width, height)).astype(np.float32)
+    return np.clip(cv2.boxPoints(cv2.minAreaRect(points)) / (width, height), 0, 1)
 
 
 def rasterize(rings: Rings, width: int, height: int) -> np.ndarray:

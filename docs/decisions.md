@@ -204,3 +204,9 @@ A cambio, los nombres que no indican el lado (`p1`, `p2`) no se intercambian. La
 COCO usaba un único `annotations.json` con todos los splits, así que cargarlo entero mezclaba validación y test con el entrenamiento. Ahora usa la distribución de Roboflow (`train/_annotations.coco.json` junto a sus imágenes), que otras herramientas ya leen y que el importador de CVLabeler reconoce. Reemplaza al anterior en lugar de ofrecer los dos: el raw sigue siendo un documento único con todos los splits. Rompe los scripts que leían `annotations.json` en la raíz de esta descarga.
 
 COCO no define clasificación, por lo que las herramientas esperan `{split}/{clase}/`. El formato `folder` lo ofrece solo con una etiqueta por imagen: en multietiqueta habría que duplicar archivos y se perdería la relación entre etiquetas. Cuándo revisarla: si se necesita multietiqueta fuera de COCO, exportar un CSV por split.
+
+## 2026-12-30 — YOLO-OBB derivado de polígonos y máscaras
+
+Las cajas giradas no son un tipo de anotación nuevo: se etiqueta con polígono o pincel y la descarga `yolo-obb` calcula el rectángulo de menor área que contiene cada forma (`cv2.minAreaRect`, de OpenCV, que ya instala albumentations). Es el mismo ajuste que hace Ultralytics al leer las etiquetas, funciona con las versiones ya creadas y no cambia el esquema ni el editor.
+
+A cambio, un trazo suelto del pincel agranda la caja, y el ángulo no distingue el frente del objeto de su parte trasera. Cuándo revisarla: si hace falta corregir el ángulo a mano o ver la caja mientras se etiqueta, añadir la caja girada al editor.

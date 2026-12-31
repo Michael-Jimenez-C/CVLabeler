@@ -21,7 +21,7 @@ from botocore.exceptions import ClientError
 from PIL import Image
 
 from cvlabeler.application.keypoints import flip_indexes
-from cvlabeler.application.masks import clip_rings, mask_area, mask_polygons, rasterize, single_polygon
+from cvlabeler.application.masks import clip_rings, mask_area, mask_polygons, oriented_box, rasterize, single_polygon
 from cvlabeler.application.preprocessing import preprocess_image
 from cvlabeler.domain import RESOURCE_TYPE_NAMES, ProjectType, ResourceType
 from cvlabeler.infrastructure import storage
@@ -233,7 +233,8 @@ def raw_files(
     return files
 
 
-def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
+def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict], oriented: bool = False) -> ExportFiles:
+    """Con `oriented` (YOLO-OBB), cada objeto es una caja girada dada por sus 4 esquinas."""
     project_type = ProjectType(project.project_type)
     if project_type not in YOLO_PROJECT_TYPES:
         raise ValueError("YOLO solo está disponible para bounding boxes, segmentación de instancias y keypoints")
@@ -266,11 +267,13 @@ def yolo_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                 values.extend(coordinate for point in annotation["keypoints"] for coordinate in (point["x"], point["y"], 2))
                 # Todas las filas deben medir lo mismo: las plantillas más cortas se completan con puntos sin etiquetar.
                 values.extend([0] * 3 * (keypoint_count - len(annotation["keypoints"])))
+            elif oriented and annotation.get("type") in ("polygon", "mask"):
+                values = oriented_box(shape_rings(annotation), entry["width"], entry["height"]).ravel().tolist()
             elif annotation.get("type") == "polygon":
                 values = [coordinate for point in annotation["points"] for coordinate in (point["x"], point["y"])]
             elif annotation.get("type") == "mask":
                 values = single_polygon(annotation["rings"]).ravel().tolist()
-            elif segmented:
+            elif segmented or oriented:
                 x, y = annotation["x"], annotation["y"]
                 width, height = annotation["width"], annotation["height"]
                 values = [x, y, x + width, y, x + width, y + height, x, y + height]
@@ -355,6 +358,7 @@ EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], Expo
     "coco": coco_files,
     "raw": raw_files,
     "yolo": yolo_files,
+    "yolo-obb": partial(yolo_files, oriented=True),
     "masks": mask_files,
     "folder": folder_files,
 }
@@ -365,6 +369,8 @@ def available_formats(project_type: int) -> list[str]:
     formats = ["coco", "raw"]
     if project_type in YOLO_PROJECT_TYPES:
         formats.append("yolo")
+    if project_type == ProjectType.BOUNDING_BOXES:
+        formats.append("yolo-obb")
     if project_type == ProjectType.SEMANTIC_SEGMENTATION:
         formats.append("masks")
     if project_type == ProjectType.CLASSIFICATION:

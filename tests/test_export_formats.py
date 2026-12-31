@@ -10,6 +10,7 @@ from cvlabeler.application import exporters
 from cvlabeler.application.exporters import augment_image, available_formats, class_folders
 from cvlabeler.domain import ProjectType
 from cvlabeler.infrastructure import storage
+from cvlabeler.infrastructure.database import Project
 from PIL import Image
 
 HEXAGON = [(0.1, 0.3), (0.17, 0.2), (0.25, 0.25), (0.3, 0.4), (0.25, 0.55), (0.15, 0.6)]
@@ -38,6 +39,46 @@ class PolygonAugmentationTest(unittest.TestCase):
     def test_flip_is_exact(self):
         [points] = self.augment([(0.1, 0.2), (0.3, 0.2), (0.3, 0.6)], {"type": "horizontal_flip"})
         self.assertEqual([(round(point["x"], 5), round(point["y"], 5)) for point in points], [(0.9, 0.2), (0.7, 0.2), (0.7, 0.6)])
+
+
+class OrientedBoxTest(unittest.TestCase):
+    WIDTH, HEIGHT = 400, 200
+
+    def corners(self, annotation):
+        project = Project(name="p", project_type=int(ProjectType.BOUNDING_BOXES), project_metadata={"classes": [{"id": 0, "name": "a"}]})
+        entry = {"task_id": "1", "file_name": "images/train/a.jpg", "width": self.WIDTH, "height": self.HEIGHT}
+        files = exporters.EXPORTERS["yolo-obb"](project, [entry], {"1": {"annotations": [annotation]}})
+        index, *values = files["labels/train/a.txt"].split()
+        self.assertEqual((index, len(values)), ("0", 8))
+        return [(float(x), float(y)) for x, y in zip(values[::2], values[1::2], strict=True)]
+
+    def normalized(self, points):
+        return [(x / self.WIDTH, y / self.HEIGHT) for x, y in points]
+
+    def assert_corners(self, corners, expected):
+        for corner, point in zip(sorted(corners), sorted(expected), strict=True):
+            for value, target in zip(corner, point, strict=True):
+                self.assertAlmostEqual(value, target, places=4)
+
+    def test_recovers_a_rotated_rectangle(self):
+        # Rectángulo de lados (80, 60) y (-30, 40) px, con vértices de más sobre sus lados.
+        rectangle = [(100, 50), (180, 110), (150, 150), (70, 90)]
+        outline = [(100, 50), (140, 80), (180, 110), (165, 130), (150, 150), (70, 90)]
+        ring = [{"x": x, "y": y} for x, y in self.normalized(outline)]
+        for shape in (polygon(self.normalized(outline)), {"class_id": 0, "type": "mask", "rings": [ring]}):
+            with self.subTest(shape["type"]):
+                self.assert_corners(self.corners(shape), self.normalized(rectangle))
+
+    def test_plain_boxes_are_not_rotated(self):
+        box = {"class_id": 0, "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4}
+        self.assert_corners(self.corners(box), [(0.1, 0.2), (0.4, 0.2), (0.4, 0.6), (0.1, 0.6)])
+
+    def test_corners_stay_inside_the_image(self):
+        corners = self.corners(polygon(self.normalized([(0, 20), (0, 60), (100, 140), (125, 110)])))
+        self.assertTrue(all(0 <= value <= 1 for corner in corners for value in corner))
+
+    def test_only_for_bounding_boxes(self):
+        self.assertEqual([kind for kind in ProjectType if "yolo-obb" in available_formats(kind)], [ProjectType.BOUNDING_BOXES])
 
 
 class ArchiveTest(unittest.TestCase):
