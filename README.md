@@ -180,6 +180,8 @@ Al dataset solo pasan las imágenes etiquetadas, incluidas las marcadas como nul
 
 Con `YOLO_DEVICE=cpu` o `cuda`, el editor ofrece **etiquetado asistido** (`A`) en bounding boxes y segmentación: haz clic en un objeto y, un segundo después del último clic, aparece su caja o máscara. Más clics la amplían, y el clic derecho (o `Shift` + clic) excluye zonas; `Escape` empieza otro objeto.
 
+Para saber qué hace cada herramienta, pasa el ratón por su icono o pulsa `?` en el editor para verlas todas con sus atajos y gestos.
+
 En el editor puedes acercar o alejar la imagen con `Ctrl` + rueda o pellizcando en el touchpad, deshacer y rehacer (`Ctrl+Z` / `Ctrl+Y`), copiar anotaciones de una imagen y pegarlas en otra (`Ctrl+C` / `Ctrl+V`), seleccionar varias arrastrando un recuadro (o con `Shift` + clic) para copiarlas, moverlas, borrarlas o cambiarles la clase a la vez, preetiquetar solo la imagen actual con un modelo del proyecto y omitirla (`S`), que la deja pendiente y pasa a la siguiente. Lo que propone un modelo no cuenta como etiquetado hasta que lo edites o lo confirmes. Si borras todas las anotaciones, la imagen queda pendiente; para marcarla como nula usa `N`.
 
 El menú **Subir datos** del panel lateral del proyecto abre una vista para crear un lote nuevo: escribes el nombre del job, arrastras las imágenes (o las seleccionas) y se crea el job con todo cargado, asignado a ti en etiquetado. Las imágenes solo se pueden subir a jobs sin asignar o en etiquetado; un job en revisión o dataset no admite nuevas imágenes.

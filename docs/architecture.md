@@ -62,6 +62,7 @@ cvlabeler/
 │   │   │   ├── Layout.tsx              # Marca, menú de cuenta, sidebar del proyecto y layout
 │   │   │   ├── MergeModal.tsx          # Diálogo para fusionar jobs de una misma columna
 │   │   │   ├── PrelabelModels.tsx      # Modelos utilizables del proyecto y su selector (job y editor)
+│   │   │   ├── ToolHelp.tsx            # Barra de herramientas del editor con la ayuda de cada una y panel «?»
 │   │   │   ├── SplitModal.tsx          # Diálogo de reparto train/valid/test
 │   │   │   ├── SplitSlider.tsx         # Slider doble de splits y etiquetas (reutilizable)
 │   │   │   ├── TaskCard.tsx            # Miniatura con anotaciones, compartida por JobGrid y Dataset

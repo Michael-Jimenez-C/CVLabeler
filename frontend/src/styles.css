@@ -390,6 +390,17 @@ kbd { padding: 2px 4px; border: 1px solid #ffffff1f; border-radius: 3px; backgro
 .tool-rail button, .metadata-tools button { display: grid; place-items: center; flex: 0 0 35px; width: 35px; height: 35px; border: 1px solid transparent; border-radius: 7px; background: none; color: #7996b7; }
 .tool-rail button:hover:not(:disabled), .tool-rail button.active, .metadata-tools button:hover:not(:disabled) { background: #8b5cf617; border-color: #8b5cf644; color: #c4b5fd; }
 .tool-rail > span { flex: 1; }
+.tool-help strong { display: flex; align-items: center; gap: 7px; color: #ede9fe; font-size: 13px; }
+.tool-help kbd { font-size: 10px; }
+.tool-help p { margin: 5px 0 9px; color: #a8bbd1; font-size: 11px; line-height: 1.45; }
+.tool-help dl { display: grid; gap: 5px; margin: 0; font-size: 11px; line-height: 1.4; }
+.tool-help dl div { display: grid; grid-template-columns: 112px 1fr; gap: 9px; }
+.tool-help dt { color: #c4b5fd; }
+.tool-help dd { margin: 0; color: #d1dae6; }
+.tool-tip { position: fixed; z-index: 7; width: 300px; max-width: calc(100vw - 80px); padding: 12px 14px; border: 1px solid #59799e; border-radius: 9px; background: #18212df5; box-shadow: 0 14px 35px #0008; pointer-events: none; }
+.modal.tool-help-modal { position: relative; width: min(760px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
+.tool-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 16px; }
+.tool-help-grid .tool-help { padding: 14px; border: 1px solid #394e6b; border-radius: 9px; background: #18212d; }
 .metadata-tools { display: flex; gap: 7px; margin-bottom: 20px; }
 .annotator-notice { position: fixed; bottom: 62px; left: 50%; z-index: 6; padding: 8px 12px; border: 1px solid #394e6b; border-radius: 7px; background: #18212dee; color: #d1dae6; font-size: 11px; transform: translateX(-50%); pointer-events: none; }
 .tool-rail .tool-confirm { color: #34d399; }
