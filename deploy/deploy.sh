@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Despliega origin/master en la VM. Requiere allí Docker Compose y el repositorio ya clonado.
 # deploy/secrets/.env.target define DEPLOY_HOST=usuario@host y DEPLOY_TARGET_PATH=/ruta/absoluta
+# Opcional: SYNC_PATHS=local:remoto[,local2:remoto2], archivos locales fuera de git que se copian a la VM; el remoto es
+# una ruta absoluta cuya carpeta ya existe. Los .pt de la raíz del repositorio remoto se pasan a la app; los que ya no estén en
+# SYNC_PATHS se borran de la VM y de la app.
 # Opcional: BACKUP_DIR, carpeta de respaldos en la VM. Se crea una sola vez, en la VM:
 #   sudo install -d -m 700 -o "$USER" /var/backups/cvlabeler
 set -euo pipefail
@@ -19,6 +22,14 @@ if pending=$(grep -E '^[A-Z0-9_]+=.*(change-me|generate-a-random-secret)' "$ENV_
     exit 1
 fi
 
+IFS=, read -ra sync_paths <<< "${SYNC_PATHS:-}"
+for pair in "${sync_paths[@]}"; do
+    if [[ "$pair" != ?*:/?* ]] || [ ! -f "${pair%%:*}" ]; then
+        echo "SYNC_PATHS: '$pair' no tiene la forma local:/ruta/remota o el archivo local no existe" >&2
+        exit 1
+    fi
+done
+
 git fetch --quiet origin "$BRANCH"
 if [ -n "$(git log --oneline "origin/$BRANCH..HEAD")" ] || [ -n "$(git status --porcelain)" ]; then
     echo "Aviso: hay cambios locales sin subir; solo se despliega origin/$BRANCH."
@@ -26,8 +37,12 @@ fi
 
 echo "Desplegando $(git rev-parse --short "origin/$BRANCH") en $DEPLOY_HOST"
 rsync -az --chmod=F600 "$ENV_FILE" "$DEPLOY_HOST:$DEPLOY_TARGET_PATH/.env"
+for pair in "${sync_paths[@]}"; do
+    echo "Copiando ${pair%%:*} a ${pair#*:}"
+    rsync -az --chmod=F600 "${pair%%:*}" "$DEPLOY_HOST:${pair#*:}"
+done
 
-ssh "$DEPLOY_HOST" bash -s -- "$DEPLOY_TARGET_PATH" "$BRANCH" "$BACKUP_DIR" <<'EOF'
+ssh "$DEPLOY_HOST" bash -s -- "$DEPLOY_TARGET_PATH" "$BRANCH" "$BACKUP_DIR" "$(printf %q "${SYNC_PATHS:-}")" <<'EOF'
 set -euo pipefail
 cd "$1"
 backup_dir="$3"
@@ -71,6 +86,24 @@ if [ -z "$ok" ]; then
     echo "La aplicación no responde. No se borró ningún respaldo${backup:+; el previo es $backup}" >&2
     exit 1
 fi
+
+# La imagen no incluye los .pt: se copian al volumen model_cache, donde la app los busca antes de descargarlos.
+# Los que ya no están en SYNC_PATHS se borran; el resto del volumen (pesos del worker) no se toca.
+IFS=, read -ra sync_paths <<< "${4:-}"
+wanted=()
+for pair in "${sync_paths[@]}"; do
+    wanted+=("$(basename "${pair%%:*}")" "$(basename "${pair#*:}")")
+done
+for model in *.pt; do
+    [ -f "$model" ] || continue
+    if printf '%s\n' "${wanted[@]}" | grep -Fxq -- "$model"; then
+        dc cp "./$model" "app:/tmp/cvlabeler-models/$model"
+    else
+        dc exec -T app rm -f -- "/tmp/cvlabeler-models/$model"
+        rm -f -- "$model"
+        echo "Borrado $model: ya no está en SYNC_PATHS"
+    fi
+done
 
 # Validado: se conservan solo los 3 respaldos más recientes (el nombre lleva la fecha).
 if [ -n "$backup" ]; then
