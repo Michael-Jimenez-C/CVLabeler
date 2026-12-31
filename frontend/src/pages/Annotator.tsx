@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { ArrowLeft, Ban, Bot, Brush, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crosshair, Eraser, Maximize, Minus, MousePointer2, Pentagon, Plus, Redo2, Save, SkipForward, Square, Tag, Trash2, Undo2, X } from "lucide-react";
 import { api, backUrl } from "../api";
@@ -107,6 +107,9 @@ function ChoiceAnswer({ question, answer, onChange }: { question: ProjectQuestio
   })}</div>;
 }
 
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+
 export default function Annotator({ taskId, navigate }: Props) {
   const [task, setTask] = useState<TaskDetail>();
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -151,6 +154,9 @@ export default function Annotator({ taskId, navigate }: Props) {
   const interaction = useRef<Interaction | undefined>(undefined);
   const draftRef = useRef<BoxAnnotation | undefined>(undefined);
   const canvas = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // Punto de la imagen que debe seguir en el mismo sitio de la pantalla tras cambiar el zoom.
+  const zoomAnchor = useRef<{ point: Point; clientX: number; clientY: number } | undefined>(undefined);
   const strokePreview = useRef<HTMLCanvasElement>(null);
   const brushCursor = useRef<HTMLDivElement>(null);
   const liveGhost = useRef<SVGRectElement>(null);
@@ -384,6 +390,38 @@ export default function Annotator({ taskId, navigate }: Props) {
       window.removeEventListener("blur", onBlur);
     };
   });
+
+  /** Cambia el zoom alrededor de una posición de la pantalla; por defecto, el centro de la vista. */
+  const zoomBy = useCallback((change: (zoom: number) => number, at?: { clientX: number; clientY: number }) => {
+    const view = scroller.current?.getBoundingClientRect();
+    const bounds = canvas.current?.getBoundingClientRect();
+    if (!view || !bounds?.width || !bounds.height) return;
+    const { clientX, clientY } = at || { clientX: view.left + view.width / 2, clientY: view.top + view.height / 2 };
+    zoomAnchor.current = { point: { x: (clientX - bounds.left) / bounds.width, y: (clientY - bounds.top) / bounds.height }, clientX, clientY };
+    setZoom((current) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, change(current))));
+  }, []);
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current;
+    const bounds = canvas.current?.getBoundingClientRect();
+    zoomAnchor.current = undefined;
+    if (!anchor || !bounds) return;
+    scroller.current?.scrollBy({ left: bounds.left + anchor.point.x * bounds.width - anchor.clientX, top: bounds.top + anchor.point.y * bounds.height - anchor.clientY, behavior: "instant" });
+  }, [zoom]);
+  useEffect(() => {
+    const stage = scroller.current?.parentElement;
+    if (!stage) return;
+    // Los navegadores envían el gesto de pellizcar del touchpad como Ctrl + rueda.
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault(); // evita el zoom de la página
+      const delta = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 16;
+      // Un paso de rueda llega como un salto grande y el pellizco como muchos pequeños: el tope iguala su ritmo.
+      zoomBy((current) => current * Math.exp(-Math.max(-20, Math.min(20, delta)) / 100), event);
+    };
+    // React registra `wheel` como pasivo, y así no se podría cancelar.
+    stage.addEventListener("wheel", wheel, { passive: false });
+    return () => stage.removeEventListener("wheel", wheel);
+  }, [metadataMode, zoomBy]);
 
   const selectionActive = tool === "select" || selectModifier;
   const pointFromEvent = (event: { clientX: number; clientY: number }): Point => {
@@ -967,9 +1005,9 @@ export default function Annotator({ taskId, navigate }: Props) {
 
   return <div className={`annotator${reviewMode ? " review-mode" : ""}`}>
     {header}{tagsModal}
-    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { pickClass(item.id); cancelPolygon(); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS{selectedIds.length > 1 ? ` · ${selectedIds.length} SELECCIONADOS` : ""}</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedIds.includes(annotation.id) ? "selected" : ""} title="Shift + clic para seleccionar varias" onClick={(event) => { if (event.shiftKey) { activateTool("select"); setSelectedIds(toggleId(selectedIds, annotation.id)); } else openAnnotation(annotation); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "mask" ? <Brush size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : semanticMode ? "Elige una clase y pinta su área; cada píxel tiene una sola clase." : segmentationMode ? "Elige una clase y pinta el área de cada objeto." : "Dibuja una caja agrega vértices para crear un polígono o pinta el área del objeto."}</p>}</div><div className="shortcut-help">{!segmentationMode && <span><kbd>B</kbd> Caja</span>}{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <><span><kbd>P</kbd> Polígono</span><span><kbd>M</kbd> Pincel</span><span><kbd>E</kbd> Borrador</span><span><kbd>+ / -</kbd> Grosor</span></>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Arrastrar / Shift</kbd> Varias</span><span><kbd>Ctrl A</kbd> Todas</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>Ctrl Z / Y</kbd> Deshacer / rehacer</span><span><kbd>Ctrl C / V</kbd> Copiar / pegar</span><span><kbd>S</kbd> Omitir</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
+    {!reviewMode && <aside className="annotation-panel"><div className="panel-heading"><span>Anotaciones</span><span className="count-badge">{annotations.length}</span></div><div className="panel-tabs"><button className="active">Clases</button><button>Capas</button></div><div className="class-list"><span className="eyebrow">CLASE ACTIVA</span>{task?.classes.map((item, index) => <button key={item.id} className={selectedClass === item.id ? "selected" : ""} onClick={() => { pickClass(item.id); cancelPolygon(); }}><i style={{ background: item.color }} /><span>{item.name}</span><kbd>{index + 1}</kbd></button>)}</div><div className="annotation-list"><span className="eyebrow">OBJETOS{selectedIds.length > 1 ? ` · ${selectedIds.length} SELECCIONADOS` : ""}</span>{annotations.map((annotation, index) => { const label = classFor(annotation.class_id); return <button key={annotation.id} className={selectedIds.includes(annotation.id) ? "selected" : ""} title="Shift + clic para seleccionar varias" onClick={(event) => { if (event.shiftKey) { activateTool("select"); setSelectedIds(toggleId(selectedIds, annotation.id)); } else openAnnotation(annotation); }}>{annotation.type === "polygon" ? <Pentagon size={14} style={{ color: label?.color }} /> : annotation.type === "mask" ? <Brush size={14} style={{ color: label?.color }} /> : annotation.type === "keypoints" ? <Crosshair size={14} style={{ color: label?.color }} /> : <Square size={14} style={{ color: label?.color }} />}<span>{label?.name || "Objeto"} {index + 1}</span>{selectedId === annotation.id && <Trash2 size={14} onClick={(event) => { event.stopPropagation(); removeSelected(); }} />}</button>; })}{!annotations.length && <p>{keypointMode ? "Dibuja una caja y coloca los keypoints en el orden indicado." : semanticMode ? "Elige una clase y pinta su área; cada píxel tiene una sola clase." : segmentationMode ? "Elige una clase y pinta el área de cada objeto." : "Dibuja una caja agrega vértices para crear un polígono o pinta el área del objeto."}</p>}</div><div className="shortcut-help">{!segmentationMode && <span><kbd>B</kbd> Caja</span>}{keypointMode ? <span><kbd>K</kbd> Puntos</span> : <><span><kbd>P</kbd> Polígono</span><span><kbd>M</kbd> Pincel</span><span><kbd>E</kbd> Borrador</span><span><kbd>+ / -</kbd> Grosor</span></>}<span><kbd>V / Ctrl</kbd> Seleccionar</span><span><kbd>Arrastrar / Shift</kbd> Varias</span><span><kbd>Ctrl A</kbd> Todas</span><span><kbd>Supr</kbd> Eliminar</span><span><kbd>N</kbd> Nula</span><span><kbd>Ctrl Z / Y</kbd> Deshacer / rehacer</span><span><kbd>Ctrl C / V</kbd> Copiar / pegar</span><span><kbd>Ctrl + rueda</kbd> Zoom</span><span><kbd>S</kbd> Omitir</span><span><kbd>← / →</kbd> Cambiar imagen</span></div></aside>}
     <main className={`annotation-stage tool-${selectionActive ? "select" : tool}`}>
-      <div className="canvas-scroll"><div className="canvas-document" ref={canvas} style={{ width: aspect ? `calc(min(100%, (100vh - 130px) * ${aspect}) * ${zoom})` : `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (brushCursor.current) brushCursor.current.style.visibility = "hidden"; if (!interaction.current) setPolygonCursor(undefined); }}>
+      <div className="canvas-scroll" ref={scroller}><div className="canvas-document" ref={canvas} style={{ width: aspect ? `calc(min(100%, (100vh - 130px) * ${aspect}) * ${zoom})` : `${zoom * 100}%` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onPointerLeave={() => { if (brushCursor.current) brushCursor.current.style.visibility = "hidden"; if (!interaction.current) setPolygonCursor(undefined); }}>
         {task && <img src={backUrl(task.image_url)} alt={task.name} draggable={false} onLoad={(event) => { setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setSettledId(task.id); setError(""); }} onError={() => { setSettledId(task.id); setError("No se pudo cargar la imagen"); }} />}
         {isNull && !isEditing && <div className="null-overlay"><Ban size={28} /><span>Imagen nula</span></div>}
         <svg className="annotation-canvas" viewBox="0 0 1 1" preserveAspectRatio="none">
@@ -1032,7 +1070,7 @@ export default function Annotator({ taskId, navigate }: Props) {
       {tool === "keypoints" && <div className="polygon-hint">{selectedAnnotation?.type === "keypoints" && selectedAnnotation.keypoints.length < (classFor(selectedAnnotation.class_id)?.keypoints?.length || 0) && <i className="keypoint-swatch" style={{ background: keypointColor(classFor(selectedAnnotation.class_id), selectedAnnotation.keypoints.length) }} />}{selectedAnnotation?.type === "keypoints" ? `Siguiente: ${classFor(selectedAnnotation.class_id)?.keypoints?.[selectedAnnotation.keypoints.length] || "completo"} · ${selectedAnnotation.keypoints.length}/${classFor(selectedAnnotation.class_id)?.keypoints?.length || 0}. Haz clic dentro de la caja.` : "Selecciona una caja de keypoints o dibuja una nueva"}</div>}
       {error && <div className="error-message annotator-error">{error}</div>}
       {reviewPanel}
-      <div className="zoom-controls"><button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button onClick={() => setZoom(Math.min(3, zoom + 0.25))}><Plus size={16} /></button><button onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
+      <div className="zoom-controls"><button title="Alejar (Ctrl + rueda)" aria-label="Alejar" onClick={() => zoomBy((current) => current - 0.25)}><Minus size={16} /></button><span>{Math.round(zoom * 100)}%</span><button title="Acercar (Ctrl + rueda)" aria-label="Acercar" onClick={() => zoomBy((current) => current + 0.25)}><Plus size={16} /></button><button title="Ajustar a la ventana" aria-label="Ajustar a la ventana" onClick={() => setZoom(1)}><Maximize size={16} /></button></div>
     </main>
     {!reviewMode && <aside className="tool-rail"><button className={tool === "select" ? "active" : ""} title="Seleccionar (V o Ctrl). Arrastra un recuadro para elegir varias; Shift suma a la selección" onClick={() => activateTool("select")}><MousePointer2 size={20} /></button>{!segmentationMode && <button className={tool === "draw" ? "active" : ""} title="Bounding box (B)" onClick={() => activateTool("draw")}><Square size={20} /></button>}{keypointMode ? <button className={tool === "keypoints" ? "active" : ""} title="Colocar keypoints (K)" onClick={() => activateTool("keypoints")}><Crosshair size={20} /></button> : <><button className={tool === "polygon" ? "active" : ""} title="Polígono (P)" onClick={() => activateTool("polygon")}><Pentagon size={20} /></button><button className={tool === "brush" ? "active" : ""} title="Pincel de segmentación (M). Pinta el área del objeto" aria-label="Pincel de segmentación" onClick={() => activateTool("brush")}><Brush size={20} /></button><button className={tool === "eraser" ? "active" : ""} title="Borrador de segmentación (E)" aria-label="Borrador de segmentación" onClick={() => activateTool("eraser")}><Eraser size={20} /></button></>}<button title="Eliminar selección" disabled={!selectedIds.length} onClick={removeSelected}><Trash2 size={20} /></button><button className={isNull ? "active" : ""} title="Marcar como nula, sin detecciones (N)" disabled={saving} onClick={requestNull}><Ban size={20} /></button><span />{editActions}<button className="tool-confirm" title="Guardar y confirmar" disabled={saving || incompleteKeypoints} onClick={() => void save(true)}><Check size={20} /></button></aside>}
     {overlays}
