@@ -198,3 +198,9 @@ A cambio, la primera descarga espera a que termine la compresión y `GET /downlo
 Al reflejar una imagen, el ojo izquierdo pasa a verse como el derecho, así que los aumentos deben intercambiar esos puntos y YOLO necesita `flip_idx`. Las parejas se deducen de los nombres de la plantilla en lugar de guardarse en la clase: funciona con los proyectos existentes, sin configurar nada ni cambiar el esquema. Se intercambian solo si la copia final queda reflejada, sea por un flip horizontal, vertical o un shear extremo; dos flips equivalen a un giro y no cambian nada.
 
 A cambio, los nombres que no indican el lado (`p1`, `p2`) no se intercambian. Las versiones ya creadas conservan sus copias aumentadas sin corregir. Cuándo revisarla: si hacen falta plantillas simétricas con nombres libres, guardar las parejas en la clase y editarlas en el panel del esqueleto.
+
+## 2026-12-30 — COCO por split y clasificación en carpetas
+
+COCO usaba un único `annotations.json` con todos los splits, así que cargarlo entero mezclaba validación y test con el entrenamiento. Ahora usa la distribución de Roboflow (`train/_annotations.coco.json` junto a sus imágenes), que otras herramientas ya leen y que el importador de CVLabeler reconoce. Reemplaza al anterior en lugar de ofrecer los dos: el raw sigue siendo un documento único con todos los splits. Rompe los scripts que leían `annotations.json` en la raíz de esta descarga.
+
+COCO no define clasificación, por lo que las herramientas esperan `{split}/{clase}/`. El formato `folder` lo ofrece solo con una etiqueta por imagen: en multietiqueta habría que duplicar archivos y se perdería la relación entre etiquetas. Cuándo revisarla: si se necesita multietiqueta fuera de COCO, exportar un CSV por split.

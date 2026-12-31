@@ -8,10 +8,8 @@ from collections.abc import Iterator
 
 from PIL import Image, ImageColor
 
-from cvlabeler.application.masks import clip_ring, ring_arrays, signed_area
+from cvlabeler.application.masks import clip_rings
 from cvlabeler.domain import IMAGE_LEVEL_PROJECT_TYPES, ProjectType
-
-FULL_TILE_AREA = 1 - 1e-9
 
 
 def validate_image_steps(project_type: ProjectType, steps: dict | None) -> None:
@@ -130,28 +128,14 @@ def transform_data(data: dict, scale: tuple[float, float], offset: tuple[float, 
         width, height = max(xs) - min(xs), max(ys) - min(ys)
         return width > 0 and height > 0 and width >= min_size[0] - 1e-9 and height >= min_size[1] - 1e-9
 
-    def clipped_rings(rings: list[list[dict]]) -> list[list[dict]]:
-        output, covering = [], []
-        for ring in rings:
-            points = clip_ring([move(point) for point in ring])
-            clipped = [{"x": x, "y": y} for index, (x, y) in enumerate(points) if (x, y) != points[index - 1]]
-            if len(clipped) < 3:
-                continue
-            area = abs(signed_area(ring_arrays([clipped])[0]))
-            if area >= FULL_TILE_AREA:
-                covering.append(clipped)
-            elif area > 1e-12:
-                output.append(clipped)
-        # Relleno par-impar: dos contornos que cubren toda la imagen (parte y hueco) se anulan.
-        return output + covering[: len(covering) % 2]
-
     annotations = []
     for annotation in data.get("annotations", []):
         shape_type = annotation.get("type", "box")
         if shape_type == "classification":
             annotations.append(annotation)
         elif shape_type in ("polygon", "mask"):
-            rings = clipped_rings([annotation["points"]] if shape_type == "polygon" else annotation["rings"])
+            shape = [annotation["points"]] if shape_type == "polygon" else annotation["rings"]
+            rings = clip_rings([[move(point) for point in ring] for ring in shape])
             if rings and large_enough([(point["x"], point["y"]) for ring in rings for point in ring]):
                 annotations.append({**annotation, **({"points": rings[0]} if shape_type == "polygon" else {"rings": rings})})
         else:

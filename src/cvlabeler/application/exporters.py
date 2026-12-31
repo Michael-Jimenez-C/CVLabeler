@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import struct
 import tarfile
 import threading
@@ -20,7 +21,7 @@ from botocore.exceptions import ClientError
 from PIL import Image
 
 from cvlabeler.application.keypoints import flip_indexes
-from cvlabeler.application.masks import clip_ring, mask_area, mask_polygons, rasterize, single_polygon
+from cvlabeler.application.masks import clip_rings, mask_area, mask_polygons, rasterize, single_polygon
 from cvlabeler.application.preprocessing import preprocess_image
 from cvlabeler.domain import RESOURCE_TYPE_NAMES, ProjectType, ResourceType
 from cvlabeler.infrastructure import storage
@@ -130,7 +131,20 @@ def media_lists(entries: list[ImageEntry]) -> dict[str, list[dict]]:
     return lists
 
 
+def split_path(entry: ImageEntry) -> str:
+    """Ruta sin la carpeta del tipo de recurso: `images/train/a.jpg` -> `train/a.jpg`."""
+    return entry["file_name"].split("/", 1)[1]
+
+
 def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
+    """Un documento COCO por split, junto a sus archivos; los splits sin archivos no aparecen."""
+    splits: dict[str, list[ImageEntry]] = {}
+    for entry in entries:
+        splits.setdefault(split_path(entry).split("/")[0], []).append(entry)
+    return {f"{split}/_annotations.coco.json": json.dumps(coco_document(project, items, data_by_task), indent=2) for split, items in splits.items()}
+
+
+def coco_document(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> dict:
     annotations = []
     next_id = 1
     project_type = ProjectType(project.project_type)
@@ -186,11 +200,10 @@ def coco_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
                     item["keypoints"] = [coordinate for point in annotation["keypoints"] for coordinate in (point["x"] * width, point["y"] * height, 2)]
                     item["num_keypoints"] = len(annotation["keypoints"])
             annotations.append(item)
-    return {
-        "annotations.json": json.dumps(
-            {"info": {"description": project.name}, **media_lists(entries), "annotations": annotations, "categories": categories}, indent=2
-        )
-    }
+    media = media_lists(entries)
+    for item in (item for items in media.values() for item in items):
+        item["file_name"] = Path(item["file_name"]).name  # relativo al JSON
+    return {"info": {"description": project.name}, **media, "annotations": annotations, "categories": categories}
 
 
 def raw_files(
@@ -275,8 +288,7 @@ def semantic_mask(data: dict, class_values: dict[int, int], width: int, height: 
     """PNG de un canal del tamaño de la imagen; si dos anotaciones se solapan manda la última."""
     pixels = np.zeros((height, width), dtype=np.uint8)
     for annotation in data.get("annotations", []):
-        rings = annotation["rings"] if annotation["type"] == "mask" else [annotation["points"]]
-        pixels[rasterize(rings, width, height)] = class_values[annotation["class_id"]]
+        pixels[rasterize(shape_rings(annotation), width, height)] = class_values[annotation["class_id"]]
     output = io.BytesIO()
     Image.fromarray(pixels).save(output, "PNG")
     return output.getvalue()
@@ -298,11 +310,53 @@ def mask_files(project: Project, entries: list[ImageEntry], data_by_task: dict[s
     return files
 
 
+def class_folders(classes: list[dict]) -> dict[int, str]:
+    """Nombre de carpeta de cada clase: válido también en Windows y sin repetirse."""
+    folders: dict[int, str] = {}
+    used = set()
+    for klass in classes:
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", klass["name"]).strip(" .") or "class"
+        if name.casefold() in used:
+            name = f"{name}_{klass['id']}"
+        used.add(name.casefold())
+        folders[klass["id"]] = name
+    return folders
+
+
+def folder_paths(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> list[str | None]:
+    """`{split}/{clase}/{archivo}` de cada imagen, o `None` si no tiene clase porque la versión la omitió."""
+    folders = class_folders(project.project_metadata.get("classes", []))
+    paths = []
+    for entry in entries:
+        annotations = data_by_task.get(entry["task_id"], {}).get("annotations", [])
+        split, name = split_path(entry).split("/", 1)
+        paths.append(f"{split}/{folders[annotations[0]['class_id']]}/{name}" if annotations else None)
+    return paths
+
+
+def folder_files(project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> ExportFiles:
+    """Carpetas vacías de las clases que faltan en algún split: los lectores numeran las clases por las carpetas de cada uno."""
+    parts = [path.split("/") for path in folder_paths(project, entries, data_by_task) if path]
+    if not parts:
+        raise ValueError("Ninguna imagen de la versión tiene clase")
+    present = {(split, folder) for split, folder, _ in parts}
+    splits, folders = sorted({split for split, _ in present}), sorted({folder for _, folder in present})
+    return {f"{split}/{folder}/": "" for split in splits for folder in folders if (split, folder) not in present}
+
+
+def archive_paths(export_format: str, project: Project, entries: list[ImageEntry], data_by_task: dict[str, dict]) -> list[str | None]:
+    """Ruta de cada imagen o video dentro de la descarga; `None` si no se incluye."""
+    if export_format == "folder":
+        return folder_paths(project, entries, data_by_task)
+    return [split_path(entry) if export_format == "coco" else entry["file_name"] for entry in entries]
+
+
 EXPORTERS: dict[str, Callable[[Project, list[ImageEntry], dict[str, dict]], ExportFiles]] = {
     "coco": coco_files,
     "raw": raw_files,
     "yolo": yolo_files,
     "masks": mask_files,
+    "folder": folder_files,
 }
 YOLO_PROJECT_TYPES = (ProjectType.BOUNDING_BOXES, ProjectType.KEYPOINTS, ProjectType.INSTANCE_SEGMENTATION)
 
@@ -313,6 +367,8 @@ def available_formats(project_type: int) -> list[str]:
         formats.append("yolo")
     if project_type == ProjectType.SEMANTIC_SEGMENTATION:
         formats.append("masks")
+    if project_type == ProjectType.CLASSIFICATION:
+        formats.append("folder")
     return formats
 
 
@@ -389,12 +445,16 @@ def encode_jpeg(image: Image.Image) -> bytes:
     return output.getvalue()
 
 
+def shape_rings(annotation: dict) -> list[list[dict]]:
+    return [annotation["points"]] if annotation["type"] == "polygon" else annotation["rings"]
+
+
 def augment_image(
     image: Image.Image, annotations: dict, steps: list[dict], seed: int | None = None, flips: dict[int, list[int]] | None = None
 ) -> tuple[bytes, dict, int, int]:
     """`flips` indica, por clase, el orden de los keypoints cuando la imagen queda reflejada (ver `flip_indexes`)."""
     width, height = image.size
-    # Albumentations sitúa los puntos en centros de píxel; las cajas, máscaras y keypoints van por sus bordes: medio píxel de diferencia.
+    # Albumentations sitúa los puntos en centros de píxel; las anotaciones van por sus bordes: medio píxel de diferencia.
     boxes, annotation_ids, points = [], [], []
     for index, annotation in enumerate(annotations.get("annotations", [])):
         shape_type = annotation.get("type", "box")
@@ -409,10 +469,8 @@ def augment_image(
             )
             annotation_ids.append(index)
             points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for point in annotation.get("keypoints", []))
-        elif shape_type == "polygon":
-            points.extend((point["x"] * width, point["y"] * height) for point in annotation["points"])
-        elif shape_type == "mask":
-            points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in annotation["rings"] for point in ring)
+        elif shape_type in ("polygon", "mask"):
+            points.extend((point["x"] * width - 0.5, point["y"] * height - 0.5) for ring in shape_rings(annotation) for point in ring)
     # Tres puntos de referencia al final: su orientación indica si la imagen quedó reflejada (dos flips se compensan).
     points.extend([(0, 0), (width, 0), (0, height)])
     transformed = augmentation_pipeline(steps, width, height, seed)(
@@ -446,26 +504,15 @@ def augment_image(
                     transformed_points = [transformed_points[position] for position in flips[annotation["class_id"]]]
                 item["keypoints"] = [{"x": min(max(x, 0.0), 1.0), "y": min(max(y, 0.0), 1.0)} for x, y in transformed_points]
             output_annotations.append(item)
-        elif shape_type == "polygon":
-            transformed_points = transformed["keypoints"][point_offset : point_offset + len(annotation["points"])]
-            point_offset += len(annotation["points"])
-            normalized = []
-            for x, y in transformed_points:
-                point = {"x": min(max(x / width, 0), 1), "y": min(max(y / height, 0), 1)}
-                if not normalized or point != normalized[-1]:
-                    normalized.append(point)
-            if len(normalized) >= 3:
-                output_annotations.append({**annotation, "points": normalized})
-        elif shape_type == "mask":
-            rings = []
-            for ring in annotation["rings"]:
-                transformed_points = transformed["keypoints"][point_offset : point_offset + len(ring)]
+        elif shape_type in ("polygon", "mask"):
+            moved = []
+            for ring in shape_rings(annotation):
+                moved.append(
+                    [((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed["keypoints"][point_offset : point_offset + len(ring)]]
+                )
                 point_offset += len(ring)
-                clipped = clip_ring([((float(x) + 0.5) / width, (float(y) + 0.5) / height) for x, y in transformed_points])
-                if len(clipped) >= 3:
-                    rings.append([{"x": x, "y": y} for x, y in clipped])
-            if rings:
-                output_annotations.append({**annotation, "rings": rings})
+            if rings := clip_rings(moved):
+                output_annotations.append({**annotation, **({"points": rings[0]} if shape_type == "polygon" else {"rings": rings})})
         else:
             output_annotations.append(dict(annotation))
     augmented = {key: value for key, value in annotations.items() if key != "annotations"}
@@ -688,11 +735,13 @@ def export_chunks(key: str, export_format: str, compression: str, on_progress: C
             files = raw_files(project, entries, data_by_task, document.get("augmentations"), document.get("preprocessing"))
         else:
             files = EXPORTERS[export_format](project, entries, data_by_task)
+        paths = archive_paths(export_format, project, entries, data_by_task)
+        included = [(entry["file_name"], path) for entry, path in zip(entries, paths, strict=True) if path]
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("La versión raw no contiene los metadatos necesarios para exportarla") from error
     prefix = key.rsplit("/", 1)[0] + "/"
     # Las máscaras se dibujan al escribirlas y tardan como una imagen; los demás archivos son texto ya generado.
-    total = len(entries) + sum(callable(content) for content in files.values())
+    total = len(included) + sum(callable(content) for content in files.values())
     processed = 0
     writer = ChunkWriter()
 
@@ -700,11 +749,11 @@ def export_chunks(key: str, export_format: str, compression: str, on_progress: C
         on_progress(processed, total)
         return writer.drain()
 
-    with closing(read_files([prefix + entry["file_name"] for entry in entries])) as contents:
+    with closing(read_files([prefix + source for source, _ in included])) as contents:
         if compression == "zip":
             with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
-                for entry, (size, chunks) in zip(entries, contents, strict=True):
-                    info = zipfile.ZipInfo(entry["file_name"])
+                for (_, path), (size, chunks) in zip(included, contents, strict=True):
+                    info = zipfile.ZipInfo(path)
                     info.file_size = size  # para que use ZIP64 si el archivo lo necesita
                     with archive.open(info, "w") as output:
                         for chunk in chunks:
@@ -713,13 +762,16 @@ def export_chunks(key: str, export_format: str, compression: str, on_progress: C
                     processed += 1
                 for name, content in files.items():
                     # Sin fecha: dos generaciones de la misma versión son idénticas y una descarga a medias se puede reanudar.
-                    archive.writestr(zipfile.ZipInfo(name), content() if callable(content) else content.encode())
+                    info = zipfile.ZipInfo(name)
+                    if info.is_dir():
+                        info.external_attr = 0o40755 << 16 | 0x10
+                    archive.writestr(info, content() if callable(content) else content.encode())
                     processed += callable(content)
                     yield written()
         else:
             with tarfile.open(fileobj=writer, mode="w|gz") as archive:
-                for entry, (size, chunks) in zip(entries, contents, strict=True):
-                    info = tarfile.TarInfo(entry["file_name"])
+                for (_, path), (size, chunks) in zip(included, contents, strict=True):
+                    info = tarfile.TarInfo(path)
                     info.size = size
                     # Como `addfile`, pero por partes: un video entero no debe acumularse en memoria.
                     archive.fileobj.write(info.tobuf(archive.format, archive.encoding, archive.errors))
@@ -734,6 +786,8 @@ def export_chunks(key: str, export_format: str, compression: str, on_progress: C
                     content_bytes = content() if callable(content) else content.encode()
                     info = tarfile.TarInfo(name)
                     info.size = len(content_bytes)
+                    if name.endswith("/"):
+                        info.type, info.mode = tarfile.DIRTYPE, 0o755
                     archive.addfile(info, io.BytesIO(content_bytes))
                     processed += callable(content)
                     yield written()

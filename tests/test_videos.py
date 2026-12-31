@@ -61,6 +61,6 @@ class VideoExportTest(unittest.TestCase):
     def test_coco_separates_videos_from_images(self):
         project = Project(name="p", project_type=int(ProjectType.IMAGE_CAPTIONING), project_metadata={"classes": []})
         entries = [{"task_id": name, "file_name": f"{name}/train/a", "width": 4, "height": 3} for name in ("images", "videos")]
-        document = json.loads(coco_files(project, entries, {"images": {"caption": "a"}, "videos": {"caption": "b"}})["annotations.json"])
+        document = json.loads(coco_files(project, entries, {"images": {"caption": "a"}, "videos": {"caption": "b"}})["train/_annotations.coco.json"])
         self.assertEqual([[item["id"] for item in document[key]] for key in ("images", "videos")], [[1], [2]])
         self.assertEqual([item.get("video_id") for item in document["annotations"]], [None, 2])

@@ -44,7 +44,7 @@ class MultiLabelTest(unittest.TestCase):
 
     def test_coco_has_one_annotation_per_class(self):
         entry = {"task_id": "t", "file_name": "images/train/a.jpg", "width": 10, "height": 10}
-        self.assertEqual(coco_files(self.target, [entry], {"t": self.save(label(0), label(1))})["annotations.json"].count('"category_id"'), 2)
+        self.assertEqual(coco_files(self.target, [entry], {"t": self.save(label(0), label(1))})["train/_annotations.coco.json"].count('"category_id"'), 2)
 
 
 class VisualQaTest(unittest.TestCase):

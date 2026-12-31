@@ -7,6 +7,7 @@ par-impar: un contorno dentro de otro es un hueco, y puede haber varias partes s
 import numpy as np
 
 Rings = list[list[dict]]
+FULL_AREA = 1 - 1e-9
 
 
 def ring_arrays(rings: Rings, width: float = 1, height: float = 1) -> list[np.ndarray]:
@@ -125,3 +126,20 @@ def clip_ring(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
                 output.append(current)
         ring = output
     return [(min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)) for x, y in ring]
+
+
+def clip_rings(rings: list[list[tuple[float, float]]]) -> Rings:
+    """Recorta los contornos de una forma a la imagen y descarta los que quedan fuera o sin área."""
+    output, covering = [], []
+    for ring in rings:
+        points = clip_ring(ring)
+        clipped = [{"x": x, "y": y} for index, (x, y) in enumerate(points) if (x, y) != points[index - 1]]
+        if len(clipped) < 3:
+            continue
+        area = abs(signed_area(ring_arrays([clipped])[0]))
+        if area >= FULL_AREA:
+            covering.append(clipped)
+        elif area > 1e-12:
+            output.append(clipped)
+    # Relleno par-impar: dos contornos que cubren toda la imagen (parte y hueco) se anulan.
+    return output + covering[: len(covering) % 2]
