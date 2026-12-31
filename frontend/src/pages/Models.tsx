@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Bot, Cpu, FileBox, FileUp, Pencil, Plus, RefreshCw, Sparkles, Tags, Trash2, Webhook, X } from "lucide-react";
+import { Bot, Cpu, Crosshair, FileBox, FileUp, Pencil, Plus, RefreshCw, Sparkles, Tags, Trash2, Webhook, X } from "lucide-react";
 import { api } from "../api";
 import { isLocalUrl, LOCAL_URL_MESSAGE } from "../modelUrl";
 import type { LlmEffort, LlmPresetId, ModelMethod, ModelOptions, Organization, PredictionModel, PredictionRequest, PredictionRequestStatus, ProjectDetail } from "../types";
@@ -8,6 +8,7 @@ import { ProjectLayout, ProjectTabs } from "../components/Layout";
 import { ApiTimingNote } from "../components/PrelabelModels";
 import ConfirmModal from "../components/ConfirmModal";
 import FileDropzone from "../components/FileDropzone";
+import KeypointCalibrationModal from "../components/KeypointCalibrationModal";
 import ModelClassesModal from "../components/ModelClassesModal";
 
 interface Props { projectId: number; navigate: (path: string) => void; onLogout: () => void }
@@ -83,6 +84,7 @@ export default function Models({ projectId, navigate }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleting, setDeleting] = useState<PredictionModel>();
   const [choosing, setChoosing] = useState<PredictionModel>();
+  const [calibrating, setCalibrating] = useState<PredictionModel>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -107,6 +109,7 @@ export default function Models({ projectId, navigate }: Props) {
   }, [working, projectId]);
 
   const classes = project?.classes || [];
+  const isKeypoints = project?.project_type_id === 3;
   const supports = (method: ModelMethod) => Boolean(project && options?.project_types[method]?.includes(project.project_type_id));
   const preset = (id: LlmPresetId) => options?.llm_presets.find((item) => item.id === id);
 
@@ -189,7 +192,8 @@ export default function Models({ projectId, navigate }: Props) {
         const data = new FormData();
         data.append("file", draft.weights_file);
         const uploaded = await api<PredictionModel>(`/api/models/${saved.id}/weights`, { method: "PUT", body: data });
-        if (uploaded.config.class_names?.length) setChoosing(uploaded);
+        if (isKeypoints) setCalibrating(uploaded);
+        else if (uploaded.config.class_names?.length) setChoosing(uploaded);
         else setNotice("Los pesos se guardaron, pero no se pudieron leer sus clases. Agrégalas desde la pestaña Clases o usa el mapeo del modelo.");
       }
       setDraft(undefined);
@@ -214,7 +218,11 @@ export default function Models({ projectId, navigate }: Props) {
 
   const describe = (model: PredictionModel) => {
     if (model.method === "llm") return `${preset(model.config.preset || "claude")?.label || model.config.preset} · ${model.config.model}`;
-    if (model.method === "yolo") return model.config.has_weights ? `${model.config.weights_name} · confianza ${model.config.confidence}` : "Sin pesos cargados";
+    if (model.method === "yolo") {
+      if (!model.config.has_weights) return "Sin pesos cargados";
+      const calibrated = Object.keys(model.config.keypoint_maps || {}).length > 0;
+      return `${model.config.weights_name} · confianza ${model.config.confidence}${isKeypoints ? calibrated ? " · calibrado" : " · sin calibrar" : ""}`;
+    }
     return model.url;
   };
   const meta = (model: PredictionModel) => {
@@ -241,7 +249,8 @@ export default function Models({ projectId, navigate }: Props) {
             <span className="split-badge">{model.method}</span>
             <small className="model-meta">{meta(model)}</small>
             {isAdmin && <>
-              {!!model.config.class_names?.length && <button className="icon-button" aria-label={`Clases de ${model.name}`} title="Agregar clases del modelo al proyecto" onClick={() => setChoosing(model)}><Tags size={15} /></button>}
+              {isKeypoints && model.config.has_weights && options?.methods.includes("yolo") && <button className="icon-button" aria-label={`Calibrar ${model.name}`} title="Indicar qué es cada punto del modelo" onClick={() => setCalibrating(model)}><Crosshair size={15} /></button>}
+              {!isKeypoints && !!model.config.class_names?.length && <button className="icon-button" aria-label={`Clases de ${model.name}`} title="Agregar clases del modelo al proyecto" onClick={() => setChoosing(model)}><Tags size={15} /></button>}
               <button className="icon-button" aria-label={`Editar ${model.name}`} title="Editar" onClick={() => editDraft(model)}><Pencil size={15} /></button>
               <button className="icon-button" aria-label={`Eliminar ${model.name}`} title="Eliminar" onClick={() => setDeleting(model)}><Trash2 size={15} /></button>
             </>}
@@ -309,7 +318,7 @@ export default function Models({ projectId, navigate }: Props) {
           <div className="distribution-note">Para controlar de forma personalizada el etiquetado (umbrales por clase, postprocesado, ensambles o modelos propios) es preferible exponer el modelo con el método <strong>API externa</strong>.</div>
           <div className="model-weights">
             <span className="field-label">Pesos .pt</span>
-            <FileDropzone icon={FileUp} title={draft.weights_name ? "Arrastra unos pesos .pt para reemplazar los actuales" : "Arrastra y suelta los pesos .pt"} hint={`Modelo de Ultralytics de detección, segmentación o clasificación, hasta ${options.max_weights_mb} MB. Al guardar podrás elegir qué clases agregar al proyecto`} accept=".pt" disabled={Boolean(busy)} buttonLabel="Seleccionar archivo" onFiles={([file]) => {
+            <FileDropzone icon={FileUp} title={draft.weights_name ? "Arrastra unos pesos .pt para reemplazar los actuales" : "Arrastra y suelta los pesos .pt"} hint={isKeypoints ? `Modelo pose de Ultralytics (-pose), hasta ${options.max_weights_mb} MB. Al guardar indicarás sobre una imagen qué es cada punto` : `Modelo de Ultralytics de detección, segmentación o clasificación, hasta ${options.max_weights_mb} MB. Al guardar podrás elegir qué clases agregar al proyecto`} accept=".pt" disabled={Boolean(busy)} buttonLabel="Seleccionar archivo" onFiles={([file]) => {
               if (!file.name.toLowerCase().endsWith(".pt")) { setFormError("Selecciona un archivo de pesos .pt"); return; }
               if (file.size > options.max_weights_mb * 1024 * 1024) { setFormError(`Los pesos superan ${options.max_weights_mb} MB`); return; }
               setFormError("");
@@ -323,7 +332,7 @@ export default function Models({ projectId, navigate }: Props) {
             <small>Solo modelos estándar de Ultralytics: los que incluyen código o capas propias se rechazan. Usa pesos de confianza.</small>
           </div>
           <label>Confianza mínima<input type="number" min={0.01} max={1} step={0.01} value={draft.confidence} required onChange={(event) => setDraft({ ...draft, confidence: Number(event.target.value) })} /></label>
-          <label>Mapeo de clases (opcional)<textarea className="code-input" rows={3} value={draft.class_map} spellCheck={false} placeholder={"car = Vehículo\nperson = Persona"} onChange={(event) => setDraft({ ...draft, class_map: event.target.value })} /><small>Una línea por clase: nombre en YOLO = clase del proyecto. Sin mapeo se emparejan por nombre igual y se descartan las clases sin pareja.</small></label>
+          {!isKeypoints && <label>Mapeo de clases (opcional)<textarea className="code-input" rows={3} value={draft.class_map} spellCheck={false} placeholder={"car = Vehículo\nperson = Persona"} onChange={(event) => setDraft({ ...draft, class_map: event.target.value })} /><small>Una línea por clase: nombre en YOLO = clase del proyecto. Sin mapeo se emparejan por nombre igual y se descartan las clases sin pareja.</small></label>}
         </>}
 
         {formError && <div className="error-message">{formError}</div>}
@@ -331,6 +340,7 @@ export default function Models({ projectId, navigate }: Props) {
       </form>
     </div>}
     {choosing && <ModelClassesModal model={choosing} classes={classes} onClose={() => setChoosing(undefined)} onAdded={() => { setChoosing(undefined); void loadProject(); }} />}
+    {calibrating && <KeypointCalibrationModal model={calibrating} projectId={projectId} classes={classes} onClose={() => setCalibrating(undefined)} onSaved={() => { setCalibrating(undefined); setNotice("Calibración guardada. El modelo ya puede preetiquetar los jobs del proyecto."); void loadProject(); void loadModels(); }} />}
     {deleting && <ConfirmModal title={`Eliminar ${deleting.name}`} message="Se eliminarán el modelo, sus pesos, sus solicitudes (los tokens pendientes dejan de funcionar) y las predicciones guardadas. Las anotaciones ya aplicadas a las imágenes se conservan." busy={Boolean(busy)} onConfirm={() => void remove()} onClose={() => setDeleting(undefined)} />}
   </ProjectLayout>;
 }

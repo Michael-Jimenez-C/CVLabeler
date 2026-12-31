@@ -356,6 +356,8 @@ export interface ModelConfig {
   weights_name?: string;
   has_weights?: boolean;
   class_names?: string[];
+  /** Por clase del modelo: clase del proyecto y, para cada keypoint de su plantilla, el índice del punto del modelo. */
+  keypoint_maps?: Record<string, { class_id: number; points: number[] }>;
 }
 
 export interface PredictionModel {
@@ -419,6 +421,21 @@ export interface TaskData {
 export interface TaskPrelabel extends PredictionRequest {
   summary?: PrelabelSummary | null;
   prediction: TaskData | null;
+}
+
+export interface CalibrationDetection {
+  model_class: string;
+  confidence: number;
+  box: number[]; // x1, y1, x2, y2 normalizados
+  points: ({ x: number; y: number } | null)[]; // null: el modelo no lo ubicó
+  point_names: string[] | null;
+}
+
+export interface CalibrationSample {
+  id: string;
+  status: PredictionRequestStatus;
+  error: string | null;
+  detections: CalibrationDetection[] | null;
 }
 
 export interface RoboflowConnection {

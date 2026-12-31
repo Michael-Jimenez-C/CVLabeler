@@ -575,6 +575,20 @@ class ModelClassesInput(BaseModel):
     names: list[str] = Field(min_length=1)
 
 
+class CalibrationSampleInput(BaseModel):
+    task_id: UuidStr
+
+
+class KeypointCalibrationInput(BaseModel):
+    request_id: UuidStr
+    model_class: str = Field(min_length=1, max_length=255)
+    # Sin `class_id` se crea una clase nueva con `class_name`.
+    class_id: int | None = Field(default=None, ge=0)
+    class_name: StorableText | None = Field(default=None, max_length=50)
+    # Por cada punto del modelo, el keypoint de la clase que le corresponde; vacío o `null` lo descarta.
+    points: list[StorableText | None] = Field(min_length=1, max_length=1000)
+
+
 class PrelabelInput(BaseModel):
     model_id: int = Field(ge=1)
 

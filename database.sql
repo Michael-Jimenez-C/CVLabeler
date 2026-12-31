@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS prediction_requests (
     status VARCHAR(20) NOT NULL,
     error TEXT,
     heartbeat_at TIMESTAMPTZ,
+    calibration BOOLEAN NOT NULL DEFAULT false,
     created_by UUID NOT NULL REFERENCES users(id),
     created_at TIMESTAMPTZ NOT NULL
 );
@@ -267,11 +268,12 @@ COMMENT ON COLUMN version_items.task_id IS 'Referencia a la task origen; SET NUL
 COMMENT ON COLUMN version_items.thumb IS 'Clave S3 de la miniatura propia de la versión (JPEG 256px); null si no se pudo generar.';
 COMMENT ON COLUMN version_items.augmented_thumb IS 'Clave S3 de la miniatura de su primera copia aumentada; null si no tiene copias o miniatura.';
 COMMENT ON TABLE models IS 'Modelos de preetiquetado de un proyecto. method: api, llm o yolo (valores en cvlabeler.domain.MODEL_METHODS); url es el endpoint (api) o la URL base del proveedor (llm).';
-COMMENT ON COLUMN models.config IS 'Configuración del método: body (api), preset claude|gemini|openai/model/effort/instructions (llm) o confidence/class_map/weights_key/weights_name/class_names (yolo).';
+COMMENT ON COLUMN models.config IS 'Configuración del método: body (api), preset claude|gemini|openai/model/effort/instructions (llm) o confidence/class_map/weights_key/weights_name/class_names/keypoint_maps (yolo).';
 COMMENT ON COLUMN models.api_key IS 'Secreto enviado al modelo (api, opcional) o token del proveedor LLM (obligatorio), cifrado con AES-256-GCM (formato enc:v1:...) con ENCRIPTION_SECRET_KEY; nunca se devuelve por la API (solo has_api_key).';
 COMMENT ON COLUMN models.token_ttl_minutes IS 'Vigencia (5-1440 min) del token temporal que se entrega al modelo en cada solicitud.';
 COMMENT ON TABLE prediction_requests IS 'Solicitud de preetiquetado de un job: tareas enviadas, hash SHA-256 del token temporal y estado pending/received (api), queued/running (worker), completed o failed.';
 COMMENT ON COLUMN prediction_requests.heartbeat_at IS 'Último latido del worker que la procesa; una solicitud running sin latido en 30 min se vuelve a reclamar.';
+COMMENT ON COLUMN prediction_requests.calibration IS 'true en la muestra de una imagen para calibrar los puntos de un modelo pose; su resultado no se aplica a la task.';
 COMMENT ON COLUMN prediction_requests.labeling_job_id IS 'Job origen sin FK: la solicitud se conserva como historial si el job se elimina.';
 COMMENT ON TABLE predictions IS 'Resultado validado de un modelo por task y solicitud; se copia a tasks.data solo si la task no estaba terminada ni tenía anotaciones.';
 COMMENT ON TABLE integration_credentials IS 'API keys de otras apps conectadas a un workspace (provider roboflow). En Roboflow cada key pertenece a un único workspace suyo (external_workspace); una fila por workspace externo.';

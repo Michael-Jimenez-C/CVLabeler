@@ -838,6 +838,11 @@ def merge_projects(db: Session, target: Project, sources: list[Project], on_prog
             if "class_map" in config:
                 config["class_map"] = {name: mapping[class_id] for name, class_id in config["class_map"].items() if class_id in mapping}
                 model.config = config
+            if "keypoint_maps" in config:
+                config["keypoint_maps"] = {
+                    name: {**item, "class_id": mapping[item["class_id"]]} for name, item in config["keypoint_maps"].items() if item["class_id"] in mapping
+                }
+                model.config = config
         db.execute(update(PredictionRequest).where(PredictionRequest.project_id == source.id).values(project_id=target.id))
     target.project_metadata = {**target.project_metadata, "classes": classes}
     if project_type == ProjectType.VISUAL_QA:

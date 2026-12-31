@@ -90,11 +90,13 @@ from cvlabeler.presentation.schemas import (
     ApiKeyInput,
     AssignmentInput,
     AugmentationPreviewInput,
+    CalibrationSampleInput,
     ClassesUpdateInput,
     ImportInput,
     JobInput,
     JobMergeInput,
     JobStatusInput,
+    KeypointCalibrationInput,
     LabelCopyInput,
     LabelsInput,
     LoginInput,
@@ -1868,6 +1870,7 @@ async def upload_model_weights(
             raise HTTPException(status_code=503, detail="Almacenamiento S3 no disponible") from error
         previous = (model.config or {}).get("weights_key")
         model.config = {**(model.config or {}), "weights_key": key, "weights_name": filename[:255], "class_names": class_names}
+        model.config.pop("keypoint_maps", None)  # otros pesos pueden ordenar los puntos de otra forma
         cleanup.commit_and_delete(db, [previous] if previous else [])
         return prelabeling.model_dict(model)
 
@@ -1893,6 +1896,64 @@ async def add_classes_from_model(
     return await to_thread(work)
 
 
+@router.post("/models/{model_id}/calibration-samples", status_code=201)
+async def add_calibration_sample(
+    model_id: int,
+    data: CalibrationSampleInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        task = user_task(db, user, data.task_id, workspace_id)
+        try:
+            return prelabeling.calibration_dict(db, prelabeling.create_calibration(db, model, task, user))
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    return await to_thread(work)
+
+
+@router.get("/models/{model_id}/calibration-samples/{request_id}")
+async def get_calibration_sample(
+    model_id: int, request_id: UuidStr, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)
+):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        sample = db.get(PredictionRequest, request_id)
+        if sample is None or not sample.calibration or sample.model_id != model.id:
+            raise HTTPException(status_code=404, detail="Muestra no encontrada")
+        return prelabeling.calibration_dict(db, sample)
+
+    return await to_thread(work)
+
+
+@router.put("/models/{model_id}/calibration")
+async def calibrate_model(
+    model_id: int,
+    data: KeypointCalibrationInput,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    workspace_id: str = Depends(current_workspace_id),
+):
+    def work():
+        model = user_model(db, user, model_id, workspace_id)
+        require_admin(db, user, workspace_id)
+        check_no_operations(db, model.project_id)
+        try:
+            prelabeling.save_calibration(db, model, data)
+        except ValueError as error:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        db.commit()
+        return prelabeling.model_dict(model)
+
+    return await to_thread(work)
+
+
 @router.delete("/models/{model_id}", status_code=204)
 async def remove_model(model_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), workspace_id: str = Depends(current_workspace_id)):
     def work():
@@ -1912,7 +1973,7 @@ async def list_prediction_requests(
         project = user_project(db, user, project_id, workspace_id)
         requests = db.scalars(
             select(PredictionRequest)
-            .where(PredictionRequest.project_id == project.id)
+            .where(PredictionRequest.project_id == project.id, PredictionRequest.calibration.is_(False))
             .options(joinedload(PredictionRequest.model))
             .order_by(PredictionRequest.created_at.desc())
             .limit(20)
@@ -1983,7 +2044,12 @@ async def get_task_prelabel(
     def work():
         task = user_task(db, user, task_id, workspace_id)
         prediction_request = db.get(PredictionRequest, request_id)
-        if prediction_request is None or prediction_request.project_id != task.project_id or task.id not in prediction_request.task_ids:
+        if (
+            prediction_request is None
+            or prediction_request.calibration
+            or prediction_request.project_id != task.project_id
+            or task.id not in prediction_request.task_ids
+        ):
             raise HTTPException(status_code=404, detail="Solicitud no encontrada")
         return prelabeling.task_request_dict(db, prediction_request, task)
 

@@ -210,3 +210,9 @@ COCO no define clasificación, por lo que las herramientas esperan `{split}/{cla
 Las cajas giradas no son un tipo de anotación nuevo: se etiqueta con polígono o pincel y la descarga `yolo-obb` calcula el rectángulo de menor área que contiene cada forma (`cv2.minAreaRect`, de OpenCV, que ya instala albumentations). Es el mismo ajuste que hace Ultralytics al leer las etiquetas, funciona con las versiones ya creadas y no cambia el esquema ni el editor.
 
 A cambio, un trazo suelto del pincel agranda la caja, y el ángulo no distingue el frente del objeto de su parte trasera. Cuándo revisarla: si hace falta corregir el ángulo a mano o ver la caja mientras se etiqueta, añadir la caja girada al editor.
+
+## 2026-12-30 — Calibrar los puntos de los modelos pose sobre una muestra
+
+Un `.pt` pose devuelve los puntos en el orden de su entrenamiento, y sus nombres faltan a menudo. Suponer que coinciden con la plantilla daría anotaciones con los nombres cambiados sin ningún error visible, así que preetiquetar exige que un admin indique antes, sobre una imagen real, qué es cada punto. También permite usar solo parte de los puntos y crear la clase con sus nombres. La inferencia va por el worker, el único que tiene PyTorch en Compose, y reutiliza `prediction_requests` con una marca en lugar de otra cola.
+
+A cambio, hay que calibrar cada clase del modelo por separado y repetirlo al cambiar los pesos, aunque conserven el orden. Un keypoint sin equivalente en el modelo impide usarlo con esa clase. Cuándo revisarla: si se reentrenan modelos a menudo, conservar la calibración cuando coincidan el número y los nombres de los puntos.

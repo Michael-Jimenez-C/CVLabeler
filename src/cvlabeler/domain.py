@@ -66,7 +66,7 @@ MODEL_METHODS = ("api", "llm", "yolo")
 MODEL_METHOD_PROJECT_TYPES = {
     "api": frozenset(ProjectType),
     "llm": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.IMAGE_CAPTIONING}),
-    "yolo": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION}) | SEGMENTATION_PROJECT_TYPES,
+    "yolo": frozenset({ProjectType.BOUNDING_BOXES, ProjectType.CLASSIFICATION, ProjectType.KEYPOINTS}) | SEGMENTATION_PROJECT_TYPES,
 }
 
 # pending/received: flujo API con token. queued/running: cola del worker (LLM y YOLO).

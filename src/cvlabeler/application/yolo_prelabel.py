@@ -2,7 +2,8 @@
 
 Bounding boxes: detección (cajas) o segmentación (polígonos). Segmentación de instancias y
 semántica: solo pesos de segmentación. Clasificación: clase top-1.
-Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o por nombre igual.
+Las clases del modelo se asignan por `class_map` (nombre YOLO -> id de clase) o por nombre igual; en
+keypoints, por `keypoint_maps`, que guarda la clase y el punto del modelo de cada keypoint (calibración).
 """
 
 import hashlib
@@ -23,6 +24,7 @@ from cvlabeler.infrastructure import storage
 from cvlabeler.infrastructure.database import ModelRecord, Project
 
 MAX_POLYGON_POINTS = 1000
+MAX_CALIBRATION_DETECTIONS = 20
 MAX_PICKLE_BYTES = 50 * 1024 * 1024
 
 
@@ -137,6 +139,10 @@ def clamp(value: float) -> float:
     return min(max(float(value), 0.0), 1.0)
 
 
+def model_class_name(name) -> str:
+    return str(name).replace("\x00", "").strip()
+
+
 def limit_cpu_threads() -> None:
     """Reparte los núcleos entre los slots que pueden preetiquetar a la vez; Ultralytics usaría casi todos en cada uno."""
     import torch
@@ -166,13 +172,38 @@ def load_yolo(path: str):
         raise FatalPredictionError("No se pudieron cargar los pesos: no son un modelo YOLO estándar de Ultralytics o contienen código no permitido") from error
 
 
+def model_points(detection) -> list[tuple[float, float] | None]:
+    """Puntos normalizados de un objeto; `None` si el modelo no lo ubica (algunas versiones de Ultralytics lo ponen en 0,0)."""
+    return [(clamp(x), clamp(y)) if x > 0 or y > 0 else None for x, y in detection]
+
+
+def keypoints_shape(box: list[float], points: list[tuple[float, float] | None]) -> dict | None:
+    """Caja y keypoints de una anotación. La caja crece hasta contener los puntos; los no ubicados van a su centro."""
+    x1, y1, x2, y2 = (clamp(value) for value in box)
+    center = ((x1 + x2) / 2, (y1 + y2) / 2)
+    points = [point or center for point in points]
+    left, top = min([x1, *(x for x, _ in points)]), min([y1, *(y for _, y in points)])
+    width, height = max([x2, *(x for x, _ in points)]) - left, max([y2, *(y for _, y in points)]) - top
+    if width <= 0 or height <= 0:
+        return None
+    width, height = min(width, 1 - left), min(height, 1 - top)
+    # El redondeo de la suma puede dejar fuera un punto situado justo en el borde.
+    return {
+        "x": left,
+        "y": top,
+        "width": width,
+        "height": height,
+        "keypoints": [{"x": min(x, left + width), "y": min(y, top + height)} for x, y in points],
+    }
+
+
 class YoloPredictor:
-    def __init__(self, model: ModelRecord, project: Project):
+    def __init__(self, model: ModelRecord, project: Project, *, calibrating: bool = False):
         if YOLO_DEVICE == "none":
             raise FatalPredictionError("YOLO está deshabilitado en este servidor (YOLO_DEVICE=none)")
         project_type = ProjectType(project.project_type)
         if project_type not in MODEL_METHOD_PROJECT_TYPES["yolo"]:
-            raise FatalPredictionError("El método YOLO solo admite proyectos de bounding boxes, segmentación o clasificación")
+            raise FatalPredictionError("El método YOLO solo admite proyectos de bounding boxes, segmentación, keypoints o clasificación")
         config = model.config or {}
         if not config.get("weights_key"):
             raise FatalPredictionError("El modelo no tiene pesos .pt cargados")
@@ -182,13 +213,22 @@ class YoloPredictor:
         self.project_type = project_type
         self.confidence = float(config.get("confidence", 0.25))
         self.device = "0" if YOLO_DEVICE == "cuda" else "cpu"
+        if project_type == ProjectType.KEYPOINTS:
+            if self.yolo.task != "pose":
+                raise FatalPredictionError("Un proyecto de keypoints necesita un modelo YOLO de pose (-pose)")
+            templates = {item["id"]: len(item.get("keypoints", [])) for item in project.project_metadata.get("classes", [])}
+            maps = {name: item for name, item in config.get("keypoint_maps", {}).items() if templates.get(item["class_id"]) == len(item["points"])}
+            self.keypoint_maps = {index: maps[model_class_name(name)] for index, name in self.yolo.names.items() if model_class_name(name) in maps}
+            if not calibrating and not self.keypoint_maps:
+                raise FatalPredictionError("Los puntos del modelo no están calibrados o la plantilla de la clase cambió; calíbralo en la pestaña Modelos")
+            return
         by_name = {item["name"].strip().lower(): item["id"] for item in project.project_metadata.get("classes", [])}
         class_map = config.get("class_map", {})
         self.classes = {index: class_map.get(name, by_name.get(str(name).strip().lower())) for index, name in self.yolo.names.items()}
         if not any(class_id is not None for class_id in self.classes.values()):
             raise FatalPredictionError("Ninguna clase del modelo coincide con las del proyecto; configura el mapeo de clases")
 
-    def predict(self, image: bytes) -> dict:
+    def infer(self, image: bytes):
         try:
             with Image.open(BytesIO(image)) as source:
                 picture = source.convert("RGB")
@@ -200,9 +240,50 @@ class YoloPredictor:
                 limit_cpu_threads()  # tras predecir: Ultralytics fija sus hilos en la primera imagen
         except Exception as error:
             raise PredictionError("La inferencia YOLO falló para esta imagen") from error
+        return result
+
+    def predict(self, image: bytes) -> dict:
+        result = self.infer(image)
+        if self.project_type == ProjectType.KEYPOINTS:
+            return {"annotations": self.poses(result)}
         if self.project_type == ProjectType.CLASSIFICATION:
             return {"annotations": self.classification(result)}
         return {"annotations": self.detections(result)}
+
+    def calibration(self, image: bytes) -> list[dict]:
+        """Objetos de una muestra con todos los puntos del modelo, en su orden, para que una persona los identifique."""
+        result = self.infer(image)
+        names = getattr(getattr(self.yolo, "model", None), "kpt_names", None)
+        detections = []
+        for box, cls, conf, points in self.pose_objects(result)[:MAX_CALIBRATION_DETECTIONS]:
+            own = names.get(cls) if isinstance(names, dict) else None
+            # Sin nombres en el dataset de entrenamiento, Ultralytics guarda los índices: no aportan nada.
+            named = isinstance(own, (list, tuple)) and len(own) == len(points) and not all(str(name).isdigit() for name in own)
+            detections.append(
+                {
+                    "model_class": model_class_name(self.yolo.names[cls]),
+                    "confidence": clamp(conf),
+                    "box": [clamp(value) for value in box],
+                    "points": [point and {"x": point[0], "y": point[1]} for point in points],
+                    "point_names": [model_class_name(name) for name in own] if named else None,
+                }
+            )
+        return detections
+
+    def pose_objects(self, result) -> list[tuple]:
+        if result.boxes is None or result.keypoints is None:
+            return []
+        rows = zip(result.boxes.xyxyn.tolist(), result.boxes.cls.tolist(), result.boxes.conf.tolist(), result.keypoints.xyn.tolist())
+        return [(box, int(cls), conf, model_points(points)) for box, cls, conf, points in rows]
+
+    def poses(self, result) -> list[dict]:
+        annotations = []
+        for box, cls, conf, points in self.pose_objects(result):
+            target = self.keypoint_maps.get(cls)
+            shape = keypoints_shape(box, [points[index] for index in target["points"]]) if target else None
+            if shape:
+                annotations.append({"class_id": target["class_id"], "type": "keypoints", **shape, "confidence": clamp(conf)})
+        return annotations
 
     def classification(self, result) -> list[dict]:
         if result.probs is None:

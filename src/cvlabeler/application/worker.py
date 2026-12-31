@@ -28,7 +28,7 @@ from cvlabeler.application.llm_prelabel import FatalPredictionError, LlmPredicto
 from cvlabeler.application.prelabeling import apply_results
 from cvlabeler.domain import ResourceType
 from cvlabeler.infrastructure import storage
-from cvlabeler.infrastructure.database import PredictionRequest, Project, Resource, SessionLocal, Task
+from cvlabeler.infrastructure.database import Prediction, PredictionRequest, Project, Resource, SessionLocal, Task
 from cvlabeler.presentation.schemas import PredictionResultInput
 
 logger = logging.getLogger("cvlabeler.worker")
@@ -50,7 +50,14 @@ def claimable(now: datetime):
 
 def claim_next(db: Session) -> PredictionRequest | None:
     now = datetime.now(timezone.utc)
-    candidate = db.scalar(select(PredictionRequest.id).where(claimable(now)).order_by(PredictionRequest.created_at).limit(1).with_for_update(skip_locked=True))
+    # Primero las calibraciones: son de una sola imagen y alguien espera el resultado.
+    candidate = db.scalar(
+        select(PredictionRequest.id)
+        .where(claimable(now))
+        .order_by(PredictionRequest.calibration.desc(), PredictionRequest.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
     if candidate is None:
         db.rollback()
         return None
@@ -67,7 +74,7 @@ def build_predictor(request: PredictionRequest, project: Project):
     if request.model.method == "yolo":
         from cvlabeler.application.yolo_prelabel import YoloPredictor
 
-        return YoloPredictor(request.model, project)
+        return YoloPredictor(request.model, project, calibrating=request.calibration)
     raise FatalPredictionError("El método del modelo no se procesa en el worker")
 
 
@@ -78,6 +85,35 @@ def finish(db: Session, request_id: str, status: str, error: str | None) -> None
         request.error = error
         request.heartbeat_at = datetime.now(timezone.utc)
         db.commit()
+
+
+def process_calibration(db: Session, request: PredictionRequest) -> None:
+    """Guarda los puntos que da el modelo en la imagen de muestra, sin tocar sus anotaciones."""
+    request_id = request.id
+    # La que tenía al empezar: si entretanto se cambian los pesos, la muestra ya no sirve para calibrar.
+    weights_key = (request.model.config or {}).get("weights_key")
+    try:
+        predictor = build_predictor(request, db.get(Project, request.project_id))
+        task = db.get(Task, request.task_ids[0])
+        if task is None:
+            raise PredictionError("La imagen de muestra ya no existe")
+        image, _ = storage.download_image(task.resource.prefix)
+        detections = predictor.calibration(image)
+        db.expire_all()
+        if db.get(PredictionRequest, request_id) is None:
+            return
+        db.add(Prediction(task_id=task.id, request_id=request_id, data={"weights_key": weights_key, "detections": detections}))
+        finish(db, request_id, "completed", None)
+    except (PredictionError, FatalPredictionError) as error:
+        db.rollback()
+        finish(db, request_id, "failed", str(error))
+    except (ClientError, BotoCoreError):
+        db.rollback()
+        finish(db, request_id, "failed", "No se pudo descargar la imagen de muestra")
+    except Exception:
+        logger.exception("Error inesperado calibrando con la solicitud %s", request_id)
+        db.rollback()
+        finish(db, request_id, "failed", "Error inesperado del worker; revisa sus logs")
 
 
 def process(db: Session, request: PredictionRequest, stop: threading.Event) -> None:
@@ -137,7 +173,10 @@ def run_once(stop: threading.Event, *, prelabels: bool = True, imports: bool = T
         request = claim_next(db) if prelabels else None
         if request is not None:
             logger.info("Procesando solicitud de preetiquetado %s (%s imágenes)", request.id, len(request.task_ids))
-            process(db, request, stop)
+            if request.calibration:
+                process_calibration(db, request)
+            else:
+                process(db, request, stop)
             return True
         job = importers.claim_next_import(db) if imports else None
         if job is not None:

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 
+from cvlabeler.application.label_import import new_class
 from cvlabeler.application.service import CLASS_COLORS, has_labels, project_questions, transfer_class, validated_task_data
 from cvlabeler.config import MODEL_ALLOW_LOCAL_URLS, YOLO_DEVICE
 from cvlabeler.domain import MODEL_METHOD_PROJECT_TYPES, PROJECT_TYPE_NAMES, RESOURCE_TYPE_NAMES, JobStatus, ProjectType, ResourceType
@@ -19,6 +20,8 @@ from cvlabeler.infrastructure.secrets import SecretDecryptionError, decrypt_secr
 from cvlabeler.presentation.schemas import (
     AnnotationsInput,
     ApiModelConfig,
+    KeypointCalibrationInput,
+    LabelClassInput,
     LlmModelConfig,
     ModelInput,
     PredictionResultInput,
@@ -97,7 +100,7 @@ def apply_model_input(model: ModelRecord, data: ModelInput, project: Project) ->
             url = data.url or LLM_PRESETS[config["preset"]]["base_url"]
         else:
             config = YoloModelConfig.model_validate(data.config).model_dump()
-            config.update({key: current[key] for key in ("weights_key", "weights_name", "class_names") if key in current})
+            config.update({key: current[key] for key in ("weights_key", "weights_name", "class_names", "keypoint_maps") if key in current})
             url = ""
     except ValidationError as error:
         first = error.errors()[0]
@@ -136,6 +139,8 @@ def add_model_classes(db: Session, model: ModelRecord, names: list[str]) -> list
     project_type = ProjectType(project.project_type)
     if project_type not in MODEL_METHOD_PROJECT_TYPES["yolo"]:
         raise ValueError("Este método no admite el tipo de proyecto actual")
+    if project_type == ProjectType.KEYPOINTS:
+        raise ValueError("En proyectos de keypoints, las clases del modelo se crean al calibrar sus puntos")
     classes = [dict(item) for item in project.project_metadata.get("classes", [])]
     for name in names:
         next_id = max((item["id"] for item in classes), default=-1) + 1
@@ -220,6 +225,8 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
         raise ValueError("El método del modelo no admite este tipo de proyecto")
     if model.method == "yolo" and not (model.config or {}).get("weights_key"):
         raise ValueError("Sube los pesos .pt del modelo antes de preetiquetar")
+    if model.method == "yolo" and job.project.project_type == int(ProjectType.KEYPOINTS) and not model.config.get("keypoint_maps"):
+        raise ValueError("Calibra los puntos del modelo en la pestaña Modelos antes de preetiquetar")
     tasks = (
         [task]
         if task
@@ -246,6 +253,91 @@ def create_request(db: Session, model: ModelRecord, job: LabelingJob, user: User
     db.add(request)
     db.commit()
     return request, token, tasks
+
+
+def create_calibration(db: Session, model: ModelRecord, task: Task, user: User) -> PredictionRequest:
+    """Pone en cola la inferencia de una imagen de muestra para calibrar los puntos de un modelo pose."""
+    project = db.get(Project, model.project_id)
+    if model.method != "yolo" or project.project_type != int(ProjectType.KEYPOINTS):
+        raise ValueError("Solo se calibran los modelos YOLO de proyectos de keypoints")
+    if "yolo" not in available_methods():
+        raise ValueError("Ese método de preetiquetado no está habilitado en este servidor")
+    if not (model.config or {}).get("weights_key"):
+        raise ValueError("Sube los pesos .pt del modelo antes de calibrarlo")
+    if task.project_id != model.project_id:
+        raise ValueError("La imagen no pertenece al proyecto del modelo")
+    if task.resource.type != int(ResourceType.IMAGE):
+        raise ValueError("Elige una imagen para calibrar el modelo")
+    request = PredictionRequest(
+        id=str(uuid4()),
+        model_id=model.id,
+        project_id=model.project_id,
+        task_ids=[task.id],
+        token_hash=hash_token(secrets.token_urlsafe(32)),  # la columna es obligatoria; este token no se entrega a nadie
+        expires_at=datetime.now(timezone.utc),
+        status="queued",
+        calibration=True,
+        created_by=user.id,
+    )
+    db.add(request)
+    db.commit()
+    return request
+
+
+def calibration_dict(db: Session, request: PredictionRequest) -> dict:
+    sample = db.scalar(select(Prediction.data).where(Prediction.request_id == request.id))
+    return {"id": request.id, "status": request.status, "error": request.error, "detections": sample["detections"] if sample else None}
+
+
+def save_calibration(db: Session, model: ModelRecord, data: KeypointCalibrationInput) -> None:
+    """Guarda qué punto del modelo corresponde a cada keypoint de una clase, que se crea si no se indica `class_id`."""
+    project = db.get(Project, model.project_id, with_for_update=True, populate_existing=True)
+    request = db.get(PredictionRequest, data.request_id)
+    if request is None or not request.calibration or request.model_id != model.id:
+        raise ValueError("La muestra ya no existe; vuelve a ejecutar el modelo sobre una imagen")
+    sample = db.scalar(select(Prediction.data).where(Prediction.request_id == request.id))
+    if sample is None or sample["weights_key"] != (model.config or {}).get("weights_key"):
+        raise ValueError("La muestra no corresponde a los pesos actuales; vuelve a ejecutar el modelo sobre una imagen")
+    detection = next((item for item in sample["detections"] if item["model_class"] == data.model_class), None)
+    if detection is None:
+        raise ValueError("La clase del modelo no aparece en la muestra")
+    if len(data.points) != len(detection["points"]):
+        raise ValueError(f"El modelo tiene {len(detection['points'])} puntos por objeto")
+    names = [(name or "").strip() for name in data.points]
+    used = [name for name in names if name]
+    if len(set(used)) != len(used):
+        raise ValueError("Cada keypoint solo puede asignarse a un punto del modelo")
+    classes = [dict(item) for item in project.project_metadata.get("classes", [])]
+    if data.class_id is None:
+        class_name = (data.class_name or "").strip()
+        if not class_name:
+            raise ValueError("Escribe el nombre de la clase nueva")
+        if any(item["name"].strip().lower() == class_name.lower() for item in classes):
+            raise ValueError(f"La clase «{class_name}» ya existe en el proyecto")
+        if len(used) > 50:
+            raise ValueError("Una clase admite hasta 50 keypoints; deja sin nombre los que no necesites")
+        class_id = max((item["id"] for item in classes), default=-1) + 1
+        definition = LabelClassInput(name=class_name, keypoints=used)
+        target = {**new_class(class_name, definition, class_id, ProjectType.KEYPOINTS), "id": class_id}
+        project.project_metadata = {**project.project_metadata, "classes": [*classes, target]}
+    else:
+        target = next((item for item in classes if item["id"] == data.class_id), None)
+        if target is None:
+            raise ValueError("La clase no pertenece al proyecto")
+    template = target.get("keypoints", [])
+    unknown = next((name for name in used if name not in template), None)
+    if unknown:
+        raise ValueError(f"El keypoint «{unknown}» no pertenece a la clase «{target['name']}»")
+    missing = [name for name in template if name not in used]
+    if missing or not template:
+        raise ValueError(f"Falta indicar qué punto del modelo es: {', '.join(missing)}")
+    maps = {**model.config.get("keypoint_maps", {}), data.model_class: {"class_id": target["id"], "points": [names.index(name) for name in template]}}
+    model.config = {**model.config, "keypoint_maps": maps}
+    samples = select(PredictionRequest.id).where(
+        PredictionRequest.model_id == model.id, PredictionRequest.calibration, PredictionRequest.status.not_in(QUEUED_STATUSES)
+    )
+    db.execute(delete(Prediction).where(Prediction.request_id.in_(samples)))
+    db.execute(delete(PredictionRequest).where(PredictionRequest.id.in_(samples)))
 
 
 def project_summary(project: Project) -> dict:
